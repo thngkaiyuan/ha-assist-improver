@@ -39,7 +39,7 @@ from homeassistant.components.homeassistant import async_should_expose
 from homeassistant.core import callback
 from homeassistant.exceptions import TemplateError
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
-from homeassistant.helpers.event import async_track_state_added_domain
+from homeassistant.helpers.event import async_track_state_added_domain, async_track_state_change_event
 from homeassistant.helpers.storage import Store
 
 from . import changes as kinds, household, touchpoints
@@ -55,7 +55,8 @@ ORDER = ("alias", "entity", "device", "area", "assistant_api", "script", "scene"
 LOAD_TIMEOUT = 30  # Seconds HA may take to load an item the panel saved, let go of one it deleted, or reload.
 # Where Home Assistant registers an editor item's entity (domain, platform); its unique ID is the item's id.
 ENTITIES = {kind: (kind, platform) for kind, platform in kinds.PLATFORMS.items()}  # A kind is its domain.
-# What Home Assistant fires once its editor's reload after a save is done (its script editor's reload fires nothing).
+# What Home Assistant fires once its editor's reload after a save is done. Its script editor's reload fires nothing, so
+# a script is waited for by its entity (_reload_done).
 RELOADED = {"automation": "automation_reloaded", "scene": "scene_reloaded"}
 
 
@@ -209,24 +210,43 @@ def _provider(hass, step):
 async def saved(hass, editors, kind, item_id, value):
     """An editor item saved by the panel (editors: its saver) through Home Assistant's editor for its kind, or deleted
     (value None), then waited for until HA has loaded or let go of it (loaded). HA's editors reload after they answer,
-    so what their reload fires is listened for from before the save."""
-    reloaded = asyncio.Event() if value is not None and kind in RELOADED else None
-
-    @callback
-    def done(_event):
-        reloaded.set()
-    unsubscribe = hass.bus.async_listen(RELOADED[kind], done) if reloaded else None
+    so the reload's end is listened for from before the save (_reload_done)."""
+    reloaded = asyncio.Event()
+    unsubscribe = _reload_done(hass, kind, item_id, reloaded) if value is not None else None
     try:
         await editors(kind, item_id, value)
-        await loaded(hass, kind, item_id, value, reloaded)
+        await loaded(hass, kind, item_id, value, reloaded if unsubscribe else None)
     finally:
         if unsubscribe:
             unsubscribe()
 
 
+def _reload_done(hass, kind, item_id, reloaded):
+    """Sets reloaded once the editor's reload after a save of this item is done; the unsubscribe, or None for a script
+    HA has no entity for (a new one), whose registry entry coming is enough (loaded). An automation's or scene's reload
+    fires an event (RELOADED). A script's fires nothing, but it replaces a changed script's entity, unavailable and
+    restored meanwhile: done once that entity is back. Otherwise a reload still to come could undo the next step (a
+    deleted script loaded again from what it read)."""
+    @callback
+    def done(_event):
+        reloaded.set()
+    if kind in RELOADED:
+        return hass.bus.async_listen(RELOADED[kind], done)
+    entity_id = er.async_get(hass).async_get_entity_id(*ENTITIES[kind], item_id)
+    if entity_id is None or hass.states.get(entity_id) is None:
+        return None
+
+    @callback
+    def back(event):
+        old, new = event.data["old_state"], event.data["new_state"]
+        if new is not None and not new.attributes.get("restored") and (old is None or old.attributes.get("restored")):
+            reloaded.set()
+    return async_track_state_change_event(hass, entity_id, back)
+
+
 async def loaded(hass, kind, item_id, value, reloaded=None):
     """Waits until HA has loaded an editor item the panel saved (its registry entry is there, so exposing it lands on
-    it; and reloaded, the event its editor's reload fires, if given), or let go of one it deleted (value None).
+    it; and reloaded, set once its editor's reload is done, if given), or let go of one it deleted (value None).
     Conflict if it doesn't."""
     registry, changed = er.async_get(hass), asyncio.Event()
 

@@ -18,7 +18,7 @@ from homeassistant.helpers import area_registry as ar, device_registry as dr, en
 from homeassistant.setup import async_setup_component
 
 from conftest import assist_home, serve
-from editors import Connection, Editors, command, open_panel
+from editors import Connection, Editors, command, open_panel, settle, slow_script_reload
 from custom_components.assist_improver import changeset
 from custom_components.assist_improver import household
 from custom_components.assist_improver.changeset import Changesets, plan_steps
@@ -196,6 +196,24 @@ async def test_common_change_kinds_apply_in_a_safe_order_verify_and_undo(home):
     assert await values(home, steps) == before
     await hass.async_block_till_done()
     assert hass.states.get("script.close_garage") is None and await editor.get("script", "close_garage") is None
+
+
+@pytest.mark.asyncio
+async def test_a_saved_script_ha_runs_is_waited_for_until_its_reload_has_loaded_it(home, monkeypatch):
+    """HA's script editor reloads after it answers, reading scripts.yaml first and loading what it read later. Undoing
+    saves the edited script back, then deletes the new one: the delete waits for that reload, so the reload doesn't
+    load the deleted script again, and the improvement can be accepted again."""
+    hass = home.hass
+    slow_script_reload(monkeypatch, 0.2)
+    steps, _, _ = await plan_steps(hass, proposal(home))
+    editor = Editors(hass)
+    result = await Changesets(hass).run("imp1", "apply", steps, editor.save)
+    assert result["status"] == "done"
+    undo, _ = changeset.undo_steps(result["steps"], await values(home, steps))
+    assert (await Changesets(hass).run("imp1", "undo", undo, editor.save))["status"] == "done"
+    await settle(hass)
+    assert hass.states.get("script.close_garage") is None
+    assert not (await plan_steps(hass, proposal(home)))[2]  # No conflict: it can be accepted again.
 
 
 DUSK = {"id": "porch_at_dusk", "alias": "Porch at dusk", "triggers": [{"trigger": "time", "at": "18:00:00"}],

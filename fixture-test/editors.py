@@ -136,3 +136,15 @@ async def settle(hass):
     """Until what HA started for a save (its editor's reload, a registry removal) is done."""
     await hass.async_block_till_done()
     await asyncio.sleep(0)
+
+
+def slow_script_reload(monkeypatch, seconds):
+    """HA's script reload slowed between reading scripts.yaml and loading what it read, as on a small or busy host:
+    the panel's next save or delete can come in between."""
+    from homeassistant.components.script import services
+    process = services.async_process_config
+
+    async def slow(hass, config, component):
+        await asyncio.sleep(seconds)
+        await process(hass, config, component)
+    monkeypatch.setattr(services, "async_process_config", slow)

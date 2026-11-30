@@ -1843,10 +1843,10 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   - **P12.5.3** Each change kind is written through Home Assistant's own way of configuring it, never by editing
     Home Assistant's storage or a configuration file by hand: scripts, automations and scenes are saved by the panel,
     as the signed-in admin, through Home Assistant's own editors (each waited for until Home Assistant has loaded it,
-    and read back); an automation turned on or off through automation.turn_on and turn_off; registry entries through
-    Home Assistant's registry updates; an assistant's instructions and LLM APIs through its config subentry, whose
-    integration reloads, and a change after which it doesn't load again is undone, the integration reloaded with its
-    old value. (MILESTONE-7.md; FEASIBILITY.md; Kai, 2026-10-24)
+    the editor's reload after the save done, and read back); an automation turned on or off through automation.turn_on
+    and turn_off; registry entries through Home Assistant's registry updates; an assistant's instructions and LLM
+    APIs through its config subentry, whose integration reloads, and a change after which it doesn't load again is
+    undone, the integration reloaded with its old value. (MILESTONE-7.md; FEASIBILITY.md; Kai, 2026-10-24)
   - **P12.5.4** Accepting is the only way the improver writes what it learned into Home Assistant's
     configuration: there's no apply path outside the undoable changeset. (Kai, 2026-10-25: "let's clean up
     those you deem unnecessary"; Kai, 2026-11-04)
