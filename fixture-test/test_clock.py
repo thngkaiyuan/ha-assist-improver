@@ -125,6 +125,7 @@ async def test_triggers_the_sun_templates_and_timers_agree_with_the_virtual_cloc
         assert world["states"][PORCH] == "on"
 
         await tool(home, "intent__HassPauseTimer")
+        [running] = await left(home)  # What the pause kept: it runs in real time till then, so a second may go.
         await home.observe({"at": (START + timedelta(minutes=5)).isoformat()}, [])
         assert await left(home) == [running]  # Paused: three minutes on, the same time left.
         await tool(home, "intent__HassIncreaseTimer", minutes=5)
