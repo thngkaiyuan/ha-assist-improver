@@ -1,8 +1,8 @@
 """The README's badges: shields.io endpoint files on the repository's badges branch, read by shields' endpoint badge.
 
   python3 tools/bench/badges.py verdict DIR  tests.yml's verdict job: NEEDS=its toJSON(needs), RUN=the run's ID
-  python3 tools/bench/badges.py publish RUN  badges.yml: the run's badges artifact to the badges branch (gh, GH_TOKEN
-                                             allowed to write contents, GH_REPO)
+  python3 tools/bench/badges.py publish DIR  tests.yml's badges job: the verdict's files to the badges branch (gh,
+                                             GH_TOKEN allowed to write contents, GH_REPO)
 
 A run writes the files of what it tested: a channel whose job skipped didn't run, and keeps its file. Each file names
 its run, so a run that finishes late never covers a newer one's. The badges branch is made once, by hand.
@@ -15,7 +15,6 @@ import random
 import re
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -113,10 +112,8 @@ def main():
     elif command == "publish" and where:
         if api("GET", f"repos/{{owner}}/{{repo}}/branches/{BRANCH}")[0] == 404:
             sys.exit(f"badges.py: no {BRANCH} branch: make it once (tools/bench/README.md)")
-        with tempfile.TemporaryDirectory() as folder:
-            subprocess.run(["gh", "run", "download", where, "-n", "badges", "-D", folder], check=True)
-            for file in sorted(Path(folder).rglob("*.json")):
-                publish(file.name, json.loads(file.read_text()))
+        for file in sorted(Path(where).glob("*.json")):
+            publish(file.name, json.loads(file.read_text()))
     else:
         sys.exit(__doc__)
 

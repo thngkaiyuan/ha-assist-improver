@@ -95,7 +95,7 @@ def test_ci_runs_nothing_in_a_private_repository():
     too."""
     import yaml
     workflows = ROOT / ".github/workflows"
-    for name in ("tests.yml", "badges.yml", "validate.yml", "leak-guard.yml"):
+    for name in ("tests.yml", "validate.yml", "leak-guard.yml"):
         jobs = yaml.safe_load((workflows / name).read_text())["jobs"]
         assert all("!github.event.repository.private" in job["if"] for job in jobs.values()), name
     validate = yaml.safe_load((workflows / "validate.yml").read_text())["jobs"]
@@ -106,7 +106,8 @@ def test_ci_runs_nothing_in_a_private_repository():
 
 def test_a_pull_request_from_a_fork_runs_with_no_secret_but_the_leak_guards_and_a_token_that_only_reads():
     """A fork's pull request gets no secrets and a read-only token: what it runs reads none, but the leak guard, which
-    skips without its list (test_leak_guard.py), and asks for no more."""
+    skips without its list (test_leak_guard.py), and asks for no more: the one job that does, the tests' badges job,
+    never runs for one."""
     import yaml
     workflows = ROOT / ".github/workflows"
     runs = {"bench.yml"}  # The tests call it.
@@ -114,8 +115,24 @@ def test_a_pull_request_from_a_fork_runs_with_no_secret_but_the_leak_guards_and_
         workflow = yaml.safe_load(path.read_text())
         if "pull_request" in workflow[True] or path.name in runs:  # YAML reads the key "on" as True.
             assert workflow["permissions"] == {"contents": "read"}, path.name
-            assert all("permissions" not in job for job in workflow["jobs"].values()), path.name
+            more = {name: job["permissions"] for name, job in workflow["jobs"].items() if "permissions" in job}
+            assert more == ({"badges": {"contents": "write"}} if path.name == "tests.yml" else {}), path.name
             assert ("secrets." in path.read_text()) == (path.name == "leak-guard.yml"), path.name
+
+
+def test_the_badges_follow_each_run_on_main_the_watchers_too():
+    """The watcher starts its runs with the workflow's token, and GitHub starts no workflow when one of those ends: a
+    job of the tests' run publishes its badges, for a push's run on main or the watcher's, a failed one's too, but in a
+    fork, which has no badges branch; and no workflow waits for another's end."""
+    import yaml
+    workflows = ROOT / ".github/workflows"
+    job = yaml.safe_load((workflows / "tests.yml").read_text())["jobs"]["badges"]
+    assert job["needs"] == "verdict"
+    # Without !cancelled(), a failed channel's job would skip it (GitHub skips the chain after a failure).
+    assert "!cancelled()" in job["if"] and "needs.verdict.result == 'success'" in job["if"]
+    assert "github.ref == 'refs/heads/main'" in job["if"] and """'["push", "workflow_dispatch"]'""" in job["if"]
+    assert "!github.event.repository.fork" in job["if"]
+    assert not any("workflow_run" in yaml.safe_load(path.read_text())[True] for path in workflows.glob("*.yml"))
 
 
 def test_each_workflows_job_ids_differ_without_regard_to_case():

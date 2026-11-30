@@ -4,9 +4,9 @@
 # (home-assistant.yml starts this with the channel and its versions). The Stable check, every stable release's results
 # with hassfest, gates what ships, releases included (tools/passed.py); beta and dev are smoke tests: a failure fails
 # the run, never a release. The coverage job measures the share of the integration's code the suites run. The
-# verdict job leaves the README's badges as an artifact, which badges.yml publishes for runs on main.
-# Pull requests from forks run it too: no job needs a secret, and its token only reads. In a private repository,
-# where GitHub bills each run, every job skips.
+# verdict job leaves the README's badges as an artifact, which the badges job publishes for runs on main.
+# Pull requests from forks run it too: no job needs a secret, and its token only reads (the badges job, the one that
+# writes, never runs for one). In a private repository, where GitHub bills each run, every job skips.
 name: Tests
 run-name: ${{ inputs.versions }}
 
@@ -161,3 +161,31 @@ jobs:
           name: badges
           path: ${{ runner.temp }}/badges
           overwrite: true  # A run tried again: its new verdict.
+
+  # The verdict's badges to the badges branch, for a run on main: a push's or the watcher's. A job of this run, not a
+  # workflow after it: the watcher starts its runs with the workflow's token, and GitHub starts no workflow when one
+  # of those ends. Not in a fork, which has no badges branch.
+  badges:
+    needs: verdict
+    if: >-
+      ${{ !cancelled() && !github.event.repository.private && !github.event.repository.fork
+      && needs.verdict.result == 'success'
+      && github.ref == 'refs/heads/main' && contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write  # The badges branch.
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: tools/bench/badges.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false  # gh has the token.
+      - uses: actions/download-artifact@v7
+        with:
+          name: badges
+          path: ${{ runner.temp }}/badges
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 tools/bench/badges.py publish "$RUNNER_TEMP/badges"
