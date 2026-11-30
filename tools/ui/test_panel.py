@@ -7,7 +7,7 @@ checkout's venv and browsers):
   PLAYWRIGHT_BROWSERS_PATH=tools/ui/browsers tools/e2e/.venv/bin/python -m pytest tools/ui/test_panel.py -q \
       -p no:cacheprovider -n 4
 
-PANEL_BROWSER=webkit runs them in WebKit (Safari, and Home Assistant's iPhone and macOS apps), once it's installed
+PANEL_BROWSER=webkit runs them in WebKit (Safari, and Home Assistant's Apple apps), once it's installed
 there: PLAYWRIGHT_BROWSERS_PATH=<main checkout>/tools/ui/browsers <main checkout>/tools/e2e/.venv/bin/python \
 -m playwright install webkit. Chromium otherwise, measuring the panel's JavaScript when IMPROVER_COVERAGE is set
 (tools/check.sh --coverage, tools/ui/jscov.py).
@@ -605,7 +605,7 @@ def open_panel(browser):
     opened = []
 
     def open_(answers=None, path="/assist-improver", size=PHONE, dark=True, held=(), touch=False, mobile=False):
-        # touch: a touch screen; mobile: a touch phone, as Safari on an iPhone (is_mobile, and touch).
+        # touch: a touch screen; mobile: a touch phone, as Safari on a phone (is_mobile, and touch).
         context = browser.new_context(viewport=size, color_scheme="dark" if dark else "light",
                                       has_touch=touch or mobile, is_mobile=mobile)
         page = context.new_page()
@@ -1862,7 +1862,7 @@ def box(panel, css):
 @pytest.mark.parametrize("width", [320, 402, 900], ids=["small-phone", "phone", "tablet"])
 def test_the_decision_bar_keeps_clear_of_a_phones_home_indicator_and_stays_put_to_the_end_of_a_scroll(open_panel,
                                                                                                        width):
-    """On an iPhone the footer sat down in the home indicator's strip. The header runs up under the status bar and the
+    """On a phone the footer sat down in the home indicator's strip. The header runs up under the status bar and the
     footer down to the bottom edge, with what's in them clear of both; scrolled to the end, the footer hasn't moved."""
     size = {"width": width, "height": 874}
     panel = open_review(open_panel, size=size)
