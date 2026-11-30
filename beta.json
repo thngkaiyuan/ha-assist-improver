@@ -1,1 +1,1 @@
-{"schemaVersion": 1, "label": "Home Assistant beta", "message": "2026.12.0b2 passing", "color": "brightgreen", "run": 46355712147}
+{"schemaVersion": 1, "label": "Home Assistant beta", "message": "2026.12.0b2 failing", "color": "red", "run": 46363307085}
