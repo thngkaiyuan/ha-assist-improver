@@ -32,6 +32,7 @@ config subentries (an assistant's, whose reload must succeed or the step is undo
 """
 
 import asyncio
+from contextlib import asynccontextmanager, nullcontext, suppress
 from copy import deepcopy
 import json
 
@@ -55,8 +56,8 @@ ORDER = ("alias", "entity", "device", "area", "assistant_api", "script", "scene"
 LOAD_TIMEOUT = 30  # Seconds HA may take to load an item the panel saved, let go of one it deleted, or reload.
 # Where Home Assistant registers an editor item's entity (domain, platform); its unique ID is the item's id.
 ENTITIES = {kind: (kind, platform) for kind, platform in kinds.PLATFORMS.items()}  # A kind is its domain.
-# What Home Assistant fires once its editor's reload after a save is done. Its script editor's reload fires nothing, so
-# a script is waited for by its entity (_reload_done).
+# What Home Assistant fires once its editor's reload after a save is done (its script editor's reload fires nothing:
+# _script_reload).
 RELOADED = {"automation": "automation_reloaded", "scene": "scene_reloaded"}
 
 
@@ -210,43 +211,58 @@ def _provider(hass, step):
 async def saved(hass, editors, kind, item_id, value):
     """An editor item saved by the panel (editors: its saver) through Home Assistant's editor for its kind, or deleted
     (value None), then waited for until HA has loaded or let go of it (loaded). HA's editors reload after they answer,
-    so the reload's end is listened for from before the save (_reload_done)."""
-    reloaded = asyncio.Event()
-    unsubscribe = _reload_done(hass, kind, item_id, reloaded) if value is not None else None
+    so what their reload fires is listened for from before the save; a script's fires nothing (_script_reload)."""
+    reloaded = asyncio.Event() if value is not None and kind in RELOADED else None
+
+    @callback
+    def done(_event):
+        reloaded.set()
+    unsubscribe = hass.bus.async_listen(RELOADED[kind], done) if reloaded else None
     try:
-        await editors(kind, item_id, value)
-        await loaded(hass, kind, item_id, value, reloaded if unsubscribe else None)
+        async with _script_reload(hass, item_id, value) if kind == "script" else nullcontext():
+            await editors(kind, item_id, value)
+            await loaded(hass, kind, item_id, value, reloaded)
     finally:
         if unsubscribe:
             unsubscribe()
 
 
-def _reload_done(hass, kind, item_id, reloaded):
-    """Sets reloaded once the editor's reload after a save of this item is done; the unsubscribe, or None for a script
-    HA has no entity for (a new one), whose registry entry coming is enough (loaded). An automation's or scene's reload
-    fires an event (RELOADED). A script's fires nothing, but it replaces a changed script's entity, unavailable and
-    restored meanwhile: done once that entity is back. Otherwise a reload still to come could undo the next step (a
-    deleted script loaded again from what it read)."""
-    @callback
-    def done(_event):
-        reloaded.set()
-    if kind in RELOADED:
-        return hass.bus.async_listen(RELOADED[kind], done)
-    entity_id = er.async_get(hass).async_get_entity_id(*ENTITIES[kind], item_id)
-    if entity_id is None or hass.states.get(entity_id) is None:
-        return None
+@asynccontextmanager
+async def _script_reload(hass, item_id, value):
+    """A script's save, or delete (value None), kept from overlapping its editor's reload. That reload reads
+    scripts.yaml, then loads what it read, and fires nothing, so one still loading could undo the next step: load a
+    script just deleted again, say. A delete waits until HA has loaded the script (its registry entry is there; a new
+    one's save answers before its reload is done, and its panel may have gone). A save of one HA has an entity for
+    waits until its reload has put that entity back (a reload replaces a changed script's entity, unavailable and
+    restored meanwhile). These waits only order the steps, so one that runs out goes on: HA may run the saved script
+    already, and then its reload replaces nothing. The read-back decides."""
+    entity_id = er.async_get(hass).async_get_entity_id(*ENTITIES["script"], item_id)
+    if value is None and entity_id is None:
+        with suppress(Conflict):
+            await loaded(hass, "script", item_id, {})  # Until its registry entry is there.
+    back = asyncio.Event()
 
     @callback
-    def back(event):
+    def changed(event):
         old, new = event.data["old_state"], event.data["new_state"]
         if new is not None and not new.attributes.get("restored") and (old is None or old.attributes.get("restored")):
-            reloaded.set()
-    return async_track_state_change_event(hass, entity_id, back)
+            back.set()
+    unsubscribe = async_track_state_change_event(hass, entity_id, changed) \
+        if value is not None and entity_id and hass.states.get(entity_id) else None
+    try:
+        yield
+        if unsubscribe:
+            with suppress(TimeoutError):
+                async with asyncio.timeout(LOAD_TIMEOUT):
+                    await back.wait()
+    finally:
+        if unsubscribe:
+            unsubscribe()
 
 
 async def loaded(hass, kind, item_id, value, reloaded=None):
     """Waits until HA has loaded an editor item the panel saved (its registry entry is there, so exposing it lands on
-    it; and reloaded, set once its editor's reload is done, if given), or let go of one it deleted (value None).
+    it; and reloaded, the event its editor's reload fires, if given), or let go of one it deleted (value None).
     Conflict if it doesn't."""
     registry, changed = er.async_get(hass), asyncio.Event()
 

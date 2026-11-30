@@ -201,7 +201,7 @@ async def test_common_change_kinds_apply_in_a_safe_order_verify_and_undo(home):
 @pytest.mark.asyncio
 async def test_a_saved_script_ha_runs_is_waited_for_until_its_reload_has_loaded_it(home, monkeypatch):
     """HA's script editor reloads after it answers, reading scripts.yaml first and loading what it read later. Undoing
-    saves the edited script back, then deletes the new one: the delete waits for that reload, so the reload doesn't
+    saves the edited script back, then deletes the new one: the save waits for its reload, so the reload doesn't
     load the deleted script again, and the improvement can be accepted again."""
     hass = home.hass
     slow_script_reload(monkeypatch, 0.2)
@@ -214,6 +214,36 @@ async def test_a_saved_script_ha_runs_is_waited_for_until_its_reload_has_loaded_
     await settle(hass)
     assert hass.states.get("script.close_garage") is None
     assert not (await plan_steps(hass, proposal(home)))[2]  # No conflict: it can be accepted again.
+
+
+@pytest.mark.asyncio
+async def test_a_new_script_deleted_while_its_saves_reload_is_loading_it_stays_deleted(home, monkeypatch):
+    """A new script's save answers before HA's reload has loaded it, and its panel may go away then. The next panel's
+    delete waits for that reload, which would otherwise load the deleted script again from what it read."""
+    hass = home.hass
+    slow_script_reload(monkeypatch, 0.2)
+    editor = Editors(hass)
+    await editor.save("script", "close_garage", proposal(home)["setup"]["scripts"]["close_garage"])  # No answer.
+    await changeset.saved(hass, editor.save, "script", "close_garage", None)
+    await settle(hass)
+    assert hass.states.get("script.close_garage") is None and await editor.get("script", "close_garage") is None
+
+
+@pytest.mark.asyncio
+async def test_a_script_saved_as_ha_runs_it_already_goes_on_without_its_reload_replacing_it(home, monkeypatch):
+    """HA's script reload replaces only a script whose configuration changed. Saving the one HA runs already (its
+    scripts.yaml edited by hand, not reloaded) puts no entity back, so the wait for it runs out and the save goes on:
+    the read-back decides, never a Conflict."""
+    hass = home.hass
+    monkeypatch.setattr(changeset, "LOAD_TIMEOUT", 0.3)
+    editor = Editors(hass)
+    running = await editor.get("script", "press_garage")
+    open(hass.config.path("scripts.yaml"), "w").write(
+        "press_garage:\n  alias: Press garage\n  description: By hand\n  sequence:\n  - action: cover.open_cover\n"
+        "    target:\n      entity_id: cover.garage\n")
+    await changeset.saved(hass, editor.save, "script", "press_garage", running)
+    assert await editor.get("script", "press_garage") == running
+    assert hass.states.get("script.press_garage").state == "off"
 
 
 DUSK = {"id": "porch_at_dusk", "alias": "Porch at dusk", "triggers": [{"trigger": "time", "at": "18:00:00"}],
