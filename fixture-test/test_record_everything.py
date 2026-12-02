@@ -5,6 +5,7 @@ credentials are a config entry's data, which nothing reads; what leaves Home Ass
 locations cut."""
 
 import json
+import logging
 from types import MappingProxyType
 from unittest.mock import patch
 
@@ -192,15 +193,15 @@ async def test_a_scripts_failing_step_is_the_call_its_error_goes_on(listening, e
         ("fixture.open", {"entity_id": "cover.gate"}, context.id, 0, "Jammed")]
 
 
-async def a_scripts_failing_step(listening):
-    """A turn where Assist ran a script whose second step failed, as the recorder keeps it: its request's context and
-    the recording."""
+async def a_scripts_failing_step(listening, error="Jammed"):
+    """A turn where Assist ran a script whose second step failed with this error, as the recorder keeps it: its
+    request's context and the recording."""
     from homeassistant.helpers.llm import ToolInput, ToolResult
     from homeassistant.setup import async_setup_component
     hass = listening.hass
 
     async def jammed(call):
-        raise HomeAssistantError("Jammed")
+        raise HomeAssistantError(error)
     hass.services.async_register("fixture", "unlock", lambda call: None)
     hass.services.async_register("fixture", "open", jammed)
     assert await async_setup_component(hass, "script", {"script": {"arrive": {"sequence": [
@@ -218,11 +219,29 @@ async def a_scripts_failing_step(listening):
             await hass.services.async_call("script", "arrive", blocking=True, context=context)
         log.async_add_assistant_content_without_tools(ToolResultContent(
             agent_id="conversation.fixture", tool_call_id="call-1", tool_name="script_arrive",
-            result=ToolResult(data={"error": "HomeAssistantError", "error_text": "Jammed"}, error=True)))
+            result=ToolResult(data={"error": "HomeAssistantError", "error_text": error}, error=True)))
         log.async_add_assistant_content_without_tools(AssistantContent(agent_id="conversation.fixture",
                                                                        content="The gate is jammed."))
     await hass.async_block_till_done()
     return context, await listening.export(only_key(listening))
+
+
+@pytest.mark.asyncio
+async def test_a_tools_error_echoing_what_no_store_writes_is_kept_as_its_text_and_the_recording_saved(
+        listening, effect_guards, caplog):
+    """A tool's error may echo the model's words, a lone surrogate in them, as a provider decodes them with Python's
+    json: the call it goes on keeps it as its text, so the recording is saved on any Home Assistant (from 2027.1 a
+    store raises on what it can't write; before, it logged and wrote nothing)."""
+    # Home Assistant's script logs the error's words as they are, which a test's report between workers can't carry.
+    caplog.set_level(logging.CRITICAL, logger="homeassistant.components.script")
+    await a_scripts_failing_step(listening, error="No gate named \ud800")
+    await listening.flush()
+    key = only_key(listening)
+    with open(listening.hass.config.path(".storage", f"assist_improver.session_{key}"), encoding="utf-8") as file:
+        actions = json.load(file)["data"]["turns"][0]["actions"]
+    assert [(a["action"], a.get("error")) for a in actions] == [
+        ("script.arrive", None), ("fixture.unlock", None), ("fixture.open", "No gate named \\ud800")]
+    assert listening.last_error is None and "Error writing config" not in caplog.text
 
 
 @pytest.mark.asyncio

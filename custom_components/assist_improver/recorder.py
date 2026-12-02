@@ -35,7 +35,7 @@ from .const import DOMAIN, SAVE_DELAY, STORAGE_VERSION, VERSION
 from .digest import kept
 from .records import Recording, RecordingSummary
 from .reflective import ROLE_ACTIVE
-from .serialization import plain
+from .serialization import plain, writable
 from .settings import own_models
 from .snapshot import answering, home, provider_config, refresh, state_record, subentry_of, taken
 from .trace import journal, span, timed
@@ -89,11 +89,12 @@ class Actions:
 
 def _tool_error(content):
     """The error an Assist tool call ended in, as Home Assistant's chat log keeps its result ({data, error}): its words
-    and the type of what was raised (None where the result doesn't name one); None for none."""
+    and the type of what was raised (None where the result doesn't name one); None for none. Its words may echo the
+    model's (a lone surrogate): what no store writes in them is taken as its text."""
     result = content.get("result") if content.get("role") == "tool_result" else None
     if not isinstance(result, dict) or not result.get("error"):
         return None
-    data = result.get("data") or {}
+    data = writable(result.get("data") or {})
     raised = data.get("error") if isinstance(data.get("error"), str) else None
     return data.get("error_text") or raised or "error", raised
 

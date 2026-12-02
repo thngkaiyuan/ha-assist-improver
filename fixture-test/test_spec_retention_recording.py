@@ -32,6 +32,7 @@ from homeassistant.core import Context, ServiceCall, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er, llm
 from homeassistant.helpers.chat_session import DATA_CHAT_SESSION, async_get_chat_session
+from homeassistant.helpers.json import json_bytes
 from homeassistant.helpers.storage import Store
 from homeassistant.util.dt import utcnow
 
@@ -349,11 +350,12 @@ def test_every_recorded_value_is_plain_json():
 
     value = {"nan": float("nan"), "inf": float("inf"), "ok": 1.5, "mode": Mode.HEAT, "tags": {"a"}, "pair": (1, 2),
              "at": datetime(2026, 1, 1, tzinfo=UTC), "reading": Reading(2.0, Mode.HEAT), 3: "numeric key",
-             "client": Client()}
+             "client": Client(), "\ud800": "a lone surrogate key"}
     assert plain(value) == {"nan": None, "inf": None, "ok": 1.5, "mode": "heat", "tags": ["a"], "pair": [1, 2],
                             "at": "2026-01-01T00:00:00+00:00", "reading": {"value": 2.0, "mode": "heat"},
-                            "3": "numeric key", "client": {"omitted_type": "Client"}}
-    json.dumps(plain(value), allow_nan=False)  # Strict JSON: nothing a store or an export can't write.
+                            "3": "numeric key", "client": {"omitted_type": "Client"}, "\\ud800": "a lone surrogate key"}
+    json.dumps(plain(value), allow_nan=False)  # Strict JSON: nothing an export can't write,
+    json_bytes(plain(value))  # and nothing a store can't.
 
 
 @pytest.mark.asyncio

@@ -79,6 +79,7 @@ from homeassistant.helpers.storage import STORAGE_DIR, Store
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_DEVELOPER, DOMAIN
+from .serialization import writable
 
 _LOGGER = logging.getLogger(__name__)
 PACKAGE_LOGGER = __name__.rpartition(".")[0]  # The integration's loggers, whose records the journal copies.
@@ -106,21 +107,25 @@ def _time(iso):
 
 
 def _text(value, limit=MAX_TEXT, tail=False):
+    """Text as stored: cut to limit, and what the store can't write in it (a lone surrogate) as its escape."""
     value = str(value)
-    return value if len(value) <= limit else (value[-limit:] if tail else value[:limit])
+    return writable(value if len(value) <= limit else (value[-limit:] if tail else value[:limit]))
 
 
 def _clean(tags):
-    """Tags as stored: None left out, tuples and sets as lists, anything else not JSON-like as text."""
+    """Tags as stored: None left out, tuples and sets as lists, anything else not JSON-like as text, and what the store
+    can't write in the rest (a lone surrogate, an integer past 64 bits) as text too (serialization.writable)."""
     return {k: _plain(v) for k, v in tags.items() if v is not None}
 
 
 def _plain(value):
-    if isinstance(value, (str, int, float, bool, list, dict)):
-        return value
     if isinstance(value, tuple):
-        return list(value)
-    return sorted(value, key=str) if isinstance(value, (set, frozenset)) else str(value)
+        value = list(value)
+    elif isinstance(value, (set, frozenset)):
+        value = sorted(value, key=str)
+    elif not isinstance(value, (str, int, float, bool, list, dict)):
+        value = str(value)
+    return writable(value)
 
 
 def _kind(trace_id):

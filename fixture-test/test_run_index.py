@@ -1,6 +1,7 @@
 """The run log: on disk what's in memory, a record recorded again moved to the end, and what the pipeline reads from it
 (the tokens recent analyses and quick checks used, a conversation's latest held verdict)."""
 
+from copy import deepcopy
 from datetime import timedelta
 import json
 from types import SimpleNamespace
@@ -11,7 +12,9 @@ from homeassistant.util.dt import parse_datetime
 from custom_components.assist_improver.analysis import kept_verdict
 from custom_components.assist_improver.reflective import RoleRuns
 from custom_components.assist_improver.settings import model_name
-from kit import improver  # noqa: F401 - a fixture.
+import kit
+from kit import improver, variant  # noqa: F401 - improver is a fixture.
+from recordings import make_recording
 
 
 def on_disk(hass):
@@ -20,15 +23,41 @@ def on_disk(hass):
 
 
 @pytest.mark.asyncio
-async def test_a_record_that_wont_serialize_is_reported_as_before_and_the_rest_still_saved(hass, caplog):
+async def test_a_value_json_cant_write_goes_on_disk_as_its_text_with_a_warning_and_the_log_is_still_saved(
+        hass, caplog):
+    """One record never stops the log being written, on any Home Assistant (from 2027.1 a store raises on what it
+    can't write; before, it logged and wrote nothing): each such value is written as its text."""
     role_runs = RoleRuns(hass)
     await role_runs.start()
     await role_runs.record({"id": "a", "kind": "quick_check", "status": "completed"})
-    await role_runs.record({"id": "odd", "kind": "quick_check", "status": "completed", "thing": object()})
-    assert "Error writing config for assist_improver.role_runs" in caplog.text  # The store's own report.
-    assert [r["id"] for r in role_runs.runs] == ["a", "odd"]  # Kept in memory, as before.
+    await role_runs.record({"id": "odd", "kind": "quick_check", "status": "completed", "thing": b"relay",
+                            "turn": 10**30, "summary": "Lights \ud800"})
+    assert on_disk(hass) == [{"id": "a", "kind": "quick_check", "status": "completed"},
+                             {"id": "odd", "kind": "quick_check", "status": "completed", "thing": "b'relay'",
+                              "turn": str(10**30), "summary": "Lights \\ud800"}]
+    [warned] = [r for r in caplog.records if r.levelname == "WARNING" and r.name.endswith("reflective")]
+    assert "odd" in warned.getMessage() and "quick_check" in warned.getMessage()
+    assert "Lights" not in warned.getMessage() and "Error writing config" not in caplog.text
     await role_runs.record({"id": "odd", "kind": "quick_check", "status": "completed", "thing": "fine now"})
-    assert on_disk(hass) == role_runs.runs
+    assert on_disk(hass) == role_runs.runs and role_runs.runs[-1]["thing"] == "fine now"
+
+
+@pytest.mark.asyncio
+async def test_a_models_words_no_store_writes_are_taken_as_their_text_and_the_analysis_is_saved(improver, monkeypatch):
+    """A role's tool gets the model's words as its provider decodes them, with Python's json: a lone surrogate can be
+    in them. The tool takes it as its text, so the analysis stands and the run log and the flow save it on any Home
+    Assistant (from 2027.1 a store raises on what it can't write)."""
+    fine = "Switch the fixture relay off."
+    answer = deepcopy(kit.GOALS[fine])
+    answer["goals"][0]["summary"] = "Relay off \ud800"
+    monkeypatch.setitem(kit.GOALS, fine, answer)
+    await improver.arrives(variant(make_recording(), "fine0001", fine, turns=2))
+    assert (await improver.run())["status"] == "done"
+    assert improver.runtime.flow.analysis("fine0001")["goals"][0]["summary"] == "Relay off \\ud800"
+    [run] = [r for r in on_disk(improver.hass) if r.get("analysis")]
+    assert run["analysis"]["goals"][0]["summary"] == "Relay off \\ud800"
+    with open(improver.hass.config.path(".storage", "assist_improver.flow"), encoding="utf-8") as file:
+        assert "Relay off \\\\ud800" in file.read()
 
 
 def used(inp, out):

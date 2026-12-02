@@ -26,7 +26,7 @@ from .const import DOMAIN, STORAGE_VERSION
 from .failures import closing
 from .records import PipelineRun, RoleCall
 from .retention import prune_runs
-from .serialization import plain
+from .serialization import plain, writable
 from .trace import ids, span, timed
 
 _LOGGER = logging.getLogger(__name__)
@@ -157,12 +157,15 @@ def recent_spend(runs):
 
 
 def _frozen(run):
-    """A record's JSON, made once when it's kept: every later write of the log copies it as it is. One that won't
-    serialize stays as it is, for the store to report as it always has."""
+    """A record's JSON, made once when it's kept: every later write of the log copies it as it is. A value in it JSON
+    can't write (an object, a lone surrogate, an integer past 64 bits) is written as its text, with a warning
+    (serialization.writable)."""
     try:
         return orjson.Fragment(json_bytes(run))
     except TypeError:
-        return run
+        _LOGGER.warning("Run log record %s (%s) holds a value JSON can't write; it's written as its text",
+                        run.get("id"), run.get("kind"))
+        return orjson.Fragment(json_bytes(writable(run)))
 
 
 class RoleRuns:

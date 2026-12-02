@@ -20,9 +20,32 @@ def plain(value):
         return _piecewise(value)
 
 
+def writable(value):
+    """A value as it is, or where Home Assistant's encoder refuses some of it (an object, an integer past 64 bits, a
+    lone surrogate), a copy with each refused piece as its text, a lone surrogate as its escape: nothing is lost, and
+    no store refuses it."""
+    return value if _writes(value) else _texts(value)
+
+
+def _writes(value):
+    try:
+        json_bytes(value)
+    except TypeError:
+        return False
+    return True
+
+
+def _texts(value):
+    if isinstance(value, Mapping):
+        return {k if _writes({k: None}) else _texts(str(k)): _texts(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_texts(v) for v in value]
+    return value if _writes(value) else str(value).encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def _key(key):
-    if isinstance(key, str):
-        return key
+    if isinstance(key, str):  # A lone surrogate in one as its escape.
+        return writable(key)
     try:  # A number or an enum, as HA's encoder writes it as a key.
         return next(iter(json_loads(json_bytes({key: None}))))
     except TypeError:

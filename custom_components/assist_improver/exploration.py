@@ -27,6 +27,7 @@ from .cases import calls_in, recording_turns
 from .digest import (_clip, _naming, _text, async_time_zone, build_digest, device_of, entity_card, filled, labelled,
                      readings, time_zone)
 from .ha_tools import tools as ha_tools
+from .serialization import writable
 from .simulation import follow_ons
 from .standin import TARGETS, UNDERWAY
 from .targets import TOLERANCE
@@ -561,7 +562,8 @@ def _match(texts, query):
 class RoleTool(llm.Tool):
     """Every tool the improver's AI roles get. Home Assistant hands a tool the model's arguments unchecked, and hands
     back to the model only an argument error (probatio.Invalid) or a HomeAssistantError: anything else a tool raises
-    ends the model's whole generation. So the arguments are checked first. Its conversation trace deep-copies every
+    ends the model's whole generation. So the arguments are checked first, each piece no store can write (a lone
+    surrogate, an integer past 64 bits) as its text (serialization.writable). Its conversation trace deep-copies every
     tool a model is given: a tool is shared, never copied (one holding the flow, and so Home Assistant, can't be)."""
     integration = "assist_improver"
     annotations = llm.ToolAnnotations(read_only=True, open_world=False)
@@ -573,7 +575,7 @@ class RoleTool(llm.Tool):
         return self
 
     async def async_call(self, hass, tool_input, llm_context):
-        return llm.ToolResult(data=await self.answer(hass, self.parameters(tool_input.tool_args)))
+        return llm.ToolResult(data=await self.answer(hass, self.parameters(writable(tool_input.tool_args))))
 
     async def answer(self, hass, args):
         """What the model gets back for arguments its schema took."""

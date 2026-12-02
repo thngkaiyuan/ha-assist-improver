@@ -5,6 +5,7 @@ those tell the analyzer the household sent them in (Kai, 2026-10-25). How it was
 record (flow.Flow.sent_in)."""
 
 from copy import deepcopy
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -60,8 +61,9 @@ async def noted(improver, monkeypatch):
     await sent(improver, monkeypatch, NOTE)
 
 
-async def filed(improver, monkeypatch):
-    """Assist's file_improvement tool, as the conversation goes on, with nothing said about what to improve."""
+async def filed(improver, monkeypatch, said=None):
+    """Assist's file_improvement tool, as the conversation goes on, with what to improve as the model gave it, if it
+    gave any."""
     from homeassistant.components.conversation.chat_log import current_chat_log
     recorder = improver.recorder
     recorder.keys["conv-1"] = "friction01"
@@ -70,7 +72,8 @@ async def filed(improver, monkeypatch):
     token = current_chat_log.set(SimpleNamespace(conversation_id="conv-1"))
     try:
         answer = await improver_llm.FileImprovement().async_call(
-            improver.hass, SimpleNamespace(tool_args={}), SimpleNamespace(context=SimpleNamespace(user_id="alex")))
+            improver.hass, SimpleNamespace(tool_args={} if said is None else {"what_to_improve": said}),
+            SimpleNamespace(context=SimpleNamespace(user_id="alex")))
     finally:
         current_chat_log.reset(token)
     recorder.sessions.pop("friction01")
@@ -136,6 +139,28 @@ async def test_picking_one_already_sent_in_with_a_note_keeps_its_note_and_its_wa
     assert flow.sent("friction01")["note"] == NOTE, "the household's note was dropped"
     assert checked(model) == []  # Filed from Assist: past the quick check.
     assert hearing == {FIRST: (True, {"note": NOTE}, True)}
+
+
+@pytest.mark.asyncio
+async def test_a_note_from_assist_holding_what_no_store_writes_is_kept_as_its_text(improver, monkeypatch, caplog):
+    """What to improve comes from the household's Assist model, as its provider decodes it with Python's json: a lone
+    surrogate in it is kept as its text, so the conversation is filed and saved with it on any Home Assistant (from
+    2027.1 a store raises on what it can't write)."""
+    await improver.arrives(improver.friction)
+    await filed(improver, monkeypatch, said="Press it \ud800 in one go.")
+    assert improver.runtime.flow.sent("friction01")["note"] == "Press it \\ud800 in one go."
+    with open(improver.hass.config.path(".storage", "assist_improver.flow"), encoding="utf-8") as file:
+        kept = json.load(file)["data"]["conversations"]["friction01"]["sent"]
+    assert kept["note"] == "Press it \\ud800 in one go." and "Error writing config" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_note_from_assist_that_isnt_text_is_filed_as_its_text(improver, monkeypatch):
+    """Home Assistant hands the tool the model's arguments unchecked: a note given as a number or a list is filed as
+    its text, and the household's conversation goes on."""
+    await improver.arrives(improver.friction)
+    await filed(improver, monkeypatch, said=["the hall light", 2])
+    assert improver.runtime.flow.sent("friction01")["note"] == "['the hall light', 2]"
 
 
 @pytest.mark.asyncio

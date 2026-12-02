@@ -1,6 +1,7 @@
 """Traces (trace.py): spans and the journal of a run or a day, kept across restarts, bounded, and tidied away."""
 
 import asyncio
+import json
 import logging
 import os
 import time
@@ -124,6 +125,25 @@ async def test_journal_entries_carry_the_context_tags(tracing):
     assert after["tags"] == {"run_id": "run3"} and after["span"] is None  # The span's tags ended with it.
     [conversation] = (await trace.load(hass, "run3"))["spans"]
     assert conversation["tags"]["plan_id"] == "plan1" and conversation["tags"]["steps"] == "triage"
+
+
+@pytest.mark.asyncio
+async def test_what_no_store_writes_goes_in_a_trace_as_its_text_and_the_trace_is_saved(tracing, caplog):
+    """A model's words echoed into a trace (an Assist note, a tool's input, an error naming what it was given) may hold
+    what no store writes, as a provider decodes them with Python's json: a lone surrogate, an integer past 64 bits.
+    Each goes in as its text, so the trace is saved on any Home Assistant (from 2027.1 a store raises on them)."""
+    async with for_run("run9"):
+        journal("info", "Filed: the lights \ud800", note="the lights \ud800", turn=10**30, seen={"\ud800": [10**30]})
+        with pytest.raises(ValueError), span("lookup"):
+            raise ValueError("No light named \ud800")
+    with open(tracing.hass.config.path(".storage", f"{DOMAIN}.trace_run9"), encoding="utf-8") as file:
+        saved = json.load(file)["data"]
+    [filed] = [e for e in saved["journal"] if e["message"].startswith("Filed")]
+    assert filed["message"] == "Filed: the lights \\ud800"
+    assert filed["tags"] == {"run_id": "run9", "note": "the lights \\ud800", "turn": str(10**30),
+                             "seen": {"\\ud800": [str(10**30)]}}
+    [lookup] = [s for s in saved["spans"] if s["name"] == "lookup"]
+    assert lookup["error"] == "ValueError: No light named \\ud800" and "Error writing config" not in caplog.text
 
 
 @pytest.mark.asyncio

@@ -18,6 +18,7 @@ from . import household, touchpoints
 from .const import DOMAIN
 from .reflective import ROLE_ACTIVE
 from .runtime import loaded
+from .serialization import writable
 
 
 class FileImprovement(llm.Tool):
@@ -41,7 +42,9 @@ class FileImprovement(llm.Tool):
             chat_log = None
         runtime = loaded(hass)
         user_id = getattr(getattr(llm_context, "context", None), "user_id", None)
-        key = await runtime.recorder.file(chat_log.conversation_id, tool_input.tool_args.get("what_to_improve"),
+        said = tool_input.tool_args.get("what_to_improve")  # The model's, unchecked: kept as text every store writes.
+        note = None if said is None else writable(str(said))
+        key = await runtime.recorder.file(chat_log.conversation_id, note,
                                           user_id) if runtime is not None and chat_log is not None else None
         if key is None:
             return llm.ToolResult(data={"filed": False,
