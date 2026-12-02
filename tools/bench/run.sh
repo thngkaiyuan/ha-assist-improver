@@ -18,15 +18,23 @@ runtime=${BENCH_RUNTIME:-$(docker info > /dev/null 2>&1 && echo docker || echo c
 case $(uname -m) in arm64|aarch64) arch=aarch64 ;; x86_64|amd64) arch=amd64 ;; *) arch=$(uname -m) ;; esac
 start=$SECONDS
 
-# The image, by digest: the channel's tag may move during the run.
+# The image, by digest: the channel's tag may move during the run. A pull is only a download, which the registry can
+# cut off (ghcr.io has, mid-layer): one that fails is made again, up to three times in all.
 image=ghcr.io/home-assistant/home-assistant:$channel
 case $runtime in
-  docker) docker pull -q "$image" > /dev/null || exit 1
-    ref=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image") ;;
-  container) container image pull --progress none "$image" > /dev/null || exit 1
-    digest=$(container image inspect "$image" | sed -n 's/.*"digest" : "\(sha256:[0-9a-f]*\)".*/\1/p' | head -1)
-    ref=${image%:*}@$digest ;;
+  docker) pull=(docker pull -q "$image") ;;
+  container) pull=(container image pull --progress none "$image") ;;
   *) echo "run.sh: BENCH_RUNTIME is docker or container" >&2; exit 2 ;;
+esac
+for try in 1 2 3; do
+  "${pull[@]}" > /dev/null && break
+  [ $try = 3 ] && exit 1
+  sleep $((try * 10))
+done
+case $runtime in
+  docker) ref=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image") ;;
+  container) digest=$(container image inspect "$image" | sed -n 's/.*"digest" : "\(sha256:[0-9a-f]*\)".*/\1/p' | head -1)
+    ref=${image%:*}@$digest ;;
 esac
 export BENCH_IMAGE=$ref BENCH_RUNTIME=$runtime BENCH_LANDLOCK=$landlock BENCH_HOST=127.0.0.1
 pulled=$((SECONDS - start))

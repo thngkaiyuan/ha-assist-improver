@@ -13,10 +13,16 @@ mkdir -p "$work"
 start=$SECONDS
 
 # The channel's versions: HA OS's (its generic x86-64 VM image) and Home Assistant's; the Supervisor's in known().
-versions=$(curl -fsSL -A assist-improver-bench "https://version.home-assistant.io/$channel.json")
+# A download the server cuts off or fails is made again, up to three times in all (fetch), each time into a file:
+# curl starts a file again, never what it already wrote to a pipe.
+fetch() { curl -fsSL --retry 2 --retry-all-errors "$@"; }
+fetch -A assist-improver-bench -o "$work/versions.json" "https://version.home-assistant.io/$channel.json"
+versions=$(< "$work/versions.json")
 os=$(jq -r .hassos.ova <<< "$versions")
 core=${2:-$(jq -r '.homeassistant["qemux86-64"]' <<< "$versions")}
-curl -fsSL "https://os-artifacts.home-assistant.io/$os/haos_ova-$os.qcow2.xz" | xz -dc > "$work/haos.qcow2"
+fetch -o "$work/haos.qcow2.xz" "https://os-artifacts.home-assistant.io/$os/haos_ova-$os.qcow2.xz"
+xz -dc "$work/haos.qcow2.xz" > "$work/haos.qcow2"
+rm "$work/haos.qcow2.xz"
 
 # HA OS's debug access: at boot it imports authorized_keys from a drive labeled CONFIG and starts SSH on 22222.
 rm -f "$work/key" "$work/key.pub"
