@@ -3,8 +3,13 @@ for each new set of Home Assistant versions, stable's tests cover every supporte
 finds the guard's Landlock line and anything of the improver's (an error, or a blocking call on Home Assistant's event
 loop), and the badges say what a run tested."""
 
+import base64
 import importlib.util
+import json
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -189,3 +194,45 @@ def test_a_badge_never_goes_back_to_an_older_runs():
     assert badges.kept({**ours, "run": 43}, ours)  # A newer run's, written before this one finished.
     assert badges.kept(ours, ours)  # Written already.
     assert not badges.kept({**ours, "message": "2027.1.0b1 failing", "color": "red"}, ours)  # The run tried again.
+
+
+def gh(monkeypatch, *answers):
+    """gh api, stood in: each call gets the next answer, (exit code, stdout, stderr); the calls made, as (method,
+    path). No wait between tries."""
+    calls = []
+
+    def run(argv, **_):
+        calls.append((argv[3], argv[4]))
+        code, out, err = answers[len(calls) - 1]
+        return SimpleNamespace(returncode=code, stdout=out, stderr=err)
+    monkeypatch.setattr(badges.subprocess, "run", run)
+    monkeypatch.setattr(badges.time, "sleep", lambda seconds: None)
+    return calls
+
+
+EMPTY = (1, "", "unexpected end of JSON input")  # gh's words for an empty answer from GitHub: no HTTP status.
+
+
+def test_a_badge_github_gives_no_answer_or_a_5xx_for_is_read_and_tried_again_a_write_that_landed_kept(
+        monkeypatch, capsys):
+    ours = badges.endpoint("Home Assistant dev", "2027.1 passing", "brightgreen", 42)
+    stored = {"content": base64.b64encode(json.dumps(ours).encode()).decode(), "sha": "abc"}
+    calls = gh(monkeypatch, EMPTY, (1, "", "gh: Not Found (HTTP 404)"), (1, "", "gh: Bad Gateway (HTTP 502)"),
+               (0, json.dumps(stored), ""))
+    badges.publish("dev.json", ours)
+    assert [method for method, _ in calls] == ["GET", "GET", "PUT", "GET"]
+    assert capsys.readouterr().out == "dev.json: kept (run 42)\n"  # The write GitHub didn't answer had landed.
+    gh(monkeypatch, *[EMPTY] * badges.TRIES)
+    with pytest.raises(SystemExit, match="reading dev.json on badges: unexpected end of JSON input"):
+        badges.publish("dev.json", ours)
+
+
+@pytest.mark.parametrize("answers, doing", [
+    ([(1, "", "gh: Resource not accessible by integration (HTTP 403)")], "reading"),
+    ([(1, "", "gh: Not Found (HTTP 404)"), (1, "", "gh: Resource not accessible by integration (HTTP 403)")],
+     "writing")])
+def test_a_badge_github_refuses_fails_at_once_with_its_words(monkeypatch, answers, doing):
+    calls = gh(monkeypatch, *answers)
+    with pytest.raises(SystemExit, match=f"{doing} dev.json on badges: gh: Resource not accessible"):
+        badges.publish("dev.json", badges.endpoint("Home Assistant dev", "2027.1 passing", "brightgreen", 42))
+    assert len(calls) == len(answers)

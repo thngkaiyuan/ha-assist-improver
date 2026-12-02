@@ -19,7 +19,8 @@ import time
 from pathlib import Path
 
 BRANCH = "badges"
-TRIES = 5  # Writes to one branch at once can clash: each file is read and written again, up to this many times.
+TRIES = 5  # Writes to one branch at once can clash, and GitHub can fail to answer: each file is read and written
+# again, up to this many times.
 
 
 def endpoint(label, message, color, run):
@@ -71,34 +72,43 @@ def kept(stored, ours):
 
 
 def api(method, path, body=None):
-    """gh api: (200, its JSON answer) on success, else (its HTTP status, None)."""
+    """gh api: (200, its JSON answer) on success, else (its HTTP status, gh's words), the status None when gh gives
+    none (GitHub's answer was empty or cut off)."""
     done = subprocess.run(["gh", "api", "-X", method, path, *(["--input", "-"] if body else [])],
                           input=json.dumps(body) if body else None, capture_output=True, text=True)
     if done.returncode == 0:
         return 200, json.loads(done.stdout or "null")
     status = re.search(r"\(HTTP (\d{3})\)", done.stderr)
-    if not status:
-        sys.exit(done.stderr.strip())
-    return int(status.group(1)), None
+    return int(status.group(1)) if status else None, done.stderr.strip()
+
+
+def transient(status):
+    """Whether a failure may not happen again: GitHub's answer was empty or cut off (no status), or a 5xx."""
+    return status is None or status >= 500
 
 
 def publish(name, ours):
+    """Our file, unless the stored one is kept. A clash with another write (409, 422) or a transient failure is read
+    again and tried again, up to TRIES times: reading again shows a write that did land as kept. Anything else fails
+    at once, with gh's words."""
     path = f"repos/{{owner}}/{{repo}}/contents/{name}"
     for attempt in range(TRIES):
         status, answer = api("GET", f"{path}?ref={BRANCH}")
-        if status not in (200, 404):
-            sys.exit(f"badges.py: reading {name} on {BRANCH}: HTTP {status}")
-        stored = json.loads(base64.b64decode(answer["content"])) if answer else None
-        if kept(stored, ours):
-            return print(f"{name}: kept (run {stored.get('run')})")
-        content = base64.b64encode(json.dumps(ours).encode() + b"\n").decode()
-        status, _ = api("PUT", path, {"message": f"{name} from run {ours['run']}", "content": content,
-                                      "branch": BRANCH, **({"sha": answer["sha"]} if answer else {})})
-        if status == 200:
-            return print(f"{name}: {ours['message']}")
-        if status not in (409, 422) or attempt == TRIES - 1:
-            sys.exit(f"badges.py: writing {name} on {BRANCH}: HTTP {status}")
-        time.sleep(2 ** attempt + random.random())  # Another write moved the branch: read it again.
+        doing, again = "reading", transient(status)
+        if status in (200, 404):
+            file = answer if status == 200 else None
+            stored = json.loads(base64.b64decode(file["content"])) if file else None
+            if kept(stored, ours):
+                return print(f"{name}: kept (run {stored.get('run')})")
+            content = base64.b64encode(json.dumps(ours).encode() + b"\n").decode()
+            status, answer = api("PUT", path, {"message": f"{name} from run {ours['run']}", "content": content,
+                                               "branch": BRANCH, **({"sha": file["sha"]} if file else {})})
+            if status == 200:
+                return print(f"{name}: {ours['message']}")
+            doing, again = "writing", status in (409, 422) or transient(status)
+        if not again or attempt == TRIES - 1:
+            sys.exit(f"badges.py: {doing} {name} on {BRANCH}: {answer or f'HTTP {status}'}")
+        time.sleep(2 ** attempt + random.random())  # Another write moved the branch, or GitHub failed: read it again.
 
 
 def main():
