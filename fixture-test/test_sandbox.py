@@ -587,7 +587,18 @@ LEFT = {
     "automation.good_night": ({"triggers": [{"trigger": "event", "event_type": "night"}],
                                "actions": [{"event": "slept"}]}, "off", {"id": "good_night", "last_triggered": RAN}),
     "script.press": ({"sequence": [{"event": "pressed"}]}, "off", {"last_triggered": RAN}),
-    "scene.evening": ({"entities": {"input_boolean.guest": "on"}}, RAN, {"id": "evening"})}
+    "scene.evening": ({"entities": {"input_boolean.guest": "on"}}, RAN, {"id": "evening"}),
+    # Those whose settings have them start otherwise after a restart of Home Assistant, which the home didn't have.
+    "input_boolean.away": ({"initial": False}, "on", {}),
+    "input_datetime.nap": ({"has_date": False, "has_time": True, "initial": "01:00:00"}, "05:06:07", {}),
+    "input_number.limit": ({"min": 0, "max": 50, "step": 0.5, "mode": "slider", "initial": 3}, "20.5", {}),
+    "input_select.scene": ({"options": ["Day", "Night"], "initial": "Day"}, "Night", {}),
+    "input_text.said": ({"min": 0, "max": 100, "mode": "text", "initial": "Hello"}, "Goodbye", {}),
+    "counter.laps": ({"initial": 0, "step": 1, "minimum": None, "maximum": None, "restore": False}, "7", {}),
+    "timer.laundry": ({"duration": "1:00:00", "restore": False}, "active", {
+        "duration": "1:00:00", "remaining": "0:10:00", "finishes_at": "2026-03-01T06:10:00+00:00"}),
+    "automation.porch": ({"initial_state": True, "triggers": [{"trigger": "event", "event_type": "dusk"}],
+                          "actions": [{"event": "lit"}]}, "off", {"id": "porch", "last_triggered": RAN})}
 LAST = ("last_triggered", "remaining", "finishes_at")  # What of its attributes says how the home left it.
 USED = (("input_boolean.turn_off", "input_boolean.guest"), ("counter.increment", "counter.cups"),
         ("automation.turn_on", "automation.good_night"), ("timer.pause", "timer.oven"))  # A baseline's turn.
@@ -664,7 +675,9 @@ async def test_a_sandbox_starts_each_helper_automation_script_and_scene_as_the_h
     was = as_left(seeded["states"])
     assert as_left(await run(seeded, now)) == was
     louder = {**seeded["automations"][0], "actions": [{"event": "slept_well"}]}
-    assert as_left(await run(changed(seeded, {"automations": {"good_night": louder}}), now)) == was
+    added = {**louder, "id": "dawn", "alias": "dawn", "initial_state": False}  # New, so it starts as it says.
+    after = await run(changed(seeded, {"automations": {"good_night": louder, "dawn": added}}), now)
+    assert as_left(after) == was and after["automation.dawn"]["state"] == "off"
     after, moves = await run(seeded, turn)
     assert [after[entity_id]["state"] for _, entity_id in USED] == ["off", "8", "on", "paused"]
     assert as_left(await run(as_moved(seeded, moves), now)) == as_left(after) and effect_guards == []

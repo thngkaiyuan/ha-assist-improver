@@ -393,7 +393,7 @@ def _store(folder, home, setup, groups):
     stand-in integration, its unique ID its integration's and its own: two integrations may share one; no entry until
     its stand-in's adds it, so moving its device to the stand-in doesn't remove it); the states
     Home Assistant's own integrations restore (a helper's value, an automation on or off, when a script last ran); and
-    the helpers' own storage, as today's."""
+    the helpers' own storage, as today's, each starting as the home left it (_as_left)."""
     import attr
     from homeassistant.core import State
     from homeassistant.helpers import (area_registry as ar, device_registry as dr, entity_registry as er,
@@ -448,8 +448,20 @@ def _store(folder, home, setup, groups):
         (storage / restore_state.STORAGE_KEY).write_text(json_dumps({
             "version": restore_state.STORAGE_VERSION, "key": restore_state.STORAGE_KEY, "data": restored}))
     for domain, helper in (setup.get("helpers") or {}).items():
-        if helper.get("storage") is not None:
-            (storage / domain).write_text(json.dumps(helper["storage"]))
+        if (kept := helper.get("storage")) is not None:
+            data = kept.get("data") or {}
+            (storage / domain).write_text(json.dumps({**kept, "data": {
+                **data, "items": [_as_left(domain, i) for i in data.get("items") or []]}}))
+
+
+def _as_left(domain, settings):
+    """A helper's settings, to start it as the home left it where they wouldn't after a restart of Home Assistant: no
+    value of its own to start at (initial; a counter keeps it, as it resets to it too), and a counter or timer
+    restored (restore)."""
+    settings = settings or {}
+    if domain in ("counter", "timer"):
+        return {**settings, "restore": True}
+    return {k: v for k, v in settings.items() if k != "initial"}
 
 
 def seed_options(today, turn):
@@ -503,7 +515,8 @@ async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=
     wanted = [d for d in ("conversation", "assist_pipeline", "sun", *(setup.get("helpers") or {}), *integrations)
               if d not in hass.config.components]
     for domain in wanted:
-        conf = ((setup.get("helpers") or {}).get(domain) or {}).get("yaml") or {}
+        yaml = (((setup.get("helpers") or {}).get(domain) or {}).get("yaml") or {}).get(domain) or {}
+        conf = {domain: {i: _as_left(domain, settings) for i, settings in yaml.items()}} if yaml else {}
         if not await set_up(hass, domain, conf):
             raise RuntimeError(f"The sandbox could not set up {domain}")
     unregistered = [e for e, s in (source.get("states") or {}).items() if e.split(".", 1)[0] in platforms
@@ -520,6 +533,12 @@ async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=
                 standin.STANDIN, context={"source": SOURCE_IMPORT}, data={"group": group, "title": found["title"]}))
         if made["result"].state is not ConfigEntryState.LOADED:
             raise RuntimeError(f"The sandbox could not stand in for {found['title']}")
+    # The home's automations start on or off as they were, not as an initial_state has them after a restart; a change's
+    # new one starts as its own says.
+    had = {(s.get("attributes") or {}).get("id") for e, s in (source.get("states") or {}).items()
+           if e.startswith("automation.")}
+    automations = [{k: v for k, v in a.items() if k != "initial_state" or (a.get("id") and str(a["id"]) not in had)}
+                   for a in automations or ()]
     own = {domain for domain, loaded in (("script", scripts), ("automation", automations),
                                          ("scene", source.get("scenes"))) if loaded}
     assistant = {e for e, x in (source.get("entities") or {}).items()  # Its provider sets them up (load_assistant).
