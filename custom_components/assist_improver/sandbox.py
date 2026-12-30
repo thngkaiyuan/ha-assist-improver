@@ -38,7 +38,7 @@ from . import clock, standin
 from .cases import CaseError
 from .const import DOMAIN
 from .digest import kept
-from .recorder import Actions, acted
+from .recorder import Actions
 from .serialization import plain
 from .touchpoints import relied_on, resolve
 
@@ -151,25 +151,16 @@ def _tool_windows(hass, conversation_id, cap):
 
 
 @contextmanager
-def _call_log(hass, held, request_id):
+def _call_log(hass, request_id):
     """In a sandbox's loop, while a turn runs: its call log, as a recording keeps one (recorder.Actions, DETAILS
-    P8.2.10): every action call under the turn's request (request_id: its context's), a script's own included, the
-    one a failing tool call of its conversation (held's) ended in marked with its error (recorder.acted). Each {at,
-    action, data, context, under?, error?}."""
-    subscribe, events = resolve("chat_log_subscribe"), resolve("chat_log_events")
-    log, actions, since = Actions(), [], [None]
+    P8.2.10): every action call under the turn's request (request_id: its context's), a script's own included, each
+    {at, action, data, context, under?, error?, error_type?}."""
+    log, actions = Actions(), []
     log.watch(None, request_id, actions)
-
-    def heard(chat, kind, data):
-        if chat == held.get("conversation") and kind == events.CONTENT_ADDED:
-            since[0] = acted(actions, plain(data.get("content") or {}), since[0])
     stop_calls = hass.bus.async_listen(EVENT_CALL_SERVICE, log.heard)
-    with relied_on("chat_log_subscribe"):
-        unsubscribe = subscribe(hass, heard)
     try:
         yield actions
     finally:
-        unsubscribe()
         stop_calls()
 
 
@@ -829,14 +820,14 @@ async def run_turn(hass, text, conversation_id, context, language, agent_id, dev
     from homeassistant.components import conversation
     from homeassistant.core import Context
     from homeassistant.helpers import chat_session
-    sandbox, usage, held = hass.data[SANDBOX_KEY], [], {}
+    sandbox, usage = hass.data[SANDBOX_KEY], []
     marks = {k: len(getattr(sandbox, k)) for k in MARKED}
-    with _call_log(hass, held, context["id"]) as actions:  # Until what the turn set off has run (snapshot).
+    with _call_log(hass, context["id"]) as actions:  # Until what the turn set off has run (snapshot).
         with chat_session.async_get_chat_session(  # Its owner: whoever says the turn (async_converse).
                 hass, sandbox.conversations.get(conversation_id, conversation_id), context=None) as session, \
                 conversation.async_get_chat_log(hass, session) as chat_log, \
                 _tool_windows(hass, session.conversation_id, _epoch(until)):
-            sandbox.conversations[conversation_id] = held["conversation"] = session.conversation_id
+            sandbox.conversations[conversation_id] = session.conversation_id
             start = len(chat_log.content)
             resolve("chat_log_trace")  # What a provider reports of a turn reaches only the chat log's trace.
             traced = chat_log.async_trace
