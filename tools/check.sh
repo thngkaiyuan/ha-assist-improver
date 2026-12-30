@@ -1,8 +1,8 @@
 #!/bin/bash
 # The full test gate: the four suites (offline, panel, end-to-end, graph) side by side on this checkout, each on its
 # own pytest-xdist workers. Prints the commit and whether the tree is clean before and after, each suite's result
-# line (with its failed tests), and a verdict. Exit 0 only when every suite passed on a clean tree whose commit didn't
-# move (with --coverage, and the report found all its data); 1 otherwise.
+# line (with its failed tests, and on CI why each failed), and a verdict. Exit 0 only when every suite passed on a clean
+# tree whose commit didn't move (with --coverage, and the report found all its data); 1 otherwise.
 # Usage: tools/check.sh [--coverage DIR]. CHECK_LOGS=<folder> keeps the logs (and a failing journey's Home Assistant
 # folder) there; a new temp folder otherwise, kept and printed when something fails. On the bench (tools/bench/run.sh
 # sets BENCH_IMAGE), the offline and graph suites run in Home Assistant's image, and each journey's Home Assistant too.
@@ -70,7 +70,7 @@ SUITES=(offline panel e2e graph)
 pytest_ha() {  # pytest on Home Assistant's Python: the checkout's .venv, or on the bench the image's (tools/bench).
   if [ -z "$IMAGE" ]; then exec "$PY" -m pytest "${@:2}"; fi
   exec tools/bench/ha.sh run "assist-improver-$1-$$" --cpus 8 --memory 8G -e "BENCH_LANDLOCK=${BENCH_LANDLOCK:-}" \
-    -- sh tools/bench/tests.sh "${@:2}"
+    -e "CI=${CI:-}" -- sh tools/bench/tests.sh "${@:2}"
 }
 ARGS=(-q -p no:cacheprovider -p pytest_sigterm)  # Each suite takes being stopped as an interrupt (pytest_sigterm.py).
 run() {
@@ -81,6 +81,17 @@ run() {
     e2e) E2E_RUNS_DIR=$LOGS/e2e-runs exec "$RUNNER" -m pytest tools/e2e "${ARGS[@]}" -n "$(workers 8 2)" ;;
     graph) pytest_ha graph fixture-test/graph --graph "${ARGS[@]}" -n "$(workers 6)" ;;
   esac
+}
+
+# A suite's failed tests, from pytest's short summary. With CI set, as GitHub sets it, that has each one's whole
+# message; without, what fits in 80 columns after the test's name, often nothing. Up to 5 lines a test, one past 20
+# tests; then up to 3 E lines of a traceback, which say why a test file didn't import. A message can hold a line of
+# ==== itself: only pytest's own, with words in it, starts or ends the summary.
+failures() {
+  sed '$d' "$1" | awk '  # Without the last line, the result.
+    /^(=+|!+) .* (=+|!+)$/ { summary = / short test summary info /; next }
+    summary && /^(FAILED|ERROR) / { tests++; lines = 0; most = tests > 20 ? 1 : 5 }
+    summary && tests && (lines < most || (lines < most + 3 && /^E  /)) { print "   " substr($0, 1, 500); lines++ }'
 }
 
 # Each suite in a process group of its own (job control). Ctrl-C, or the script being stopped (by CHECK_BUDGET too),
@@ -108,7 +119,7 @@ for i in "${!SUITES[@]}"; do
     [ "$status" -gt 128 ] && kill -0 "${pids[$i]}" 2>/dev/null || break
   done
   echo "== $suite: $(tail -1 "$LOGS/$suite.log")"
-  grep -E '^(FAILED|ERROR) ' "$LOGS/$suite.log" | sed 's/^/   /'
+  failures "$LOGS/$suite.log"
   [ "$status" = 0 ] || failed+=("$suite")
 done
 [ -z "$watchdog" ] || kill -- "-$watchdog" 2>/dev/null  # Before the trap goes, or its stop would end this script.
