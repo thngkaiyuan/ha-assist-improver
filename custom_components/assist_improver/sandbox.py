@@ -945,9 +945,9 @@ async def call_tool(hass, api, tool_input):
 async def observe(hass, source, moves=()):
     """Move on to the next recorded turn: its time (advance), and what others in the home moved since, on top of what
     the replay did itself. moves: each skipped turn's then this one's, in order (simulation.moved_by_others). What the
-    moves set off is waited for, as others' doing too. A device's stand-in takes its move itself
-    (standin.StandIn.hold), what another integration here holds takes it through Home Assistant (_reproduce), and a
-    state nothing holds is set as it moved."""
+    moves set off is others' doing too, done here but for its waits: those, like a script's still waiting, go on into
+    the turn, as at home. A device's stand-in takes its move itself (standin.StandIn.hold), what another integration
+    here holds takes it through Home Assistant (_reproduce), and a state nothing holds is set as it moved."""
     from homeassistant.core import State
     await advance(hass, source.get("at"))
     _run_at(hass, source)
@@ -968,7 +968,7 @@ async def observe(hass, source, moves=()):
                 else:
                     held.append(State(entity_id, state, attributes | move["attributes"]))
             await _reproduce(hass, held)
-        await hass.async_block_till_done()
+        await hass.loop.settle(hass.loop.clock.now(), until=hass.async_block_till_done())
     finally:
         sandbox.observing = False
 

@@ -383,6 +383,27 @@ async def test_a_ten_minute_script_delay_settles_in_a_replay(hass, monkeypatch, 
 
 
 @pytest.mark.asyncio
+async def test_a_script_still_waiting_as_the_next_turn_comes_waits_on_through_it(hass, monkeypatch, provider_process):
+    """Assist starts the household's script that waits ten minutes, then switches the porch on. Turn 2 comes a minute
+    before that and switches the porch off: the replay says it at its recorded time, the script still waiting, and the
+    porch comes on after it, as at home, before turn 3."""
+    record = conversation(timedelta(minutes=9), timedelta(minutes=10))
+    scripts = {"slow": {"alias": "Slow", "sequence": [{"delay": {"minutes": 10}}, *porch()]}}
+    for turn in record["turns"]:
+        turn["source"]["exposure"] |= {"script.slow": True, PORCH: True}
+    found, _ = await replayed(hass, monkeypatch, record, [
+        *relay_off(call("intent__HassTurnOn", name="Slow")),
+        [call("intent__HassTurnOff", name="Fixture porch", domain=["switch"])], [{"type": "text", "text": "Ok."}]],
+        through=2, scripts=scripts)
+    assert found["status"] == "reproduced", found.get("error")
+    second, (one, two) = datetime.fromisoformat(record["turns"][1]["source"]["at"]), found["steps"]
+    assert second <= datetime.fromisoformat(two["output"][0]["created"]) < second + timedelta(seconds=30)
+    assert one["home"]["script.slow"]["state"] == "on" and PORCH not in one["home"]
+    assert [c["new"] for c in two["changes"] if c["entity_id"] == PORCH] == ["on"]
+    assert two["home"][PORCH]["state"] == "on"
+
+
+@pytest.mark.asyncio
 async def test_a_command_for_later_stays_held_in_a_replay(hass, monkeypatch, provider_process):
     """Assist sets a command to run in five minutes, as Home Assistant offers it (2026.12's schedule command tool, a
     timer's command before): the replay logs it as a call beyond the home, and when its time comes on the way to
