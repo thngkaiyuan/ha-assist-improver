@@ -440,9 +440,10 @@ def _store(folder, home, setup, groups):
         (storage / registry.STORAGE_KEY).write_text(json_dumps({
             "version": registry.STORAGE_VERSION_MAJOR, "minor_version": registry.STORAGE_VERSION_MINOR,
             "key": registry.STORAGE_KEY, "data": data}))
-    now = dt_util.utcnow()
-    with relied_on("restore_storage"):
-        restored = [stored(State(e, s["state"], s.get("attributes") or {}), None, now).as_dict()
+    now, registered = dt_util.utcnow(), home.get("entities") or {}
+    with relied_on("restore_storage"):  # A registered entity's is found only by its registry entry's id.
+        restored = [stored(State(e, s["state"], s.get("attributes") or {}), None, now,
+                           (registered.get(e) or {}).get("id")).as_dict()
                     for e, s in (home.get("states") or {}).items() if e.split(".", 1)[0] in domains]
         (storage / restore_state.STORAGE_KEY).write_text(json_dumps({
             "version": restore_state.STORAGE_VERSION, "key": restore_state.STORAGE_KEY, "data": restored}))

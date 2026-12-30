@@ -85,7 +85,7 @@ TOUCHPOINTS = {
     "device_storage": Touchpoint("homeassistant.helpers.device_registry:DeviceEntry", "replays", "sandbox.py",
                                  ("as_storage_fragment",)),
     "restore_storage": Touchpoint("homeassistant.helpers.restore_state:StoredState", "replays", "sandbox.py",
-                                  ("as_dict",)),
+                                  ("as_dict", "entity_registry_id")),
     "storage_folder": Touchpoint("homeassistant.helpers.storage:STORAGE_DIR", "replays", "replay.py, sandbox.py"),
     "sandbox_exposure": Touchpoint(_EXPOSE[0], "replays", "sandbox.py", _EXPOSE[1]),
     # Replaced on the instance: HA's timer manager's start_timer, and each turn's chat log's async_trace.

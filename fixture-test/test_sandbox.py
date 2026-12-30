@@ -567,6 +567,109 @@ async def test_a_sandbox_seeded_as_a_baselines_home_after_a_turn_is_that_home_it
     assert restored == baseline and porch == "on" and effect_guards == []
 
 
+# Each kind of entity Home Assistant's own integrations restore as they start, set by its own settings and as a home
+# left it: {entity_id: (its settings, its state, attributes)}. None of these states is what the kind starts as itself.
+RAN = "2026-02-28T20:00:00+00:00"
+LEFT = {
+    "input_boolean.guest": ({}, "on", {}), "input_button.bell": ({}, RAN, {}),
+    "input_datetime.alarm": ({"has_date": True, "has_time": True}, "2026-03-04 05:06:07", {}),
+    "input_datetime.day": ({"has_date": True, "has_time": False}, "2026-03-04", {}),
+    "input_datetime.wake": ({"has_date": False, "has_time": True}, "05:06:07", {}),
+    "input_number.target": ({"min": 0, "max": 50, "step": 0.5, "mode": "slider"}, "20.5", {}),
+    "input_select.mode": ({"options": ["Home", "Away"]}, "Away", {}),
+    "input_text.note": ({"min": 0, "max": 100, "mode": "text"}, "Buy milk", {}),
+    "counter.cups": ({"initial": 0, "step": 1, "minimum": None, "maximum": None, "restore": True}, "7", {}),
+    "timer.oven": ({"duration": "1:00:00", "restore": True}, "active", {
+        "duration": "1:00:00", "remaining": "0:10:00", "finishes_at": "2026-03-01T06:10:00+00:00"}),
+    "timer.wash": ({"duration": "1:00:00", "restore": True}, "paused", {
+        "duration": "1:00:00", "remaining": "0:40:00"}),
+    "schedule.quiet": ({"sunday": [{"from": "05:00:00", "to": "07:00:00"}]}, "on", {}),  # By the time alone.
+    "automation.good_night": ({"triggers": [{"trigger": "event", "event_type": "night"}],
+                               "actions": [{"event": "slept"}]}, "off", {"id": "good_night", "last_triggered": RAN}),
+    "script.press": ({"sequence": [{"event": "pressed"}]}, "off", {"last_triggered": RAN}),
+    "scene.evening": ({"entities": {"input_boolean.guest": "on"}}, RAN, {"id": "evening"})}
+LAST = ("last_triggered", "remaining", "finishes_at")  # What of its attributes says how the home left it.
+USED = (("input_boolean.turn_off", "input_boolean.guest"), ("counter.increment", "counter.cups"),
+        ("automation.turn_on", "automation.good_night"), ("timer.pause", "timer.oven"))  # A baseline's turn.
+
+
+def left(yaml):
+    """LEFT as a home's snapshot (kept_home) and today's setup beyond it: its helpers in configuration.yaml or their
+    own storage."""
+    items = {}
+    for entity_id, (settings, _, _) in LEFT.items():
+        domain, name = entity_id.split(".")
+        items.setdefault(domain, {})[name] = {"name": name, **settings}
+    scripts, automations, scenes = (items.pop(d) for d in ("script", "automation", "scene"))
+    seeded = {"at": "2026-03-01T06:00:00+00:00", "time_zone": "UTC", "entities": {e: {} for e in LEFT},
+              "states": {e: {"state": s, "attributes": {"friendly_name": e.split(".")[1], **a}}
+                         for e, (_, s, a) in LEFT.items()},
+              "scripts": {n: {"alias": n, "sequence": s["sequence"]} for n, s in scripts.items()},
+              "automations": [{"id": n, "alias": a.pop("name"), **a} for n, a in automations.items()],
+              "scenes": [{"id": n, **s} for n, s in scenes.items()]}
+    return kept_home(seeded), {"helpers": {domain: {
+        "yaml": {domain: found} if yaml else None,
+        "storage": None if yaml else {"version": 1, "minor_version": 1, "key": domain, "data": {
+            "items": [{"id": n, **i} for n, i in found.items()]}}}
+        for domain, found in items.items()}}
+
+
+def as_left(home):
+    """How a home's states say each of LEFT was left."""
+    return {e: (home[e]["state"], {k: v for k, v in home[e]["attributes"].items() if k in LAST}) for e in LEFT}
+
+
+def test_each_kind_of_helper_a_sandbox_sets_up_is_checked_to_start_as_the_home_left_it():
+    """Each of Home Assistant's own list of helpers that a sandbox sets up (replay._helpers) has a row in LEFT: all
+    but the manual alarm panel, whose entities are stood in for."""
+    import json
+    from pathlib import Path
+    import homeassistant
+    found = json.loads(Path(homeassistant.__file__).with_name("generated").joinpath("integrations.json").read_text())
+    kinds = {domain for domain, helper in found["helper"].items() if not helper["config_flow"]} - {"manual"}
+    assert kinds <= {entity_id.split(".")[0] for entity_id in LEFT}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("registered", [True, False])
+@pytest.mark.parametrize("yaml", [True, False])
+async def test_a_sandbox_starts_each_helper_automation_script_and_scene_as_the_home_left_it(
+        hass, effect_guards, registered, yaml):
+    """Home Assistant's own integrations restore the state each had, in the entity registry (as each with an ID of its
+    own is) or not: at a recorded moment, with an automation's configuration changed, and as a baseline's turn left
+    the home (DETAILS P6.2)."""
+    from custom_components.assist_improver.changes import changed
+    from custom_components.assist_improver.replay import as_moved
+    from custom_components.assist_improver.sandbox import home_now, moved
+
+    seeded, setup = left(yaml)
+    if not registered:
+        seeded["entities"] = {}
+
+    async def now(h):
+        return home_now(h)
+
+    async def turn(h):
+        for action, entity_id in USED:
+            await h.services.async_call(*action.split("."), {"entity_id": entity_id}, blocking=True)
+        await h.async_block_till_done()
+        return home_now(h), moved(h.data[SANDBOX_KEY].moment, home_now(h))
+
+    async def run(home, fn):
+        sandbox = await started(home, "UTC", setup, scripts=home["scripts"], automations=home["automations"])
+        try:
+            return await sandbox.run(fn)
+        finally:
+            await sandbox.stop()
+    was = as_left(seeded["states"])
+    assert as_left(await run(seeded, now)) == was
+    louder = {**seeded["automations"][0], "actions": [{"event": "slept_well"}]}
+    assert as_left(await run(changed(seeded, {"automations": {"good_night": louder}}), now)) == was
+    after, moves = await run(seeded, turn)
+    assert [after[entity_id]["state"] for _, entity_id in USED] == ["off", "8", "on", "paused"]
+    assert as_left(await run(as_moved(seeded, moves), now)) == as_left(after) and effect_guards == []
+
+
 # What a stand-in of each entity domain starts as where a service needs something to act on: its state (else unknown)
 # and attributes, as its integration would show them.
 EVERY_STATE = {"light": "off", "switch": "off", "fan": "off", "siren": "off", "remote": "off", "humidifier": "off",
