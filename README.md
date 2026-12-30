@@ -11,7 +11,7 @@
 
 [![Open Assist Improver in your Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=thngkaiyuan&repository=ha-assist-improver&category=integration)
 
-> **Early release.** Used every day in my household, on Home Assistant 2026.11.0. Tell me how it works in yours: [open an issue](https://github.com/thngkaiyuan/ha-assist-improver/issues).
+> **Early release.** Runs in my household, on Home Assistant 2026.11.0. I can't see how it does in yours, so [tell me how it's working for you](https://github.com/thngkaiyuan/ha-assist-improver/discussions/2), or [open an issue](https://github.com/thngkaiyuan/ha-assist-improver/issues).
 
 ![Saying you are cold: three turns today, one turn with exact words after the first improvement, one natural turn after the second](https://raw.githubusercontent.com/thngkaiyuan/ha-assist-improver/main/assets/smoother.png)
 
