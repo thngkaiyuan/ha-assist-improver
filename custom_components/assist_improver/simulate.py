@@ -31,16 +31,16 @@ from .cases import (CaseError, calls_in, digest, recording_turns, replay_readine
                     transcript)
 from .changes import apis_now, setup_from_changes
 from .const import DOMAIN, STORAGE_VERSION, TESTED_PROVIDERS
-from .digest import _clip, _naming
-from .exploration import BETWEEN_TURNS, BY_ASSISTANT, session_view
+from .digest import _clip, _naming, kept, request_of, requests
+from .exploration import session_view
 from .failures import closing
 from .instructions import is_edit, live, ran_with, target
 from .replay import SandboxHome, today as setup_today
 from .sandbox import seeded
 from .serialization import plain
 from .settings import role_model
-from .simulation import (_request_changes, assist_settings, assist_transitions, moved_by_others, per_entity,
-                         same_effects, same_settings, setting_off)
+from .simulation import (ASSISTANT, BETWEEN_TURNS, BY_ASSISTANT, _request_changes, assist_settings, assist_transitions,
+                         entry, moved_by_others, per_entity, same_effects, same_settings, setting_off, told, under)
 from .snapshot import assist_config, at_moment, on_today, renamed, renaming
 from .trace import span
 
@@ -313,24 +313,20 @@ def _home_did(items, actions, source, changes):
 def _replayed_turn(step, turns):
     """A replay's turn as the judge reads it (_turn), with what the home did in it (_home_did): its call log, read
     against the recorded turn's home as it began, as a recorded turn's and measures' are (an announcement to an area
-    reaches its satellites; one unavailable reaches nothing), and each change its sandbox logged. turns: the
-    recording's (cases.recording_turns)."""
+    reaches its satellites; one unavailable reaches nothing), and each change Assist made. turns: the recording's
+    (cases.recording_turns)."""
     return _turn(step["turn"], step["input"], step.get("output") or [], _home_did(
         step.get("output") or [], step.get("actions") or [], turns[step["turn"] - 1]["source"],
-        step.get("changes") or []))
+        [c for c in step.get("changes") or [] if c["by"] in ASSISTANT]))
 
 
 def _recorded_turn(recording, recorded, number):
     """A recorded turn as the judge reads it (_turn), with what the home did in it (_home_did): its call log where the
     recording keeps one (P8.2.10), and each change of a device's state or settings the turn's request made."""
     turn = recorded[number - 1]
-    changes = [{"entity_id": c["entity_id"], "old": c["old"].get("state"), "new": c["new"].get("state"),
-                "attributes_changed": {k: [(c["old"].get("attributes") or {}).get(k), v]
-                                       for k, v in (c["new"].get("attributes") or {}).items()
-                                       if (c["old"].get("attributes") or {}).get(k) != v}}
-               for c in _request_changes(recording, turn)]
+    changes = told([entry(c, number) for c in _request_changes(recording, turn)], {number: turn}, turn["source"])
     return _turn(number, turn["messages"][0]["content"], turn["messages"][1:], _home_did(
-        turn["messages"][1:], turn["actions"], turn["source"], changes))
+        turn["messages"][1:], turn["actions"], turn["source"], [c for c in changes if c["by"] in ASSISTANT]))
 
 
 def judgeable(goal, view, goals):
@@ -736,22 +732,29 @@ class Trial:
         if not new or new[-1].get("role") != "assistant" or not new[-1].get("content") or new[-1].get("tool_calls"):
             raise CaseError("The assistant didn't finish this turn")
         self.unheard = self.unheard or not found["usage"]
-        transitions, attributes = found["transitions"], found["attributes"]
+        steps, said = self.entry["steps"], requests(self.recording)
         step = {"turn": number, "input": turn["messages"][0]["content"], "reply": new[-1]["content"], "output": new,
-                "transitions": transitions, "changes": found["changes"],
+                "changes": [entry(c, number, kept(c, said)) for c in found["changes"]],
                 "external_calls": external, "actions": found["actions"], "commands": found["commands"],
                 "outside": found["outside"], "not_simulated": found["unemulated"]}
         self.entry["said"].append(number)
-        self.entry["steps"].append(step)
+        steps.append(step)
+        told([c for s in steps for c in s["changes"]], {s["turn"]: {
+            **self.turns[s["turn"] - 1], "messages": s["output"], "actions": s["actions"]} for s in steps},
+            self.turns[0]["source"])
         if self.after:
             return True
         # The conversation goes as it went (DETAILS P6.6.1): the devices the recorded Assist changed get the same
-        # effects, however the model phrased its calls: their states, the settings the recorded Assist set on them
-        # (simulation.same_settings), and each command that failed at home failing again. It may vary elsewhere (a
-        # question, another device): kept as notes.
+        # effects from its request, however the model phrased its calls: their states, the settings the recorded Assist
+        # set on them (simulation.same_settings), as the request left them, and each command that failed at home failing
+        # again. It may vary elsewhere (a question, another device): kept as notes.
         expected = assist_transitions(self.recording, turn)
-        mine = self.mine
-        actual_by, expected_by = per_entity(setting_off(transitions)), per_entity(setting_off(expected))
+        # Its request's, as the recording's are (_request_changes): an automation it set off may have put one back.
+        own = [(c, logged["new"]) for c, logged in zip(step["changes"], found["changes"])
+               if c["by"] == BY_ASSISTANT or under(logged["new"]["context"], {request_of(turn)})]
+        mine, attributes = self.mine, {**found["attributes"], **{c["entity_id"]: new["attributes"] for c, new in own}}
+        actual_by, expected_by = (per_entity(setting_off(moves)) for moves in (
+            [c for c, _ in own if c["old"] != c["new"]], expected))
         asked, source = assist_settings(self.recording, turn), turn["source"]
         failed = lambda actions: {e for a in actions or [] if happened.at_home(a)  # noqa: E731
                                   for e in happened.named(a["action"], a.get("data") or {}, source)}

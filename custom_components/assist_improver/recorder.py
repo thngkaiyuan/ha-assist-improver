@@ -114,6 +114,12 @@ def acted(actions, content, since):
     return since
 
 
+def change_record(event):
+    """A state change as a log keeps it, whole and with its context: a conversation's and its replay's alike."""
+    return {"at": plain(event.time_fired), "entity_id": event.data["entity_id"],
+            "old": state_record(event.data.get("old_state")), "new": state_record(event.data.get("new_state"))}
+
+
 def _frozen(session):
     """The recording as it is now, for a save that serializes in another thread: a copy of each list and dict the
     recorder adds to or sets keys in later; their entries are shared, since nothing changes an entry once recorded."""
@@ -680,9 +686,7 @@ class Recorder:
         watching = [s for s in self.sessions.values() if s["status"] == "active"]
         if not watching:
             return
-        change = {"at": plain(event.time_fired), "entity_id": event.data["entity_id"],
-                  "old": state_record(event.data.get("old_state")),
-                  "new": state_record(event.data.get("new_state"))}
+        change = change_record(event)
         if kept(change, cut=own_models(self.hass)) is None:  # The improver's own AI Tasks (P8.1.4).
             return
         for session in watching:

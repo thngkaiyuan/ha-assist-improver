@@ -299,7 +299,8 @@ def test_the_judge_sees_a_devices_readings_in_the_turn_as_one_line():
     """A sensor the question is about, reporting through the turn: its readings before the reply are one line, from
     the first to the last, however many there are."""
     from custom_components.assist_improver import simulate
-    from custom_components.assist_improver.exploration import NOBODY, SessionView
+    from custom_components.assist_improver.exploration import SessionView
+    from custom_components.assist_improver.simulation import NOBODY
     record = make_recording()
     for turn in record["turns"]:
         turn["source"]["states"]["sensor.power"] = {"state": "100", "attributes": {"unit_of_measurement": "W"}}
@@ -428,8 +429,8 @@ async def test_an_impossible_answer_never_moves_on_from_the_analysis(improver, m
 
 
 def test_a_persons_own_change_after_assists_is_never_counted_as_assists():
-    """exploration.SessionView._who: "Assist, a signed-in person, or something else; recordings before identity capture
-    use Assist's results". The quick check is told to treat "someone changes the same device soon after Assist did" as
+    """simulation.told: Assist, a signed-in person, or something else; a recording from before identity capture is told
+    by Assist's results. The quick check is told to treat "someone changes the same device soon after Assist did" as
     friction (triage.INSTRUCTIONS); the analyzer reads who made each change (read_turn, device_details) to tell a
     user undoing what Assist did (a sub-goal). Here the recording has identity: Assist turned the relay off with its
     request's context; 24 seconds later Alex turned it back on by hand in the app (his own fresh context, no parent).
@@ -450,7 +451,7 @@ def test_a_persons_own_change_after_assists_is_never_counted_as_assists():
 
 
 def test_in_a_recording_from_before_identity_capture_assists_own_changes_are_assists():
-    """exploration.SessionView._who: "recordings before identity capture use Assist's results". The first versions
+    """simulation.told: a recording from before identity capture is told by Assist's results. The first versions
     kept no request context (it reads {"omitted_type": "Context"}), and there Assist's own changes carry the signed-in
     person's context (theirs, no parent), as a change by hand in the app does. The rule for a person's own change ran
     first, so Assist's changes read as the person's: in one such "Turn off the fan." Assist turned the fan off, and code
@@ -530,7 +531,7 @@ def test_a_persons_brightness_correction_after_assist_reaches_the_quick_check_an
 
 
 def test_a_signed_in_persons_quick_correction_is_never_a_follow_on_of_assists_change():
-    """exploration.SessionView._mark_follow_ons once took any change right after an assistant change on the same
+    """simulation.told once took any change right after an assistant change on the same
     physical device for a follow-on, not someone else (meant for a device's own reaction: a fan's climate turning off
     with it). reached() counts follow-ons as Assist's. Here Assist set the desk light to 30% and Alex, signed in,
     turned it up to 80% by hand five seconds later: the same entity, his own fresh context. Before the fix it was
@@ -599,7 +600,7 @@ def test_a_goal_the_checks_threw_out_takes_only_its_own_turns_out_of_the_trouble
 
 
 def test_someone_putting_back_what_assist_just_changed_is_never_its_follow_on():
-    """exploration.SessionView._mark_follow_ons: a change right after Assist's on the same physical device is a
+    """simulation.told: a change right after Assist's on the same physical device is a
     follow-on (a blind reporting it got there), counted as Assist's own (reached()); one that puts the entity Assist
     changed back where it was is a correction, by whoever did it, signed in or not."""
     from custom_components.assist_improver.analyzer import reached
@@ -631,7 +632,7 @@ def test_someone_putting_back_what_assist_just_changed_is_never_its_follow_on():
 
 
 def test_only_carrying_assists_change_through_is_its_follow_on_whatever_else_it_changed_on_the_device():
-    """exploration.SessionView._mark_follow_ons: on the entity Assist changed, a follow-on is the state it set, reported
+    """simulation.told: on the entity Assist changed, a follow-on is the state it set, reported
     again or settling (a blind opening, then open), with each attribute it set kept; turning it elsewhere (the wall
     dimmer down to 30%, the blind sent back, the volume or the thermostat set back) is someone's correction (P9.1.7),
     though Assist also changed another entity of the same device just before. What the device reports on its own (a

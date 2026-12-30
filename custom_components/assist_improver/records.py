@@ -305,7 +305,7 @@ class ReplayEntry(TypedDict, total=False):
     usage: dict | None
     said: list[int]
     steps: list[dict]  # Each turn said (a test's before its branch: its baseline's): turn, input, reply, output,
-    # transitions, brightness, external_calls, a baseline's home after it (sandbox.moved), ...
+    # changes (simulation.told), external_calls, a baseline's home after it (sandbox.moved), ...
     verdicts: dict  # {digest of the goals judged: model, answers {goal's content digest: [{turn, shows, why}]},
     #   usage}: the judge's, on whether its Assist turns show what the household objected to.
 

@@ -624,13 +624,13 @@ def test_a_broadcast_whose_satellite_was_unavailable_reached_nothing_though_its_
             {"role": "tool_result", "tool_call_id": "b", "tool_name": "HassBroadcast", "tool_result": {
                 "data": {"success": [{"id": VOICE}]}}}]
     replayed = measures.replay_view(recording_turns(record), view, [
-        {"turn": 1, "transitions": [], "output": []}, {"turn": 2, "transitions": [], "output": sent}])
+        {"turn": 1, "changes": [], "output": []}, {"turn": 2, "changes": [], "output": sent}])
     goals = measures.goals_of({"turns": 2, "goals": [SPOKEN, {"turn": 2, "summary": "Again", "kind": "step",
                                                               "serves": 1}]})
     assert measures.judge(goals, replayed, [1, 2], {})["goals"]["1:0"] == "unmet"
     record["turns"][1]["source"]["states"][VOICE]["state"] = "idle"  # Control: there as the turn began, it's met.
     replayed = measures.replay_view(recording_turns(record), view_of(record), [
-        {"turn": 1, "transitions": [], "output": []}, {"turn": 2, "transitions": [], "output": sent}])
+        {"turn": 1, "changes": [], "output": []}, {"turn": 2, "changes": [], "output": sent}])
     assert measures.judge(goals, replayed, [1, 2], {})["goals"]["1:0"] == "met"
 
 
@@ -708,7 +708,7 @@ def test_a_turn_that_kept_no_call_log_is_told_from_one_whose_call_log_is_empty_w
     from custom_components.assist_improver import simulate
     from custom_components.assist_improver.cases import recording_turns
     from custom_components.assist_improver.digest import build_digest
-    from custom_components.assist_improver.simulation import assist_settings
+    from custom_components.assist_improver.simulation import assist_settings, named
     untold = broadcast("bcast-log", (), "script__say_it")
     turn = recording_turns(untold, replay=False)[0]
     untold["state_changes"].append({"entity_id": SPEAKER, "at": turn["source"]["at"], "old": {
@@ -718,7 +718,7 @@ def test_a_turn_that_kept_no_call_log_is_told_from_one_whose_call_log_is_empty_w
     empty["turns"][0]["actions"] = []
     views = view_of(untold), view_of(empty)
     assert [v.actions for v in views] == [{1: None}, {1: []}]
-    assert [v._named(1) for v in views] == [None, set()]
+    assert [named(v.turns[0]) for v in views] == [None, set()]
     assert [assist_settings(r, recording_turns(r)[0]) for r in (untold, empty)] == [{SPEAKER: {"volume_level": 0.5}}, {}]
     home_did = [simulate._recorded_turn(r, recording_turns(r, replay=False), 1)[4]["home_did"] for r in (untold, empty)]
     assert "ran_scripts" in home_did[0] and "ran_scripts" not in home_did[1]

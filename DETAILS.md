@@ -568,7 +568,7 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   - **P6.5.3** A fix that still needs a follow-up counts that turn. (MILESTONE-6.md; fixture-test/SPEC.md)
 - **P6.6 The baseline.** Before any change is tested, the conversation is replayed without it. (DESIGN.md,
   2026-10-25; MILESTONE-6.md)
-  - **P6.6.1** It reproduces when, on every turn, the devices the recorded Assist changed get the effects recorded
+  - **P6.6.1** It reproduces when, on every turn, Assist gives the devices it changed at home the effects recorded
     (their states, the settings it set on them as its calls asked, and a command that failed at home failing again),
     however the model words its tool calls, and every goal code decides ends as in the conversation, in the same turns,
     with side effects left on the same devices. (Kai, 2026-10-24: "The former sounds good"; MILESTONE-6.md; ROADMAP.md)
@@ -1438,9 +1438,12 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   reading. A button's last press or a script running is never one: it keeps no state to reach (P9.7.6). (Kai,
   2026-10-26: "1. yes"; 2026-11-02; PRODUCT-SPEC.md, 2026-10-25)
   - **P9.12.1** Code derives it, not the model. (PRODUCT-SPEC.md, 2026-10-25; LABELS.md)
-  - **P9.12.2** Only Assist's own change counts. A device's own follow-on isn't one. A signed-in person's later change
-    to a device Assist acted on is theirs: never counted or labelled as Assist's. (SPEC-CORE.md S2, 2026-10-26;
-    FINDINGS.md #58)
+  - **P9.12.2** Only Assist's own change counts, told by one rule in a conversation and in its replays: a change Home
+    Assistant ties to the turn's request or, where it ties none, one on a device Assist's results name. What the home
+    does by itself meanwhile isn't Assist's, nor is a device's own follow-on. A signed-in person's later change to a
+    device Assist acted on is theirs: never counted or labelled as Assist's. (SPEC-CORE.md S2, 2026-10-26;
+    FINDINGS.md #58; Kai, 2026-12-30: "go back to why we need that list of changes, and make sure we're using the
+    best/cleanest/most maintainable way to achieving those outcomes")
   - **P9.12.3** A device whose start state was unknown or unavailable never counts, in a new analysis or one kept from
     before. (Kai, 2026-10-26; fixture-test/SPEC.md)
   - **P9.12.4** It counts on the goal whose turn made the change. (PRODUCT-SPEC.md, 2026-10-25)

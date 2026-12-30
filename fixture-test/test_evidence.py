@@ -51,6 +51,26 @@ async def test_a_script_is_run_from_the_goals_starting_state(hass, effect_guards
 
 
 @pytest.mark.asyncio
+async def test_what_the_home_does_by_itself_while_a_script_runs_is_never_the_scripts(hass, effect_guards):
+    """The household's automation turns the relay off each second, on its own: a script that only waits meanwhile
+    changed nothing, and doesn't reach the goal of having it off."""
+    record = make_recording()
+    itself = {"id": "each_second", "alias": "Each second", "actions": [act("switch.turn_off")],
+              "triggers": [{"trigger": "time_pattern", "seconds": "/1"}]}
+    analysis = {"recording_id": record["id"], "extra_turns": [2, 3], "goals": [
+        {"turn": 1, "summary": "Relay off", "kind": "state", "entity_id": TARGET, "state": "off"}]}
+    evidence = Evidence(Sessions([analysis], [SessionView(record)]),
+                        recorded_today(record, scripts={}, automations=[itself]))
+    waits = hypothesis(script("waits", {"delay": {"milliseconds": 1500}}))
+    [fact] = await evidence.implementation(waits, evidence.setup(waits))
+    [alone] = fact["each_script_alone"]
+    assert alone["goal_devices"][0]["now"] == "off"  # The automation ran.
+    assert fact["reaches_goal"] is False and effect_guards == []
+    assert alone["runs"] == [{"script": "script.waits", "devices_changed": ["script.waits: off→on",
+                                                                            "script.waits: on→off"]}]
+
+
+@pytest.mark.asyncio
 async def test_a_goals_device_whose_entity_id_changed_since_is_checked_under_its_new_one(hass, effect_guards):
     """Code's checks look devices up in today's setup (DETAILS P6.9): the relay's entity ID was changed since the
     conversation, so a script pressing it under its new one reaches the goal, which named the old one (P6.2.4)."""

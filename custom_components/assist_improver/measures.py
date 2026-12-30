@@ -11,10 +11,9 @@ conversation went (P0.1: easier than it was for the household).
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
-from .analyzer import ASSISTANT, couldnt, destination, done, question_run, reached, root_turn, side_effects_left
+from .analyzer import couldnt, destination, done, question_run, reached, root_turn, side_effects_left
 from .cases import calls_in
-from .exploration import BETWEEN_TURNS, BY_ASSISTANT, with_percent
-from .simulation import moved_by_others
+from .simulation import ASSISTANT, BETWEEN_TURNS, moved_by_others
 
 CONVERSATION = None  # As conduct: the conversation as it went, where every reaction is open (the user reacted).
 MEASURES = ("goals met", "turns per root goal", "side effects left")
@@ -285,13 +284,12 @@ def answered_otherwise(goals, facts):
 
 
 def replay_view(turns, session_view, steps):
-    """What the home did in a replay, as judge() reads it: from the first recorded turn's home, each step's changes
-    (by Assist, in the step's turn: states and attributes), with what people did to devices neither the recorded
-    Assist nor the replay had touched by then, and, on the devices the recorded Assist changed, what others moved
-    between the turns it said, as the replay's sandbox applies it (simulation.moved_by_others); what happened in each
-    step (calls, actions: happened.py); and each recorded turn's home as it began (sources), as the conversation's view
-    has it. turns: the recording's turns; steps: the replay's, each {turn, output (Assist's messages), actions (its
-    call log), changes: [{entity_id, old, new, attributes_changed: {attribute: [old, new]}}]}."""
+    """What the home did in a replay, as judge() reads it: from the first recorded turn's home, each step's changes, by
+    whoever made them, with what people did to devices neither the recorded Assist nor the replay had touched by then,
+    and, on the devices the recorded Assist changed, what others moved between the turns it said, as the replay's
+    sandbox applies it (simulation.moved_by_others); what happened in each step (calls, actions: happened.py); and each
+    recorded turn's home as it began (sources), as the conversation's view has it. turns: the recording's turns; steps:
+    the replay's, each {turn, output (Assist's messages), actions (its call log), changes (simulation.told)}."""
     assistant = {e for e, cs in session_view.changes.items() if any(c["by"] in ASSISTANT for c in cs)}
     changes, touched, said = {}, {}, 1
     for step in steps:
@@ -306,13 +304,10 @@ def replay_view(turns, session_view, steps):
                         "at": turn["source"]["at"], "during_turn": turn["number"] - 1, "old": was,
                         "new": move["state"], "by": BETWEEN_TURNS})
         said = max(said, number)
-        for n, move in enumerate(step.get("changes") or [], 1):
-            entity = move["entity_id"]
-            changes.setdefault(entity, []).append({
-                "at": (at + timedelta(milliseconds=n)).isoformat(), "during_turn": number, "old": move["old"],
-                "new": move["new"], "by": BY_ASSISTANT, **({"attributes_changed": with_percent(
-                    entity, move["attributes_changed"])} if move.get("attributes_changed") else {})})
-            touched.setdefault(entity, number)
+        for n, change in enumerate(step.get("changes") or [], 1):  # In order, whatever the replay's own time.
+            changes.setdefault(change["entity_id"], []).append(
+                {**change, "at": (at + timedelta(milliseconds=n)).isoformat()})
+            touched.setdefault(change["entity_id"], number)
     for entity, recorded in session_view.changes.items():
         if entity in assistant:
             continue
