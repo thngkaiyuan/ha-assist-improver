@@ -4,15 +4,13 @@ replay compares itself with.
 Replays themselves run in a sandboxed HA instance (sandbox.py, replay.py).
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime
 import math
 from types import SimpleNamespace
 
-from homeassistant.core import async_get_hass_or_none
-
-from . import happened, targets, touchpoints
+from . import happened, targets
 from .cases import CaseError, calls_in
-from .digest import _text, kept, machinery, request_of
+from .digest import request_of
 from .happened import at_home
 from .standin import MOVERS, TARGETS, UNDERWAY, attribute_of
 
@@ -47,10 +45,18 @@ def entry(change, turn, label="change"):
             **({"attributes_changed": moved} if moved else {}), "context": new.get("context") or {}}
 
 
-def under(context, asked):
-    """Whether a change's context is one of these requests' (asked: request_of each) or was set off by one (its
-    parent: a sentence trigger, an automation): the tag Home Assistant links a change to its request with."""
-    return bool(asked & ({context.get("id"), context.get("parent_id")} - {None}))
+def causes(log, requests):
+    """{context ID: how directly these requests (their context IDs) caused the changes that carry it: 0, their own; 1,
+    set off by them, down any chain; None, something else's}, for each context a log of changes explains. Home
+    Assistant ties what a change sets off to it by its parent; an automation with none ran by itself (at its time), and
+    changes under the context of what it does. A context that isn't here is explained by nothing."""
+    out = dict.fromkeys(requests, 0)
+    for change in log:
+        context = (change.get("new") or {}).get("context") or {}
+        parent = context.get("parent_id")
+        if context.get("id") and (parent or change["entity_id"].startswith("automation.")):
+            out.setdefault(context["id"], None if out.get(parent) is None else 1)
+    return out
 
 
 def named(turn):
@@ -60,13 +66,14 @@ def named(turn):
     return None if actions is None else {k for a in actions for k in a.get("data") or {} if k not in TARGETS}
 
 
-def told(changes, turns, source):
+def told(changes, turns, source, caused):
     """Who made each change (its by): the one rule, for a conversation and a replay of it alike (DETAILS P9.12.2).
     changes: each an entry, as logged; one told before stays as told. turns: {number: each turn so far, as
     cases.recording_turns gives it}. source: the home, whose registry says which physical device an entity is on.
+    caused: what the whole log says caused them (causes).
 
-    Assist's is what its turn's request did (_who). One credited to it only indirectly is held to carrying through
-    Assist's change to it earlier in that turn (_carries) when it comes after a more direct one (an automation Assist's
+    Assist's is what its requests did (_who). One credited to it only indirectly is held to carrying through Assist's
+    change to it earlier in that turn (_Assisted.carries) when it comes after a more direct one (an automation Assist's
     change set off) or, named only by Assist's results, after the turn's reply: else it's someone's, putting it back.
 
     Its follow-on is what a device Assist called does with its own actions, under the same request (follow_ons: a
@@ -78,55 +85,43 @@ def told(changes, turns, source):
     since = lambda c, at: (datetime.fromisoformat(c["at"]) - datetime.fromisoformat(at)).total_seconds()  # noqa: E731
     said = {n: SimpleNamespace(
         request=request_of(t), inside=follow_ons(t), named=named(t),
-        results=[_text(m.get("result")) for m in t["messages"] if m["role"] == "tool_result"],
+        acted=set().union(*(happened.succeeded(c) for c in calls_in(t["messages"]))),
         replied=max((m["created"] for m in t["messages"] if m["role"] == "assistant"), default=None))
         for n, t in turns.items()}
-    before = SimpleNamespace(request=None, inside=(), results=())  # The first turn.
-    assists, near = {}, []  # Assist's changes so far: {entity: [(change, how indirectly)]}, [(device, when)].
+    before = SimpleNamespace(inside=(), named=None, acted=())  # The first turn.
+    assisted, near = {}, {}  # What Assist changed so far: {entity: _Assisted}, {device: when last}.
     for c in changes:
-        device = ((source.get("entities") or {}).get(c["entity_id"]) or {}).get("device_id")
-        own, how = assists.setdefault(c["entity_id"], []), 0
+        entity, turn = c["entity_id"], said.get(c["during_turn"], before)
+        device, own, how = ((source.get("entities") or {}).get(entity) or {}).get("device_id"), assisted.get(entity), 0
         if c["by"] is None:
-            turn = said.get(c["during_turn"], before)
-            c["by"], how = _who(c, turn)
-            late = how == 2 and turn.replied and since(c, turn.replied) > 0
-            carries = bool(own) and _carries([(a, said[a["during_turn"]].named) for a, _ in own], c)
-            if c["by"] == BY_ASSISTANT and c["entity_id"] in turn.inside:
+            c["by"], how = _who(c, turn, caused)
+            direct = own.how.get(c["during_turn"]) if own else None  # How directly Assist changed it this turn.
+            if c["by"] == BY_ASSISTANT and entity in turn.inside:
                 c["by"] = BY_FOLLOW_ON
-            elif how and not carries and any(a["during_turn"] == c["during_turn"] and (late or direct < how)
-                                             for a, direct in own):
+            elif how and direct is not None and (
+                    direct < how or how == 2 and turn.replied and since(c, turn.replied) > 0) and not own.carries(c):
                 c["by"] = NOBODY
-            if c["by"] == NOBODY and (carries and since(c, own[-1][0]["at"]) <= FOLLOW_ON if own else any(
-                    d == device and 0 <= since(c, at) <= FOLLOW_ON for d, at in near)):
+            if c["by"] == NOBODY and (at := own.at if own else near.get(device)) and since(c, at) <= FOLLOW_ON and (
+                    not own or own.carries(c)):
                 c["by"] = BY_FOLLOW_ON
         if c["by"] == BY_ASSISTANT:
-            own.append((c, how))
+            assisted.setdefault(entity, _Assisted()).add(c, how, turn.named)
             if device:
-                near.append((device, c["at"]))
+                near[device] = c["at"]
     return changes
 
 
-def _who(change, turn):
-    """(who made a change, how indirectly that's told): Assist, by the tag of its turn's request: 0, or 1 for what the
-    request set off; or 2, where only the turn's results name the entity: Home Assistant's own set-temperature and
+def _who(change, turn, caused):
+    """(who made a change, how indirectly that's told): Assist, whose request caused it (causes: 0 or 1); or 2, where
+    nothing explains it but the turn's action saying it acted on the entity: Home Assistant's own set-temperature and
     to-do intents pass no context on, nor does a slow device, and a recording from before identity capture has none. A
-    signed-in person, or nobody known. A reading that moved its state (a sensor's value) is never Assist's: nothing it
-    calls sets one, so its results naming it say nothing."""
+    signed-in person, or nobody known."""
     context = change.pop("context")
-    if change.get("reading") and change["old"] != change["new"]:
-        return NOBODY, 0
-    if under(context, {turn.request}):
-        return BY_ASSISTANT, int(context.get("id") != turn.request)
-    # A person's own action, in the app or panel; before identity capture Assist's own carried the person's too.
-    if turn.request and context.get("user_id") and not context.get("parent_id"):
-        return BY_PERSON, 0
-    if any(change["entity_id"] in result for result in turn.results):
-        return BY_ASSISTANT, 2
-    return BY_PERSON if context.get("user_id") else NOBODY, 0
-
-
-def _brightness(change):
-    return ((change.get("attributes_changed") or {}).get("brightness_pct") or [None, None])[1]
+    how, person = caused.get(context.get("id"), 2), context.get("user_id")
+    # Before identity capture, what Assist did carried the person's too.
+    if how in (0, 1) or how == 2 and change["entity_id"] in turn.acted and not (person and turn.request):
+        return BY_ASSISTANT, how
+    return BY_PERSON if person else NOBODY, 0
 
 
 def _point(value):
@@ -148,70 +143,67 @@ def _set_back(was, left, now):
     return True
 
 
-def _carries(assists, later):
-    """Whether a later change on an entity Assist changed only carries Assist's change through (assists: Assist's
-    changes to it before, oldest first, each with what its turn's calls named): the state Assist's latest set, or
-    settling from it, with a brightness Assist set near it and nothing else it set set back. What the device reports on
-    its own and what Assist never set may move with it: what Assist set is what its calls in that turn named (named),
-    or every attribute its change moved, where a turn's calls weren't recorded (None)."""
-    assist = assists[-1][0]
-    if later["new"] != assist["new"] and (assist["new"], later["new"]) not in SETTLES:
-        return False
-    set_to = next((b for a, _ in reversed(assists) if (b := _brightness(a)) is not None), None)
-    now = _brightness(later)
-    if not (set_to is None or now is None or abs(now - set_to) <= targets.TOLERANCE * 100):  # Points of its percentage.
-        return False
-    was, left = {}, {}  # Each attribute Assist set: as it was before, and as Assist last left it.
-    for change, keys in assists:
-        for k, (old, new) in (change.get("attributes_changed") or {}).items():
-            if (keys is None or k in keys) and k not in ("brightness", "brightness_pct"):  # A brightness: above.
-                was.setdefault(k, old)
-                left[k] = new
-    return not any(_set_back(was[k], left[k], now) for k, (_, now) in (later.get("attributes_changed") or {}).items()
-                   if k in left)
+class _Assisted:
+    """What Assist did to one entity so far (told)."""
+
+    def __init__(self):
+        self.how = {}  # {turn: how directly it changed it then, at best (_who)}
+        self.at = self.state = self.brightness = None  # When it last did, the state it set, the brightness it last set.
+        self.was, self.left = {}, {}  # Each other attribute it set: as it was before, and as Assist last left it.
+
+    def add(self, change, how, named):
+        """Another change Assist made. What it set is what its calls in that turn named (named), or every attribute its
+        change moved, where a turn's calls weren't recorded (None)."""
+        turn, moved = change["during_turn"], change.get("attributes_changed") or {}
+        self.how[turn] = min(how, self.how.get(turn, how))
+        self.at, self.state = change["at"], change["new"]
+        if (brightness := moved.get("brightness_pct", (None, None))[1]) is not None:
+            self.brightness = brightness
+        for k, (old, new) in moved.items():
+            if (named is None or k in named) and k not in targets.BRIGHTNESS:
+                self.was.setdefault(k, old)
+                self.left[k] = new
+
+    def carries(self, later):
+        """Whether a later change only carries Assist's through: the state Assist's latest set, or settling from it,
+        with a brightness Assist set near it and nothing else it set set back. What the device reports on its own and
+        what Assist never set may move with it."""
+        moved = later.get("attributes_changed") or {}
+        now = moved.get("brightness_pct", (None, None))[1]
+        return (later["new"] == self.state or (self.state, later["new"]) in SETTLES) and (
+            self.brightness is None or now is None
+            or abs(now - self.brightness) <= targets.TOLERANCE * 100  # Points of its percentage.
+        ) and not any(_set_back(self.was[k], self.left[k], now) for k, (_, now) in moved.items() if k in self.left)
 
 
-def _request_changes(recording, turn):
-    """The changes the assistant made during one recorded turn, attributes too: the real changes HA attributes to the
-    turn's request (under), until as long after the reply as HA puts what a device reports down to a command it got
-    (recent_context): a real device may report a little after the reply (a relay's press, its last step)."""
-    hass = async_get_hass_or_none()  # None in a worker, which hands a break to the real instance to report.
-    recent = touchpoints.get(hass, "recent_context") if hass else touchpoints.resolve("recent_context")
-    start, end = turn["source"]["at"], (datetime.fromisoformat(turn["ended"]) + timedelta(seconds=recent)).isoformat()
-    gears = machinery(recording)  # The voice assistant's own entities change with every turn; they aren't the home.
-    return [c for c in recording.get("state_changes", []) if start <= c["at"] <= end and c.get("old") and c.get("new")
-            and under(c["new"].get("context") or {}, {request_of(turn)}) and kept(c, machinery=gears) != "machinery"]
+def its_own(change, by, caused):
+    """Whether a logged change is Assist's (by: as told), or came with its request another way: what a device it called
+    did with its own actions, an automation it set off putting back what it set."""
+    return by == BY_ASSISTANT or caused.get((change["new"].get("context") or {}).get("id")) is not None
 
 
-def recorded_transitions(recording, turn):
-    """The state changes the assistant's request made during one recorded turn: the real changes HA attributes to the
-    turn's request, a device's own follow-ons among them."""
-    return [{"entity_id": c["entity_id"], "old": c["old"]["state"], "new": c["new"]["state"]}
-            for c in _request_changes(recording, turn) if c["old"]["state"] != c["new"]["state"]]
+def assist_transitions(changes):
+    """The state changes among these that Assist made itself, a device's own follow-ons aside: what a replay's turn is
+    compared with its recording's by (DETAILS P6.6.1)."""
+    return [{k: c[k] for k in ("entity_id", "old", "new")} for c in changes
+            if c["by"] == BY_ASSISTANT and c["old"] != c["new"]]
 
 
-def assist_transitions(recording, turn):
-    """The state changes Assist made itself during one recorded turn, as a replay's are compared with them (DETAILS
-    P6.6.1): recorded_transitions without a device's own follow-ons (follow_ons)."""
-    follow = follow_ons(turn)
-    return [t for t in recorded_transitions(recording, turn) if t["entity_id"] not in follow]
-
-
-def moved_by_others(recording, turns, turn):
+def moved_by_others(view, turns, turn):
     """What others in the home moved between the recorded turn before this one and this one: each state and attribute
-    this turn's snapshot shows otherwise than the turn before's left it, Assist's own changes on it: those under any
-    recorded turn's request (a script it started may act turns later), and a device it set moving getting there (a
-    door closed, past what Home Assistant puts down to the request). A replay applies them on top of what it did
-    itself (sandbox.observe). {entity_id: {"state"?: new, "attributes": {name: new}, "removed": [name]}}"""
+    this turn's snapshot shows otherwise than the turn before's left it, Assist's own changes on it: its_own, and a
+    device it set moving getting there (a door closed, past what Home Assistant puts down to the request). A replay
+    applies them on top of what it did itself (sandbox.observe); it doesn't do a device's own reaction, so that's
+    among them. view: the conversation's (exploration.SessionView). {entity_id: {"state"?: new, "attributes": {name:
+    new}, "removed": [name]}}"""
     before = turns[turn["number"] - 2]
     start, end = before["source"]["at"], turn["source"]["at"]
-    asked = {request_of(t) for t in turns}
     left, moving = dict(before["source"]["states"]), {}  # moving: Assist's last state for each device, from the start.
-    changes = (c for c in recording.get("state_changes", []) if c["at"] < end and c.get("old") and c.get("new"))
-    for change in sorted(changes, key=lambda c: c["at"]):
+    for change, made in view.log:
+        if change["at"] >= end or not change.get("old") or not change.get("new"):
+            continue
         entity_id, old, new = change["entity_id"], change["old"]["state"], change["new"]["state"]
-        own = under(change["new"].get("context") or {}, asked) or (
-            moving.get(entity_id) == old and UNDERWAY.get(new) == old)
+        own = its_own(change, made["by"], view.caused) or moving.get(entity_id) == old and UNDERWAY.get(new) == old
         if own or new != old:  # A door's own reports on its way (its position) leave it moving.
             moving[entity_id] = new if own else None
         if own and change["at"] >= start:
@@ -297,16 +289,16 @@ def follow_ons(turn):
     return {e for i, a in enumerate(actions) if in_a_device(i) for e in _targets(a)} - called
 
 
-def assist_settings(recording, turn):
+def assist_settings(view, turn):
     """What the recorded Assist set on devices' settings in one turn, as a replay's are compared with it (DETAILS
     P6.6.1): {entity: {setting: value}}, each setting named as its device shows it (targets.target: a cover's position
     as current_position), as the turn's call log asked it (each call that didn't fail, on the entities it names but a
     device's own follow-ons, its fields that name a setting: targets.known), else, in a recording from before one was
-    kept, each setting the request's own changes moved, as they left it. What a device reports beyond what it was
+    kept, each setting its own changes moved, as they left it. What a device reports beyond what it was
     asked (the track a playlist it was asked to play is on) isn't Assist's doing."""
     follow, out = follow_ons(turn), {}
-    if turn.get("actions") is not None:
-        for action in turn.get("actions") or []:
+    if turn["actions"] is not None:
+        for action in turn["actions"]:
             data = action.get("data") or {}
             for entity in set() if action.get("error") else happened.named(action["action"], data, turn["source"]):
                 domain = entity.split(".", 1)[0]
@@ -314,12 +306,10 @@ def assist_settings(recording, turn):
                     out.setdefault(entity, {}).update({attribute_of(domain, k): v for k, v in data.items()
                                                        if targets.known(domain, k)})
     else:
-        for change in _request_changes(recording, turn):
-            entity, old = change["entity_id"], change["old"].get("attributes") or {}
-            settable = targets.settable(entity.split(".", 1)[0])
-            if entity not in follow:
-                out.setdefault(entity, {}).update({k: v for k, v in (change["new"].get("attributes") or {}).items()
-                                                   if k in settable and v is not None and old.get(k) != v})
+        for change in (c for c in view.during(turn["number"]) if c["by"] == BY_ASSISTANT):
+            settable = targets.settable(change["entity_id"].split(".", 1)[0])
+            out.setdefault(change["entity_id"], {}).update({k: new for k, (_, new) in (
+                change.get("attributes_changed") or {}).items() if k in settable and new is not None})
     return {e: settings for e, settings in out.items() if settings}
 
 

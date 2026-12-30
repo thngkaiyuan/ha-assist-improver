@@ -21,6 +21,7 @@ from test_ai_roles import ANALYSIS
 from test_milestone1 import fake_entry
 from custom_components.assist_improver import measures, simulate
 from custom_components.assist_improver.cases import CaseError, recording_turns, replay_readiness, started_from
+from custom_components.assist_improver.exploration import SessionView
 from custom_components.assist_improver.simulation import moved_by_others, setting_off
 
 PORCH = "switch.porch"
@@ -599,9 +600,9 @@ def test_only_others_moves_carry_over_between_turns_not_assists_own_once_home_as
         change(gate, "open", "closing", at(2, 0.2), record["turns"][1]["prepared"]["context"]["context"]),
         change(gate, "closing", "closing", at(3, 0.1), {"id": "later", "parent_id": None, "user_id": None}),
         change(gate, "closing", "closed", at(3, 0.3), {"id": "later", "parent_id": None, "user_id": None})]
-    turns = recording_turns(record)
-    assert moved_by_others(record, turns, turns[1]) == {hall: {"state": "on", "attributes": {}, "removed": []}}
-    assert moved_by_others(record, turns, turns[2]) == moved_by_others(record, turns, turns[3]) == {}
+    turns, view = recording_turns(record), SessionView(record)
+    assert moved_by_others(view, turns, turns[1]) == {hall: {"state": "on", "attributes": {}, "removed": []}}
+    assert moved_by_others(view, turns, turns[2]) == moved_by_others(view, turns, turns[3]) == {}
 
 
 KITCHEN = "light.kitchen"

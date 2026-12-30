@@ -97,9 +97,6 @@ TOUCHPOINTS = {
     # The person speaking, as the sandbox's stand-in for Home Assistant's accounts reports them.
     "auth_user": Touchpoint("homeassistant.auth.models:User", "replays", "replay.py, sandbox.py",
                             ("name", "is_admin", "groups", "permissions")),
-    # How long after a request Home Assistant puts what a device reports down to it (a recording's turn ends then).
-    "recent_context": Touchpoint("homeassistant.helpers.entity:CONTEXT_RECENT_TIME_SECONDS", "replays",
-                                 "simulation.py"),
     "chat_log_trace": Touchpoint("homeassistant.components.conversation:ChatLog.async_trace", "replays",
                                  "sandbox.py", ("agent_details",)),
     # AI models: a provider's add-AI-Task flow keeping the settings the improver answers it with, by the names each

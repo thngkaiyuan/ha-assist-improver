@@ -35,7 +35,7 @@ from . import clock, happened, targets
 from .analyzer import done, reached
 from .cases import CaseError, recording_turns, replayable_turns
 from .changes import RESOLVING, changed, setup_from_changes
-from .digest import kept
+from .exploration import SessionView
 from .failures import contained
 from .instructions import assistant_config, is_edit, target
 from .replay import today as setup_today
@@ -43,7 +43,7 @@ from .sandbox import SANDBOX_KEY, Sandbox, observe, seed, seed_options, set_up, 
 from .serialization import plain
 from .sessions import applies, footprint
 from .simulate import agent_of
-from .simulation import ASSISTANT, ended, entry, moved_by_others, recorded, told
+from .simulation import assist_transitions, causes, ended, entry, moved_by_others, recorded, told
 from .snapshot import at_moment, on_today, renamed, renaming
 from .touchpoints import Broken
 from .weeks import week
@@ -162,11 +162,11 @@ async def _replay(recording, today, setup=None):
     if not turns or (context := _context(turns[0])) is None:
         return None
     sandbox = await _start(recording, turns[0], today, setup)
-    out = []
+    out, view = [], SessionView(recording)
     try:
         for index, turn in enumerate(turns):
             if index:
-                moves = [moved_by_others(recording, turns, turn)]
+                moves = [moved_by_others(view, turns, turn)]
                 await sandbox.run(lambda hass: observe(hass, turn["source"], moves))
             context = _context(turn) or context
             calls = [c for c in turn["calls"] if not c.get("external")]
@@ -413,8 +413,8 @@ async def run_scripts(recording, turn, today, setup, scripts, goals):
                 await sandbox.run(run)
                 said = happened.announcements([], calls[called:], sandbox.home)  # What its calls carried.
                 runs.append({"script": f"script.{object_id}", "devices_changed": [
-                    f"{c['entity_id']}: {c['old']}→{c['new']}" for c in _made(sandbox, request, calls)[before:]
-                    if c["by"] in ASSISTANT and c["old"] != c["new"]],
+                    f"{c['entity_id']}: {c['old']}→{c['new']}" for c in assist_transitions(
+                        _made(sandbox, request, calls)[before:])],
                     **({"spoken": [f"{s['message'] or s.get('media') or ''!r} on "  # Its words, or its audio.
                                    f"{', '.join(sorted(s['targets'])) or 'no device'}" for s in said]} if said else {})})
             except Exception as err:  # noqa: BLE001
@@ -433,7 +433,8 @@ def _made(sandbox, request, calls):
     """Each change logged in a sandbox since it was seeded, and whether these scripts made it (simulation.told), as a
     turn that said nothing: request: the context they ran in; calls: their call log."""
     turn = {"prepared": {"context": {"context": {"id": request.id}}}, "messages": [], "actions": calls}
-    return told([entry(c, 1, kept(c, {request.id})) for c in sandbox.changes], {1: turn}, sandbox.home)
+    return told([entry(c, 1) for c in sandbox.changes], {1: turn}, sandbox.home,
+                causes(sandbox.changes, {request.id}))
 
 
 def _ran(sandbox, request, calls):

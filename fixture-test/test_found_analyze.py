@@ -664,6 +664,8 @@ def test_only_carrying_assists_change_through_is_its_follow_on_whatever_else_it_
     full = {"state": "on", "attributes": {"brightness": 255}}
     assert after("light.desk", off, full, {"state": "on", "attributes": {"brightness": 77}}).startswith("not the")
     assert after("light.desk", off, full, {"state": "on", "attributes": {"brightness": 250}}).startswith("follow-on")
+    half, nudged, near = ({"state": "on", "attributes": {"brightness": b}} for b in (128, 133, 129))
+    assert after("light.desk", half, nudged, near).startswith("follow-on")  # A percent off, though nearer where it was.
     closed, opening = {"state": "closed", "attributes": {}}, {"state": "opening", "attributes": {}}
     assert after("cover.blind", closed, opening, {"state": "open", "attributes": {}}).startswith("follow-on")
     assert after("cover.blind", closed, opening, {"state": "closing", "attributes": {}}).startswith("not the")

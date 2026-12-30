@@ -40,6 +40,7 @@ from .const import DOMAIN
 from .digest import kept
 from .recorder import Actions, acted, change_record
 from .serialization import plain
+from .simulation import causes
 from .touchpoints import relied_on, resolve
 
 _LOGGER = logging.getLogger(__name__)
@@ -191,6 +192,7 @@ class Sandbox:
         self.commands, self.unsimulated = [], []
         self.changes = []  # Each state change, as a conversation's log keeps one (recorder.change_record).
         self.actions = Actions()  # The action calls under each request watched (_call_log, evidence.run_scripts).
+        self.requests = set()  # The requests of the turns run here, by their context's ID (run_turn).
         self.outside = []  # Each call beyond the home, as answered (outside): an outside receipt (DETAILS P11.7).
         # Each conversation's id here, by the id it has outside: Home Assistant starts a conversation it doesn't know
         # under an id of its own, as at home (run_turn).
@@ -817,12 +819,13 @@ async def run_turn(hass, text, conversation_id, context, language, agent_id, dev
     assistant traces it, the watched entities' attributes after, the turn's call log (each action it set off, a
     script's own among them, as recorded at home: recorder.Actions), and the home once everything the turn set off has
     run or until came (snapshot): its changes, commands and calls beyond the home (outside), and what of it wasn't
-    simulated (unemulated), the turn's own."""
+    simulated (unemulated), the turn's own; and what caused the changes so far (caused: simulation.causes)."""
     from homeassistant.components import conversation
     from homeassistant.core import Context
     from homeassistant.helpers import chat_session
     sandbox, usage, held = hass.data[SANDBOX_KEY], [], {}
     marks = {k: len(getattr(sandbox, k)) for k in MARKED}
+    sandbox.requests.add(context["id"])
     with _call_log(hass, held, context["id"]) as actions:  # Until what the turn set off has run (snapshot).
         with chat_session.async_get_chat_session(  # Its owner: whoever says the turn (async_converse).
                 hass, sandbox.conversations.get(conversation_id, conversation_id), context=None) as session, \
@@ -850,6 +853,7 @@ async def run_turn(hass, text, conversation_id, context, language, agent_id, dev
             "usage": usage, "attributes": plain(found["attributes"]),
             **{k: plain(found[k][marks[k]:]) for k in marks if k != "unsimulated"},
             "actions": [{k: v for k, v in a.items() if k != "context"} for a in actions],  # Its ids differ each run.
+            "caused": causes(sandbox.changes, sandbox.requests),  # What moved between turns can act in a later one.
             "unemulated": found["unsimulated"][marks["unsimulated"]:], "home": moved(sandbox.moment, home_now(hass))}
 
 

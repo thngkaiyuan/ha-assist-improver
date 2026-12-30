@@ -296,7 +296,7 @@ def replay_view(turns, session_view, steps):
         number = step["turn"]
         at = datetime.fromisoformat(turns[number - 1]["source"]["at"])
         for turn in turns[said:number]:  # What others moved before this turn, each turn the replay passed.
-            for entity, move in moved_by_others(session_view.recording, turns, turn).items():
+            for entity, move in moved_by_others(session_view, turns, turn).items():
                 if entity in assistant and "state" in move:
                     was = (changes.get(entity) or [{}])[-1].get("new") or (
                         (turns[0]["source"].get("states") or {}).get(entity) or {}).get("state")

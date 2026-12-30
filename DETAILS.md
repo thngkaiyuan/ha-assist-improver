@@ -1438,12 +1438,13 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   reading. A button's last press or a script running is never one: it keeps no state to reach (P9.7.6). (Kai,
   2026-10-26: "1. yes"; 2026-11-02; PRODUCT-SPEC.md, 2026-10-25)
   - **P9.12.1** Code derives it, not the model. (PRODUCT-SPEC.md, 2026-10-25; LABELS.md)
-  - **P9.12.2** Only Assist's own change counts, told by one rule in a conversation and in its replays: a change Home
-    Assistant ties to the turn's request or, where it ties none, one on a device Assist's results name. What the home
-    does by itself meanwhile isn't Assist's, nor is a device's own follow-on. A signed-in person's later change to a
-    device Assist acted on is theirs: never counted or labelled as Assist's. (SPEC-CORE.md S2, 2026-10-26;
-    FINDINGS.md #58; Kai, 2026-12-30: "go back to why we need that list of changes, and make sure we're using the
-    best/cleanest/most maintainable way to achieving those outcomes")
+  - **P9.12.2** Only Assist's own change counts, told by one rule in a conversation and in its replays: what its
+    requests so far did or, down any chain, set off, as Home Assistant's contexts link them; else one that nothing
+    explains, on an entity an action's result says it acted on. What the home does by itself isn't Assist's, nor is a
+    device's own follow-on. A signed-in person's later change to a device Assist acted on is theirs: never counted or
+    labelled as Assist's. (SPEC-CORE.md S2, 2026-10-26; FINDINGS.md #58; Kai, 2026-12-30: "go back to why we need
+    that list of changes, and make sure we're using the best/cleanest/most maintainable way to achieving those
+    outcomes")
   - **P9.12.3** A device whose start state was unknown or unavailable never counts, in a new analysis or one kept from
     before. (Kai, 2026-10-26; fixture-test/SPEC.md)
   - **P9.12.4** It counts on the goal whose turn made the change. (PRODUCT-SPEC.md, 2026-10-25)

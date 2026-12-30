@@ -24,10 +24,10 @@ from .actions import catalogue, controls, find_actions, operations
 from .browse import Results, sized
 from .cases import calls_in, recording_turns
 from .digest import (_clip, _naming, _text, async_time_zone, build_digest, device_of, entity_card, filled, labelled,
-                     readings, time_zone)
+                     readings, requests, time_zone)
 from .ha_tools import tools as ha_tools
 from .serialization import writable
-from .simulation import BY_ASSISTANT, entry, told
+from .simulation import BY_ASSISTANT, causes, entry, told
 from .trace import traced_tool
 
 _LOGGER = logging.getLogger(__name__)
@@ -100,24 +100,34 @@ class SessionView:
         # (None: a recording from before it kept one, P8.2.10).
         self.calls = {t["number"]: calls_in(t["messages"][1:]) for t in turns}
         self.actions = {t["number"]: t["actions"] for t in turns}
-        self.changes = self._changes()
+        self.caused = causes(recording.get("state_changes", []), requests(recording))
+        self.log = self._told()
+        self.changes = {}  # The changes by entity.
+        for change, made in self.log:
+            self.changes.setdefault(change["entity_id"], []).append(made)
         self.notes = {}  # Its notes, where the analyzer hears them, by their turns after those said (read_turn).
 
     def _turn_of(self, at):
         return sum(1 for start in self.starts if datetime.fromisoformat(at) >= datetime.fromisoformat(start))
 
-    def _changes(self):
-        """The changes by entity (simulation.entry), as the keep rule labels them (digest.labelled: the voice
-        assistant's own machinery isn't the home), each with who made it (simulation.told), and how late, where it came
-        long after its turn's reply; the views list a reading last."""
-        changes, out = [entry(c, self._turn_of(c["at"]), label) for c, label in labelled(self.recording)], {}
-        for change in told(changes, dict(enumerate(self.turns, 1)), self.source):
-            reply = self.replies[change["during_turn"] - 1] if change["during_turn"] else None
-            at = datetime.fromisoformat(change["at"])
+    def _told(self):
+        """Each change of the log, as the keep rule labels it (digest.labelled: the voice assistant's own machinery
+        isn't the home), with it as the views read it (simulation.entry): who made it (simulation.told), and how late,
+        where it came long after its turn's reply; the views list a reading last."""
+        changes, labels = zip(*found) if (found := labelled(self.recording)) else ((), ())
+        entries = told([entry(c, self._turn_of(c["at"]), label) for c, label in zip(changes, labels)],
+                       dict(enumerate(self.turns, 1)), self.source, self.caused)
+        for made in entries:
+            del made["entity_id"]
+            reply = self.replies[made["during_turn"] - 1] if made["during_turn"] else None
+            at = datetime.fromisoformat(made["at"])
             if reply and (late := (at - datetime.fromisoformat(reply)).total_seconds()) > LATE:
-                change["seconds_after_assistant_reply"] = round(late)
-            out.setdefault(change.pop("entity_id"), []).append(change)
-        return out
+                made["seconds_after_assistant_reply"] = round(late)
+        return list(zip(changes, entries))
+
+    def during(self, turn):
+        """Every change in a turn, oldest first."""
+        return [{"entity_id": c["entity_id"], **made} for c, made in self.log if made["during_turn"] == turn]
 
     def _entry(self, entity_id):
         return self.source.get("entities", {}).get(entity_id) or {}

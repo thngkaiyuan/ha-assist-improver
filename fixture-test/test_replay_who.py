@@ -1,27 +1,172 @@
-"""Who made each change in a replay (simulation.told; DETAILS P9.12.2): the one rule a conversation is read by. A home
-moves by itself too: the sun's times roll over, a schedule turns on, an automation runs at its time. What a replay
-finds never depends on the time it runs at, nor on what a wait jumps over."""
+"""Who made each change (simulation.told; DETAILS P9.12.2): the one rule a conversation and its replay are read by. A
+home moves by itself too: the sun's times roll over, a schedule turns on, an automation runs at its time. What a
+replay finds never depends on the time it runs at, nor on what a wait jumps over."""
 
 import asyncio
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+import time
 
 import pytest
 
 from recordings import TARGET, before, replay
-from test_clock import START, at, call, conversation, moved, replayed
+from test_clock import START, at, call, conversation, moved, relay_off, replayed
+from test_spec_what_counts_as_trouble import FRIDGE, NO_ONE, RELAY, home, with_device
 from test_simulate import KITCHEN, PORCH, hass, kitchen, pressed, recording, run, setup  # noqa: F401 - hass: a fixture.
-from custom_components.assist_improver import measures, simulate
-from custom_components.assist_improver.cases import recording_turns
-from custom_components.assist_improver.digest import request_of
+from custom_components.assist_improver import happened, measures, simulate
+from custom_components.assist_improver.cases import calls_in, recording_turns
 from custom_components.assist_improver.exploration import SessionView
 from custom_components.assist_improver.replay import SandboxHome
-from custom_components.assist_improver.simulation import BY_ASSISTANT, BY_FOLLOW_ON, NOBODY, under
+from custom_components.assist_improver.simulation import (BY_ASSISTANT, BY_FOLLOW_ON, BY_PERSON, NOBODY,
+                                                          moved_by_others, told)
 
 HOME = {"latitude": 52.37, "longitude": 4.9, "elevation": 2}
 DAY = datetime(2026, 1, 15, tzinfo=UTC)
 TOGGLE = {"id": "nightly", "alias": "Nightly", "triggers": [{"trigger": "time", "at": ["00:00:00", "03:00:00"]}],
           "actions": [{"action": "switch.toggle", "target": {"entity_id": PORCH}}]}
+
+
+SAID = ("Switch off the relay.", [("Off", "Fixture relay", [RELAY])], "Done.")  # Done 4 seconds in, replied at 6.
+FAN = "switch.fixture_fan"
+ITSELF = {"id": "itself", "parent_id": None, "user_id": None}
+
+
+def by(record, *entities):
+    return [c["by"] for e in entities for c in SessionView(record).changes[e]]
+
+
+def test_what_a_request_set_off_is_assists_in_any_later_turn_and_down_any_chain():
+    """In turn 2 a script turn 1 started takes another step, an automation follows that, and another follows it: all
+    Assist's, never the person's whose words turn 1 were; so is an automation Assist itself turned off, and what the
+    request did before its words were logged. What someone else's change set off isn't."""
+    record = home("chain001", [SAID, ("Thanks.", [], "Sure.")])  # Turn 2 begins 7 seconds in.
+    first = record["turns"][0]["prepared"]["context"]["context"]
+    with_device(record, "automation.nightly", "on", (4.2, "off", "assistant"))
+    with_device(record, "switch.first", "off", (0.5, "on", "assistant"))
+    assert by(record, "automation.nightly", "switch.first", RELAY) == [BY_ASSISTANT] * 3
+    for name, context in (
+            ("step", first), ("one", {"id": "one", "parent_id": first["id"]}),
+            ("two", {"id": "two", "parent_id": "one"}), ("elsewhere", {"id": "three", "parent_id": "else"}),
+            ("after_that", {"id": "four", "parent_id": "three"})):
+        with_device(record, f"switch.{name}", "off", (9, "on", context))
+    assert by(record, "switch.step", "switch.one", "switch.two") == [BY_ASSISTANT] * 3
+    assert by(record, "switch.elsewhere", "switch.after_that") == [NOBODY] * 2
+
+
+ACTED, ASKED, FAILED = "action_done", "query_answer", "error"
+
+
+@pytest.mark.parametrize("kind, acted, failed, context, who", [
+    (ACTED, [RELAY, FAN], [], NO_ONE, BY_ASSISTANT),  # An intent that passes no context on.
+    (ACTED, [RELAY], [FAN], NO_ONE, NOBODY),
+    (FAILED, [RELAY, FAN], [], NO_ONE, NOBODY),
+    (ASKED, [FAN], [], NO_ONE, NOBODY),  # "Is the fan on?"
+    (ACTED, [RELAY, f"{FAN}_2"], [], NO_ONE, NOBODY),
+    (ACTED, [RELAY, FAN], [], {"id": "run", "parent_id": "else", "user_id": None}, NOBODY),  # Something set it off.
+    (ACTED, [RELAY, FAN], [], {"id": "nightly", "parent_id": None, "user_id": None}, NOBODY),  # Set off by its time.
+    (ACTED, [RELAY, FAN], [], {"id": "app", "parent_id": None, "user_id": "alex"}, BY_PERSON),
+], ids=["acted on", "failed on", "a failed call's", "asked about", "another's name begins the same", "something else's",
+        "an automation's", "a person's"])
+def test_a_result_credits_assist_only_with_what_it_says_it_acted_on_and_nothing_else_explains(kind, acted, failed,
+                                                                                               context, who):
+    record = home("result01", [SAID])
+    result = record["chat_log"]["content"][3]["result"]
+    result["error"] = kind == FAILED
+    result["data"].update(response_type=kind, data={
+        k: [{"name": e, "type": "entity", "id": e} for e in es] for k, es in (("success", acted), ("failed", failed))})
+    with_device(record, "automation.nightly", "on", (4.4, "on", {"id": "nightly", "parent_id": None, "user_id": None}))
+    with_device(record, FAN, "off", (4.5, "on", context))
+    assert by(record, FAN) == [who]
+    if who == BY_PERSON:  # A recording from before a request's identity was kept: Assist's changes carried a person's.
+        record["turns"][0]["prepared"]["context"]["context"] = {"omitted_type": "Context"}
+        assert by(record, FAN) == [BY_ASSISTANT]
+
+
+def test_a_change_only_assists_results_name_is_assists_until_it_replied_and_someones_putting_it_back_after():
+    record = with_device(home("late0001", [SAID]), FAN, "off", *(
+        (at, state, NO_ONE) for at, state in ((4.5, "on"), (5.5, "off"), (7, "on"))))
+    record["chat_log"]["content"][3]["result"]["data"]["data"]["success"].append({"name": "Fan", "id": FAN})
+    assert by(record, FAN) == [BY_ASSISTANT, BY_ASSISTANT, NOBODY]
+
+
+def test_a_follow_on_comes_within_ten_seconds_of_assists_own_change():
+    """A blind Assist set opening reports it's open, and the relay's own light goes off with it: follow-ons nine seconds
+    on, not eleven. A follow-on doesn't extend that: what comes within ten seconds of it is too late for Assist's own.
+    A person's change is theirs, however soon."""
+    blind, light, alex = "cover.blind", "switch.relay_light", {"id": "app", "parent_id": None, "user_id": "alex"}
+    for seconds, who in ((9, BY_FOLLOW_ON), (11, NOBODY)):
+        record = with_device(home("follow01", [SAID]), blind, "closed", (4, "opening", "assistant"),
+                             (4 + seconds, "open", ITSELF), (4 + seconds + 5, "open", ITSELF))
+        with_device(record, light, "on", (5, "on", alex), (4 + seconds, "off", ITSELF), (4 + seconds + 5, "on", ITSELF))
+        for entity in (RELAY, light):
+            record["turns"][0]["source"]["entities"][entity]["device_id"] = "relay-device"
+        assert by(record, blind, light) == [BY_ASSISTANT, who, NOBODY, BY_PERSON, who, NOBODY]
+
+
+def test_what_comes_of_assists_change_less_directly_is_assists_only_carrying_it_through_in_its_turn():
+    """Assist closes the blind itself; an automation that sets off reports it closed again, still Assist's, and a second
+    one, which opens it, puts it back: someone's. In the next turn Assist opens it with an intent that passes no context
+    on, and the blind, slow, reports it open 40 seconds after the reply: both Assist's."""
+    blind = "cover.blind"
+    record = home("indirect", [SAID, ("Open the blind.", [("On", "Fixture relay", [RELAY])], "Done.")])
+    first = record["turns"][0]["prepared"]["context"]["context"]
+    run = lambda name: {"id": name, "parent_id": first["id"], "user_id": None}  # noqa: E731
+    with_device(record, blind, "open", (4, "closed", "assistant"), (4.2, "closed", run("again")),
+                (4.4, "open", run("back")), (4.5, "closed", NO_ONE), (10, "opening", NO_ONE), (52, "open", NO_ONE))
+    record["chat_log"]["content"][-2]["result"]["data"]["data"]["success"] = [{"name": "Blind", "id": blind}]
+    assert by(record, blind) == [BY_ASSISTANT, BY_ASSISTANT, NOBODY, BY_FOLLOW_ON, BY_ASSISTANT, BY_ASSISTANT]
+
+
+def test_a_setting_set_twice_is_carried_through_from_where_assist_first_found_it_to_where_it_last_left_it():
+    """Assist sets 21 degrees, then 19, on a thermostat at 18: its reports of 20.4, then 19.4 are follow-ons."""
+    study, record = "climate.study", home("twice001", [SAID])
+    with_device(record, study, "heat", (4.1, "heat", "assistant"), (4.2, "heat", "assistant"), (5, "heat", ITSELF),
+                (6, "heat", ITSELF))
+    for change, (old, new) in zip([c for c in record["state_changes"] if c["entity_id"] == study],
+                                  ((18, 21), (21, 19), (19, 20.4), (20.4, 19.4))):
+        change["old"]["attributes"], change["new"]["attributes"] = {"temperature": old}, {"temperature": new}
+    assert by(record, study) == [BY_ASSISTANT, BY_ASSISTANT, BY_FOLLOW_ON, BY_FOLLOW_ON]
+
+
+def test_only_what_others_moved_is_done_between_a_replays_turns():
+    """The relay reported Assist's change without its request (its results name it); an automation Assist's change set
+    off put the fridge back; the relay's own light went off with it. The replay does the first two itself: the home it
+    comes to has only the light still to move, which a stand-in doesn't do. The fan someone turned back on by then
+    isn't moved again before the turn after."""
+    light, record = "switch.relay_light", home("between1", [SAID, ("Thanks.", [], "Sure."), ("Bye.", [], "Bye.")])
+    first = record["turns"][0]["prepared"]["context"]["context"]
+    record["state_changes"][0]["new"]["context"] = ITSELF
+    with_device(record, FRIDGE, "on", (4.2, "off", "assistant"), (4.4, "on", {"id": "back", "parent_id": first["id"]}))
+    with_device(record, light, "on", (4.5, "off", ITSELF))
+    with_device(record, FAN, "on", (4.6, "off", "assistant"), (6.5, "on", NO_ONE))
+    for turn in record["turns"]:
+        for entity in (RELAY, light):
+            turn["source"]["entities"][entity]["device_id"] = "relay-device"
+    for turn in record["turns"][1:]:
+        turn["source"]["states"][light]["state"] = "off"
+    view, turns = SessionView(record), recording_turns(record)
+    assert by(record, RELAY, FRIDGE, light) == [BY_ASSISTANT, BY_ASSISTANT, NOBODY, BY_FOLLOW_ON]
+    moves = {e: {"state": s, "attributes": {}, "removed": []} for e, s in ((light, "off"), (FAN, "on"))}
+    assert [moved_by_others(view, turns, turn) for turn in turns[1:]] == [moves, {}]
+    read = simulate._recorded_turn(view, 1)[-1]["home_did"]["changed"]  # What the judge reads that Assist did.
+    assert read == [f"{e}: on → off" for e in (RELAY, FRIDGE, FAN)]
+
+
+def test_a_change_says_how_long_after_the_reply_it_came_past_half_a_minute():
+    record = with_device(home("after001", [SAID]), FAN, "off", (36, "on", NO_ONE), (37, "off", NO_ONE))
+    assert [c.get("seconds_after_assistant_reply") for c in SessionView(record).changes[FAN]] == [None, 31]
+
+
+def test_an_hour_of_a_light_changed_each_second_is_told_at_once():
+    """The cost grows with the changes, never their square: Trial tells a replay's turn on HA's event loop."""
+    record = with_device(home("hour0001", [SAID]), KITCHEN, "off", *(
+        (4 + n, "off" if n % 2 else "on", "assistant") for n in range(1, 3601)))
+    view = SessionView(record)
+    changes = [{**made, "entity_id": change["entity_id"], "by": None, "context": change["new"]["context"]}
+               for change, made in view.log]
+    began = time.thread_time()  # Of the processor, however busy the host.
+    told(changes, {1: view.turns[0]}, view.source, view.caused)
+    assert time.thread_time() - began < 0.4 and {c["by"] for c in changes} == {BY_ASSISTANT}
 
 
 def sun(event):
@@ -123,8 +268,8 @@ async def test_a_replay_goes_as_it_went_where_what_assist_did_set_off_an_automat
         call("light__HassLightSet", {"name": "Kitchen light", "brightness": 50}, "c1"), reply("Done.")])
     found = await (await replay(hass, monkeypatch, record, through=1)).run()
     assert found["status"] == "reproduced", found["steps"]
-    turns = recording_turns(record)
-    recorded, replayed = simulate._recorded_turn(record, turns, 1), simulate._replayed_turn(found["steps"][0], turns)
+    recorded = simulate._recorded_turn(SessionView(record), 1)
+    replayed = simulate._replayed_turn(found["steps"][0], recording_turns(record))
     assert recorded[-1]["home_did"]["changed"] == replayed[-1]["home_did"]["changed"] == [
         f"{KITCHEN}: off → on, brightness None → 128"]
     assert effect_guards == []
@@ -147,29 +292,28 @@ def exposed(record, *entity_ids):
 
 @pytest.mark.asyncio
 async def test_what_a_scripts_wait_jumps_over_is_not_assists(hass, monkeypatch, effect_guards):
-    """Assist runs a script that switches the relay off ten minutes on, and the sun rises meanwhile: the replay goes as
-    the conversation went, the relay Assist's, with no side effect left; the judge reads only what Assist did."""
+    """Assist runs a script that switches the relay off ten minutes on and answers whether the sun is up, which rises
+    meanwhile: the replay goes as the conversation went, the relay Assist's, with no side effect left; the judge reads
+    only what Assist did."""
     record = exposed(conversation(timedelta(minutes=20)), "script.slow")
     moved(record, sun("sunrise") - timedelta(minutes=5) - START)
     for turn in record["turns"]:
         turn["source"]["config"] = HOME
     found, _ = await replayed(hass, monkeypatch, record, [[call("script__slow")], [{"type": "text", "text": "Done."}]],
-                              through=1, scripts=slowly(act("switch.turn_off", TARGET)))
+                              through=1, scripts=slowly(
+                                  act("switch.turn_off", TARGET), {"variables": {"found": {
+                                      "id": "sun.sun", "sun": "{{ states('sun.sun') }}"}}},
+                                  {"stop": "Done", "response_variable": "found"}))
     assert found["status"] == "reproduced", found["steps"]
+    assert "above_horizon" in str(found["steps"][0]["output"][1])
     turns, view = recording_turns(record), SessionView(record)
     home = measures.replay_view(turns, view, found["steps"])
-    assert {c["by"] for c in home.changes["sensor.sun_next_rising"]} == {NOBODY}
+    assert {c["by"] for e in ("sun.sun", "sensor.sun_next_rising") for c in home.changes[e]} == {NOBODY}
     goal = {"turn": 1, "summary": "Relay off", "kind": "state", "entity_id": TARGET, "state": "off"}
     judged = measures.judge(measures.goals_of({"turns": 1, "goals": [goal]}), home, [1], {})
     assert judged["goals"] == {"1:0": "met"} and judged["side_effects_left"] == []
-    told = str(simulate._replayed_turn(found["steps"][0], turns))
-    assert TARGET in told and "sun" not in told and effect_guards == []
-
-
-def test_a_request_whose_context_wasnt_kept_is_tied_to_no_change():
-    """A recording from before identity capture: a change with no parent isn't its request's for having none either."""
-    turn = {"prepared": {"context": {"context": {"omitted_type": "Context"}}}}
-    assert request_of(turn) is None and not under({"id": "anyones", "parent_id": None}, {request_of(turn)})
+    read = str(simulate._replayed_turn(found["steps"][0], turns)[-1])
+    assert TARGET in read and "sun" not in read and effect_guards == []
 
 
 def device(record, entity_id, state, on=None, **attributes):
@@ -210,6 +354,34 @@ async def test_a_replay_goes_as_it_went_though_assist_does_it_by_an_intent_that_
     assert found["steps"][0]["recorded_transitions"][1]["entity_id"] == "todo.shopping" and effect_guards == []
 
 
+@pytest.fixture
+def logged(monkeypatch):
+    """Each replayed turn's changes, as its sandbox logs them: as the recorder keeps the home's."""
+    found, ran = [], SandboxHome.turn
+
+    async def turn(self, *args, **kwargs):
+        result = await ran(self, *args, **kwargs)
+        found.append(deepcopy(result["changes"]))
+        return result
+    monkeypatch.setattr(SandboxHome, "turn", turn)
+    return found
+
+
+def as_recorded(record, steps, logged):
+    """A replay's turns as the recorder would have kept them, had they been the conversation."""
+    went = deepcopy({**record, "turns": record["turns"][:len(steps)]})
+    went["state_changes"] = [c for changes in logged for c in changes]
+    went["chat_log"]["content"] = [went["chat_log"]["content"][0], *(
+        m for turn, step in zip(went["turns"], steps) for m in (turn["user"], *step["output"]))]
+    for turn, step, later in zip(went["turns"], steps, [*went["turns"][1:], None]):
+        turn["actions"] = step["actions"]
+        for entity_id, state in (later or {"source": {"states": {}}})["source"]["states"].items():
+            now = step["home"].get(entity_id) or {"attributes": {}, "removed": []}
+            state.update(state=now.get("state", state["state"]), attributes={k: v for k, v in {
+                **state["attributes"], **now["attributes"]}.items() if k not in now["removed"]})
+    return went
+
+
 def turns_on(switch, *triggers, more=()):
     """An automation that turns a switch on."""
     return {"id": switch, "alias": switch, "triggers": list(triggers),
@@ -217,13 +389,18 @@ def turns_on(switch, *triggers, more=()):
 
 
 @pytest.mark.asyncio
-async def test_a_conversation_and_its_replay_with_the_same_events_tell_the_same_who(hass, monkeypatch, effect_guards):
-    """Every kind of change in one turn: Assist switches a relay (which an automation follows), opens a blind, turns a
-    scene on, runs a script that waits ten minutes, and sets a temperature and adds to a list, whose intents pass no
-    context on; the thermostat's own device turns its fan on, and an automation puts back the temperature the script
-    set. Meanwhile the sun rises, a schedule turns on and an automation runs at its time and starts a timer, which ends.
-    The replay tells who made each, and the same events recorded as a conversation are told the same."""
+async def test_a_conversation_and_its_replay_with_the_same_events_tell_the_same_who(hass, monkeypatch, effect_guards,
+                                                                                    logged):
+    """Every kind of change in one turn: Assist switches a relay (which one automation follows, another that one, and a
+    third in the next turn), opens a blind, turns a scene on, runs a script that waits ten minutes, and sets a
+    temperature and adds to a list, whose intents pass no context on; the thermostat's own device turns its fan on, and
+    an automation puts back the temperature the script set. Meanwhile the sun rises, a schedule turns on and an
+    automation runs at its time and starts a timer, which ends. The replay tells who made each, and the same events
+    recorded as a conversation are told the same."""
     record = conversation(timedelta(minutes=20), timedelta(minutes=40))
+    for turn in record["turns"]:
+        turn["prepared"]["context"]["context"]["user_id"] = None  # Said to a speaker: no one signed in.
+        turn["actions"] = []  # It went another way at home.
     heating = {"hvac_modes": ["off", "heat"], "min_temp": 7, "max_temp": 35, "temperature": 18, "supported_features": 1}
     device(record, "climate.hallway", "heat", on="hallway-unit", **heating)
     device(record, "climate.study", "heat", **heating)
@@ -231,24 +408,26 @@ async def test_a_conversation_and_its_replay_with_the_same_events_tell_the_same_
     device(record, "todo.shopping", "0", supported_features=1)
     device(record, "cover.blind", "closed", current_position=0, supported_features=3)
     record["turns"][2]["source"]["states"]["cover.blind"]["state"] = "opening"  # It reports its movement.
-    who = {(BY_ASSISTANT,): {TARGET, "switch.after_the_relay", "cover.blind", "switch.in_the_scene",
-                             "input_boolean.guests", "switch.in_the_script", "climate.hallway", "todo.shopping"},
+    who = {(BY_ASSISTANT,): {TARGET, "switch.after_the_relay", "switch.after_that", "cover.blind",
+                             "switch.in_the_scene", "input_boolean.guests", "switch.in_the_script", "climate.hallway",
+                             "todo.shopping"},
            (BY_FOLLOW_ON,): {"switch.hallway_fan"}, (BY_ASSISTANT, NOBODY): {"climate.study"},
            (NOBODY,): {"sun.sun", "sensor.sun_next_rising", "schedule.mornings", "switch.on_schedule",
                        "switch.at_its_time", "timer.tea", "switch.after_the_timer"}}
-    for switch in ("after_the_relay", "in_the_scene", "in_the_script", "on_schedule", "at_its_time", "after_the_timer",
-                   "later"):
+    for switch in ("after_the_relay", "after_that", "in_the_scene", "in_the_script", "on_schedule",
+                   "at_its_time", "after_the_timer", "later"):
         device(record, f"switch.{switch}", "off")
     after = lambda entity_id, **more: {"trigger": "state", "entity_id": entity_id, **more}  # noqa: E731
     automations = [
-        turns_on("after_the_relay", after(TARGET)), turns_on("on_schedule", after("schedule.mornings")),
+        turns_on("after_the_relay", after(TARGET)), turns_on("after_that", after("switch.after_the_relay")),
+        turns_on("on_schedule", after("schedule.mornings")),
         turns_on("hallway_fan", after("climate.hallway", attribute="temperature")),
         turns_on("at_its_time", at(START + timedelta(minutes=3)),
                  more=[act("timer.start", "timer.tea")]),
         turns_on("after_the_timer", {"trigger": "event", "event_type": "timer.finished"}),
         {"id": "back", "alias": "Back", "triggers": [after("switch.in_the_script")],
          "actions": [act("climate.set_temperature", "climate.study", temperature=19)]},
-        turns_on("later", after(TARGET, to="off", **{"for": "00:25:00"}))]  # In turn 2.
+        turns_on("later", after("switch.after_that", to="on", **{"for": "00:25:00"}))]  # In turn 2.
     helpers = {"timer": {"tea": {"duration": "00:01:00"}}, "input_boolean": {"guests": {}},
                "schedule": {"mornings": {"name": "Mornings", "sunday": [{"from": "06:05:00", "to": "06:30:00"}]}}}
     tools = ["climate__HassClimateSetTemperature", "todo__HassListAddItem"]
@@ -256,13 +435,6 @@ async def test_a_conversation_and_its_replay_with_the_same_events_tell_the_same_
         turn["source"]["scenes"] = [{"id": "evening", "name": "Evening", "entities": {
             "switch.in_the_scene": "on", "input_boolean.guests": "on"}}]
     offered(record, *tools)
-    logged, turn_ran = [], SandboxHome.turn
-
-    async def kept(self, *args, **kwargs):  # The sandbox's log, as the recorder keeps the home's.
-        found = await turn_ran(self, *args, **kwargs)
-        logged.extend(deepcopy(found["changes"]))
-        return found
-    monkeypatch.setattr(SandboxHome, "turn", kept)
     found, _ = await replayed(hass, monkeypatch, record, [
         [call("intent__HassTurnOff", name="Fixture relay", domain=["switch"]),
          call(tools[0], name="Hallway", temperature=21), call(tools[1], name="Shopping", item="Milk"),
@@ -279,12 +451,96 @@ async def test_a_conversation_and_its_replay_with_the_same_events_tell_the_same_
     made = {e: tuple(dict.fromkeys(c["by"] for c in cs if c["during_turn"] == 1)) for e, cs in replay_told.items()
             if e.split(".", 1)[0] not in ("automation", "scene", "script")}
     assert {e: by for e, by in made.items() if by} == {e: by for by, entities in who.items() for e in entities}
-    assert [c["new"] for c in replay_told["cover.blind"]] == ["opening", "open"] and "switch.later" in replay_told
-
-    went = {**record, "turns": record["turns"][:2], "state_changes": logged, "chat_log": {"content": [
-        record["chat_log"]["content"][0], *(m for turn, step in zip(record["turns"], found["steps"])
-                                            for m in (turn["user"], *step["output"]))]}}
-    for turn, step in zip(went["turns"], found["steps"]):
-        turn["actions"] = step["actions"]
-    assert SessionView(went).changes == replay_told
+    assert [c["new"] for c in replay_told["cover.blind"]] == ["opening", "open"]
+    assert [(c["during_turn"], c["by"]) for c in replay_told["switch.later"]] == [(2, BY_ASSISTANT)]
+    assert SessionView(as_recorded(record, found["steps"], logged)).changes == replay_told
     assert effect_guards == []
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_replays_as_it_went_whichever_way_assist_did_it(hass, monkeypatch, effect_guards, logged):
+    """Assist adds to a list and sets a temperature by intents that pass no context on, then by a script, in the
+    conversation and in its replay alike: the replay goes as it went (DETAILS P6.6.1), what Assist did isn't done again
+    as others' between the turns (P6.2.8), and the judge reads the same of both. One that also turns the heating off
+    doesn't."""
+    record = conversation(timedelta(minutes=20), timedelta(minutes=40))
+    device(record, "todo.shopping", "0", supported_features=1)
+    device(record, "climate.study", "heat", hvac_modes=["off", "heat"], min_temp=7, max_temp=35, temperature=18,
+           supported_features=1)
+    exposed(record, "script.evening")
+    offered(record, "climate__HassClimateSetTemperature", "todo__HassListAddItem")
+    record["state_changes"] = []
+    for turn in record["turns"]:
+        turn["source"]["states"][TARGET]["state"] = "on"
+    says = [[call("todo__HassListAddItem", name="Shopping", item="Milk"),
+             call("climate__HassClimateSetTemperature", name="Study", temperature=21)],
+            [{"type": "text", "text": "Done."}], [call("script__evening")], [{"type": "text", "text": "Ok."}]]
+    scripts = {"evening": {"alias": "Evening", "sequence": [
+        act("todo.add_item", "todo.shopping", item="Eggs"),
+        act("climate.set_temperature", "climate.study", temperature=19)]}}
+    first, _ = await replayed(hass, monkeypatch, record, deepcopy(says), through=2, scripts=scripts)
+    went = as_recorded(record, first["steps"], logged)
+    view, turns = SessionView(went), recording_turns(went)
+    assert [c["by"] for e in ("todo.shopping", "climate.study") for c in view.changes[e]] == [BY_ASSISTANT] * 4
+    assert moved_by_others(view, turns, turns[1]) == {}
+    found, _ = await replayed(hass, monkeypatch, went, deepcopy(says), through=2, scripts=scripts)
+    assert found["status"] == "reproduced", found["steps"]
+    for number, step in enumerate(found["steps"], 1):
+        did = simulate._recorded_turn(view, number)[-1]["home_did"]["changed"]
+        assert did == simulate._replayed_turn(step, turns)[-1]["home_did"]["changed"] and len(did) >= 2
+    scripts["evening"]["sequence"].append(act("climate.set_hvac_mode", "climate.study", hvac_mode="off"))
+    found, _ = await replayed(hass, monkeypatch, went, says, through=2, scripts=scripts)
+    assert found["status"] == "not_reproducible" and effect_guards == []
+
+
+@pytest.mark.asyncio
+async def test_an_automation_that_runs_by_itself_is_never_assists_on_a_device_assist_found_as_asked(
+        hass, monkeypatch, effect_guards):
+    """Assist turns on the fan, which is on already, and runs a script that waits; the household's automation turns the
+    fan off at its time meanwhile."""
+    record = exposed(conversation(timedelta(minutes=20)), "script.slow")
+    device(record, FAN, "on")
+    nightly = {"id": "nightly", "alias": "Nightly", "triggers": [at(START + timedelta(minutes=2))],
+               "actions": [act("switch.turn_off", FAN)]}
+    found, _ = await replayed(hass, monkeypatch, record, [
+        [call("intent__HassTurnOn", name="Fixture fan", domain=["switch"]), call("script__slow")],
+        [{"type": "text", "text": "It's on."}]], through=1, scripts=slowly(), automations=[nightly])
+    [step] = found["steps"]
+    assert FAN in happened.succeeded(calls_in(step["output"])[0])
+    assert [(c["new"], c["by"]) for c in step["changes"] if c["entity_id"] == FAN] == [("off", NOBODY)]
+    assert effect_guards == []
+
+
+@pytest.mark.asyncio
+async def test_a_replays_follow_on_may_come_a_turn_later(hass, monkeypatch, effect_guards):
+    """Assist turns the relay off, and 8 seconds in, during turn 2, the relay's own light goes off by itself."""
+    record = exposed(conversation(), "script.moment")  # Its turns are 6 seconds apart.
+    light = "switch.relay_light"
+    device(record, light, "on", on="relay-device")
+    for turn in record["turns"]:
+        turn["source"]["entities"][TARGET]["device_id"] = "relay-device"
+    itself = {"id": "itself", "alias": "Itself", "triggers": [at(START + timedelta(seconds=8))],
+              "actions": [act("switch.turn_off", light)]}
+    found, _ = await replayed(hass, monkeypatch, record, [
+        *relay_off(), [call("script__moment")], [{"type": "text", "text": "Ok."}]], through=2, automations=[itself],
+        scripts={"moment": {"alias": "Moment", "sequence": [{"delay": "00:00:04"}]}})
+    assert [(s["turn"], c["by"]) for s in found["steps"] for c in s["changes"] if c["entity_id"] == light] == [
+        (2, BY_FOLLOW_ON)]
+    assert effect_guards == []
+
+
+@pytest.mark.asyncio
+async def test_a_volume_turned_up_is_assists_where_home_assistants_result_says_so(hass, monkeypatch, effect_guards):
+    """Home Assistant's relative volume intent passes no context on. Up to 2026.11 its result names no player either,
+    and who turned it up can't be told; since 2026.12 it does (home-assistant/core#193344)."""
+    player, record = "media_player.study", conversation(timedelta(minutes=20))
+    device(record, player, "playing", volume_level=0.3, supported_features=4)
+    offered(record, "media_player__HassSetVolumeRelative")
+    found, _ = await replayed(hass, monkeypatch, record, [
+        [*relay_off()[0], call("media_player__HassSetVolumeRelative", name="Study", volume_step="up")],
+        [{"type": "text", "text": "Done."}]], through=1)
+    [step] = found["steps"]
+    listed = player in set().union(*(happened.succeeded(c) for c in calls_in(step["output"])))
+    [change] = [c for c in step["changes"] if c["entity_id"] == player]
+    assert change["attributes_changed"]["volume_level"] == [0.3, 0.4]
+    assert change["by"] == (BY_ASSISTANT if listed else NOBODY) and effect_guards == []
