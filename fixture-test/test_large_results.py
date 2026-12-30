@@ -17,6 +17,7 @@ from homeassistant.helpers.json import json_dumps
 
 from recordings import make_recording
 from test_ai_roles import TASK, task_entity
+from test_ha_tools import home_assistant, platforms  # noqa: F401  (platforms: a fixture)
 from test_milestone1 import recording_hass  # noqa: F401  (fixture)
 from custom_components.assist_improver import exploration
 from custom_components.assist_improver.browse import MARK, PAGE, THRESHOLD, pointer, size
@@ -338,7 +339,6 @@ async def test_home_assistants_own_tools_as_the_proposer_and_reviewer_get_them_a
     improver's user, with no list of ours), and each is sized as the improver's own are: a year of ten temperatures
     from its history tool comes as a view with a handle, and read_result finds and reads any row; a small result
     comes as it is."""
-    from test_ha_tools import home_assistant
     user = await home_assistant(hass)
     tool, year = history(monkeypatch, 365)
     alone = (await tool.async_call(hass, llm.ToolInput(tool_name=tool.name, tool_args=year(10)), context())).data

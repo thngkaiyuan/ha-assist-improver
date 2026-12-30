@@ -4,7 +4,7 @@ gives the roles that propose and review Home Assistant's read-only admin tools, 
 here, whatever this Home Assistant offers: one it adds reaches the roles with no list to keep. One that acts, or a
 custom integration's, never does."""
 
-import importlib
+import importlib.util
 import logging
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,6 +26,15 @@ PROVIDERS = sorted({path.parent.name for path in Path(homeassistant.components._
                    - {"hassio"})
 
 
+@pytest.fixture(scope="module", autouse=True)
+def platforms():
+    """Their llm platforms, imported before a test's effect guards are up (conftest.effect_guards): what a library asks
+    of the machine as it's imported (the network discovery's runs `file`) is no effect of ours. What a test then runs
+    is guarded. One that fails to import fails the tests: Home Assistant would skip it."""
+    for component in PROVIDERS + (["hassio"] if importlib.util.find_spec("aiohasupervisor") else []):
+        importlib.import_module(f"homeassistant.components.{component}.llm")
+
+
 async def home_assistant(hass, supervisor=False):
     from conftest import load_registries
     await load_registries(hass)
@@ -34,7 +43,6 @@ async def home_assistant(hass, supervisor=False):
     assert await async_setup_component(hass, "homeassistant", {})
     assert await async_setup_component(hass, "llm", {})
     for component in PROVIDERS + (["hassio"] if supervisor else []):  # As Home Assistant loads their llm platforms.
-        importlib.import_module(f"homeassistant.components.{component}.llm")  # Home Assistant skips one that fails.
         hass.config.components.add(component)
         hass.bus.async_fire(EVENT_COMPONENT_LOADED, {"component": component})
     await hass.async_block_till_done()
