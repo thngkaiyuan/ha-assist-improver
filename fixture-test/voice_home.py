@@ -1,5 +1,6 @@
-"""A home where Home Assistant's own voice pipeline, chat log, tools and light actions run for real, offline, with the
-recorder listening: only the AI behind the voice assistant and the lamps themselves are stood in."""
+"""A home where Home Assistant's own voice pipeline, built-in agent, sentence triggers, chat log, tools and light actions
+run for real, offline, with the recorder listening: only the AI behind the voice assistant and the lamps themselves are
+stood in."""
 
 import asyncio
 
@@ -7,9 +8,11 @@ import pytest_asyncio
 from homeassistant.components import assist_pipeline, conversation, light
 from homeassistant.components.conversation.const import DATA_COMPONENT as AGENTS
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import Context, ServiceRegistry
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import area_registry as ar, condition, entity_registry as er, llm, trigger
+from homeassistant.helpers import (area_registry as ar, condition, device_registry as dr, entity_registry as er, llm,
+                                   trigger)
 from homeassistant.helpers.chat_session import async_get_chat_session
 from homeassistant.setup import async_setup_component
 
@@ -87,7 +90,8 @@ class NoHttp:
 
 
 class Home:
-    """A home with a lamp in each of three rooms, and a voice assistant that asks its AI."""
+    """A home with a lamp in each of three rooms, a speaker in the study and one in the hall, and a voice assistant that
+    handles commands itself first, else asks its AI."""
 
     def __init__(self, hass):
         self.hass = hass
@@ -111,9 +115,19 @@ class Home:
             area = ar.async_get(hass).async_get_or_create(LAMPS[lamp.name])
             er.async_get(hass).async_update_entity(lamp.entity_id, area_id=area.id)
             async_expose_entity(hass, "conversation", lamp.entity_id, True)
+        entry = ConfigEntry(domain="fixture", title="Speakers", data={}, source="user", version=1, minor_version=1,
+                            options={}, unique_id=None, discovery_keys={}, state=ConfigEntryState.LOADED,
+                            subentries_data=[])
+        hass.config_entries._entries[entry.entry_id] = entry  # As HA's own test helpers add one.
+        self.speakers = {}
+        for room in ("Study", "Hall"):
+            made = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, name=f"{room} speaker",
+                                                          identifiers={("fixture", room)})
+            dr.async_get(hass).async_update_device(made.id, area_id=ar.async_get(hass).async_get_area_by_name(room).id)
+            self.speakers[room] = made.id
         await assist_pipeline.async_update_pipeline(
             hass, assist_pipeline.async_get_pipeline(hass), conversation_engine=self.ai.entity_id,
-            conversation_language="en", language="en")
+            conversation_language="en", language="en", prefer_local_intents=True)
         await hass.async_start()
         await hass.async_block_till_done()
         self.recorder = Recorder(hass)
@@ -132,22 +146,34 @@ class Home:
         for entity_id in self.hass.states.async_entity_ids("script"):
             async_expose_entity(self.hass, "conversation", entity_id, True)
 
-    async def said(self, words):
-        """Words said to the voice assistant in the app, in the conversation going, as Home Assistant runs them."""
-        with async_get_chat_session(self.hass, self.conversation_id, context=None) as session:
+    async def said(self, words, *, at=None, conversation_id=None, pipeline_id=None):
+        """Words said to a voice assistant, in the app or to a room's speaker (at), as Home Assistant runs each: the
+        app's as its user, a speaker's as no one. The request's context. In the conversation going, or a named one."""
+        context = Context(user_id=None if at else "alex")
+        with async_get_chat_session(self.hass, conversation_id or self.conversation_id, context=None) as session:
             run = assist_pipeline.PipelineRun(
-                self.hass, context=Context(user_id="alex"), pipeline=assist_pipeline.async_get_pipeline(self.hass),
+                self.hass, context=context, pipeline=assist_pipeline.async_get_pipeline(self.hass, pipeline_id),
                 start_stage=assist_pipeline.PipelineStage.INTENT, end_stage=assist_pipeline.PipelineStage.INTENT,
                 event_callback=lambda event: None)
             await assist_pipeline.PipelineInput(
-                run=run, session=session, intent_input=words, device_id=None, satellite_id=None,
+                run=run, session=session, intent_input=words, device_id=self.speakers.get(at),
+                satellite_id=at and f"assist_satellite.{at.lower()}",
                 conversation_extra_system_prompt=None).execute(validate=True)
-        self.conversation_id = session.conversation_id
+        if conversation_id is None:
+            self.conversation_id = session.conversation_id
+        return context
 
-    async def recording(self):
+    def heard_by(self, at=None):
+        return {"device_id": self.speakers.get(at), "satellite_id": at and f"assist_satellite.{at.lower()}",
+                "language": "en"}
+
+    async def recording(self, conversation_id=None):
         await self.hass.async_block_till_done()
         assert self.recorder.last_error is None
-        return await self.recorder.export(self.recorder.keys[self.conversation_id])
+        return await self.recorder.export(self.recorder.keys[conversation_id or self.conversation_id])
+
+    async def turns(self, conversation_id=None):
+        return (await self.recording(conversation_id))["turns"]
 
 
 @pytest_asyncio.fixture
@@ -157,3 +183,11 @@ async def home(hass, monkeypatch):
     await home.set_up()
     yield home
     await home.recorder.stop()
+
+
+def log(turn):
+    """A turn's call log: each action, what it was on, and the call it was made inside."""
+    def on(data):
+        found = data.get("entity_id")
+        return found[0] if isinstance(found, list) and len(found) == 1 else found
+    return [(a["action"], on(a["data"]), a.get("under")) for a in turn["actions"]]

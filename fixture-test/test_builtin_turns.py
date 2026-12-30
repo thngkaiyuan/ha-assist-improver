@@ -1,0 +1,277 @@
+"""What a turn keeps whoever answers it (DETAILS P8.2.3, P8.2.4, P8.2.10), its voice assistant Home Assistant's own: a
+command the built-in agent handles, a script it runs, a sentence an automation listens for, and an AI's turn between
+them. Everything is Home Assistant's (its pipeline, its agent, its sentence trigger, its lights' actions); only the AI
+behind the assistant and the lamps themselves are stood in."""
+
+import asyncio
+
+import pytest
+from homeassistant.components import assist_pipeline
+from homeassistant.components.assist_pipeline.pipeline import KEY_ASSIST_PIPELINE
+from homeassistant.components.intent import TimerEventType, async_register_timer_handler
+from homeassistant.const import EVENT_CALL_SERVICE
+from homeassistant.core import Context, callback
+
+from test_touchpoints import _gone
+from voice_home import home, log  # noqa: F401 - home is a fixture.
+from custom_components.assist_improver import touchpoints
+
+
+def requests(turn):
+    """The contexts a turn's calls were made under, in order."""
+    return list(dict.fromkeys(a["context"]["id"] for a in turn["actions"]))
+
+
+def turning(on, lamp):
+    """The calls Home Assistant's own command makes to turn a lamp on or off."""
+    return [(f"homeassistant.turn_{on}", lamp, None), (f"light.turn_{on}", lamp, 0)]
+
+
+@pytest.mark.asyncio
+async def test_a_built_in_command_keeps_what_heard_it_its_request_and_its_calls(home):
+    """Said to a speaker, a turn keeps its device, satellite and language, and the calls made for it (on its own
+    room's lamp), under the request that asked; the next, said to another, its own. No AI was given anything."""
+    asked = [await home.said("turn on the lights", at=room) for room in ("Study", "Hall")]
+    turns = await home.turns()
+    assert [t["heard_by"] for t in turns] == [home.heard_by("Study"), home.heard_by("Hall")]
+    assert [log(t)[-1][:2] for t in turns] == [("light.turn_on", f"light.{lamp}_lamp") for lamp in ("desk", "hall")]
+    assert [requests(t) for t in turns] == [[c.id] for c in asked]
+    assert not any("prepared" in t for t in turns)
+
+
+@pytest.mark.asyncio
+async def test_a_turn_after_one_cut_off_keeps_what_heard_it_itself(home):
+    """A speaker woken again drops the command it was on, whose run never says it was answered: the next turn, said to
+    another, is that one's."""
+    begun, answers = asyncio.Event(), asyncio.Event()
+
+    async def slow():
+        begun.set()
+        await answers.wait()
+    await home.said("turn on the hall lamp", at="Study")
+    home.lamps["Desk lamp"].before = slow
+    cut_off = asyncio.create_task(home.said("turn on the desk lamp", at="Study"))
+    await asyncio.wait_for(begun.wait(), 10)
+    cut_off.cancel()
+    await asyncio.gather(cut_off, return_exceptions=True)
+    await home.said("turn off the hall lamp", at="Hall")
+    answers.set()  # The lamp itself was never told to stop.
+    turns = await home.turns()
+    assert [t["heard_by"] for t in turns] == [home.heard_by(at) for at in ("Study", "Study", "Hall")]
+    assert log(turns[-1]) == turning("off", "light.hall_lamp")
+
+
+@pytest.mark.asyncio
+async def test_a_command_from_the_app_says_no_device_heard_it(home):
+    """The app names no device: kept as none, which isn't the same as not known (an action's turn, below)."""
+    asked = await home.said("turn off the desk lamp")
+    turn, = await home.turns()
+    assert turn["heard_by"] == home.heard_by() == {"device_id": None, "satellite_id": None, "language": "en"}
+    assert log(turn) == turning("off", "light.desk_lamp")
+    assert turn["actions"][0]["context"] == {"id": asked.id, "parent_id": None, "user_id": "alex"}
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_called_nothing_keeps_no_request(home):
+    await home.said("what time is it")
+    turn, = await home.turns()
+    assert turn["actions"] == [] and turn["heard_by"] == home.heard_by()
+
+
+@pytest.mark.asyncio
+async def test_each_turn_keeps_the_voice_assistant_it_ran_through_and_the_conversation_its_first(home, monkeypatch):
+    """A conversation picked up through another voice assistant keeps each turn's own, whole, and is known by its
+    first. With Home Assistant's log of its runs changed, a turn keeps none, it's reported, and all else is kept."""
+    runs, first = home.hass.data[KEY_ASSIST_PIPELINE], assist_pipeline.async_get_pipeline(home.hass)
+    second = await runs.pipeline_store.async_create_item(
+        {**{k: v for k, v in first.to_json().items() if k != "id"}, "name": "Second"})
+    await home.said("turn on the desk lamp")
+    await home.said("turn off the desk lamp", pipeline_id=second.id)
+    turns = await home.turns()
+    assert [t["pipeline"] for t in turns] == [first.to_json(), second.to_json()]
+    assert home.recorder.sessions[home.recorder.keys[home.conversation_id]]["pipeline_id"] == first.id
+    _gone(monkeypatch, "pipeline_debug")
+    await home.said("turn on the hall lamp")
+    turn = (await home.turns())[-1]
+    assert "heard_by" not in turn and "pipeline" not in turn and log(turn) == turning("on", "light.hall_lamp")
+    assert "pipeline_debug" in home.hass.data[touchpoints.BROKEN]
+
+
+@pytest.mark.asyncio
+async def test_an_actions_turn_keeps_its_request_and_that_no_voice_assistant_heard_it(home):
+    """Words an automation sends Assist (a chat bot's message, an event) run under the automation's own context, whose
+    parent is the event's: the calls made for them are kept, though their request has a parent, and nothing is said to
+    have heard them."""
+    await home.has("automation", [{"id": "bot", "alias": "Chat bot", "triggers": [
+        {"trigger": "event", "event_type": "message"}], "actions": [
+            {"action": "conversation.process", "data": {"text": "turn on the desk lamp", "conversation_id": "bot"}}]}])
+    message = Context()
+    home.hass.bus.async_fire("message", {}, context=message)
+    turn, = await home.turns("bot")
+    assert log(turn) == turning("on", "light.desk_lamp") and "heard_by" not in turn and "pipeline" not in turn
+    assert {a["context"]["parent_id"] for a in turn["actions"]} == {message.id}
+
+
+@pytest.mark.asyncio
+async def test_a_script_a_built_in_command_runs_is_kept_step_by_step(home):
+    await home.has("script", {"story": {"alias": "Story time", "sequence": [
+        {"action": "light.turn_on", "target": {"entity_id": "light.hall_lamp"}},
+        {"action": "light.turn_off", "target": {"entity_id": "light.desk_lamp"}}]}})
+    asked = await home.said("run story time")
+    turn, = await home.turns()
+    assert log(turn) == [("homeassistant.turn_on", "script.story", None), ("script.turn_on", "script.story", 0),
+                         ("light.turn_on", "light.hall_lamp", 1), ("light.turn_off", "light.desk_lamp", 1)]
+    assert requests(turn) == [asked.id]
+
+
+def night(**more):
+    return {"id": more["alias"], "triggers": [{"trigger": "conversation", "command": ["good night"]}], **more}
+
+
+@pytest.mark.asyncio
+async def test_a_sentence_automations_steps_are_its_turns_the_one_after_a_delay_too(home):
+    """An automation a sentence sets off runs under a context of its own, which is the turn's request: the step it
+    takes after its delay is that turn's too."""
+    await home.has("automation", [night(alias="Night", actions=[
+        {"action": "light.turn_off", "target": {"entity_id": "light.desk_lamp"}},
+        {"set_conversation_response": "Good night"}, {"delay": {"milliseconds": 20}},
+        {"action": "light.turn_off", "target": {"entity_id": "light.hall_lamp"}}])])
+    asked = await home.said("good night", at="Study")
+    turn, = await home.turns()
+    assert log(turn) == [("light.turn_off", "light.desk_lamp", None), ("light.turn_off", "light.hall_lamp", None)]
+    assert len(requests(turn)) == 1 and requests(turn) != [asked.id]
+    assert turn["actions"][0]["context"]["parent_id"] is None and turn["heard_by"] == home.heard_by("Study")
+
+
+@pytest.mark.asyncio
+async def test_two_automations_on_one_sentence_are_both_the_turns(home):
+    """Each runs under its own context, and both are the turn's, whichever finishes first."""
+    await home.has("automation", [night(alias=f"Night {lamp}", actions=[
+        {"action": "light.turn_off", "target": {"entity_id": f"light.{lamp}_lamp"}}, {"delay": {"milliseconds": 20}},
+        {"action": "light.turn_on", "target": {"entity_id": f"light.{lamp}_lamp"}}]) for lamp in ("desk", "hall")])
+    await home.said("good night")
+    turn, = await home.turns()
+    assert len(requests(turn)) == 2
+    each = [[(a["action"], *a["data"]["entity_id"]) for a in turn["actions"] if a["context"]["id"] == request]
+            for request in requests(turn)]
+    assert sorted(each) == [[("light.turn_off", f"light.{lamp}_lamp"), ("light.turn_on", f"light.{lamp}_lamp")]
+                            for lamp in ("desk", "hall")]
+
+
+@pytest.mark.asyncio
+async def test_a_built_in_command_that_fails_marks_the_call_that_failed(home):
+    """A lamp that doesn't answer: Home Assistant says only that something went wrong, and the call that failed keeps
+    its own error, as an AI's does. What worked is left as it was: the turn before, and a command said at once with
+    one that failed (which Home Assistant takes where it's the whole assistant, with no AI behind it), one it refused
+    before calling anything too (a timer, where nothing can ring)."""
+    home.jam("Porch lamp")
+    await assist_pipeline.async_update_pipeline(home.hass, assist_pipeline.async_get_pipeline(home.hass),
+                                                conversation_engine="conversation.home_assistant")
+    for words in ("turn on the desk lamp", "turn on the porch lamp",
+                  "turn off the desk lamp and turn on the porch lamp",
+                  "turn on the desk lamp and set a timer for 5 minutes"):
+        await home.said(words)
+    turns, wrong = await home.turns(), ("The lamp didn't answer", "HomeAssistantError")
+    assert [[(a["action"], a.get("error"), a.get("error_type")) for a in t["actions"]] for t in turns] == [
+        [("homeassistant.turn_on", None, None), ("light.turn_on", None, None)],
+        [("homeassistant.turn_on", None, None), ("light.turn_on", *wrong)],
+        [("homeassistant.turn_off", None, None), ("light.turn_off", None, None),
+         ("homeassistant.turn_on", None, None), ("light.turn_on", *wrong)],
+        [("homeassistant.turn_on", None, None), ("light.turn_on", None, None)]]
+    session = home.recorder.sessions[home.recorder.keys[home.conversation_id]]
+    said = [e["data"]["content"] for e in session["events"] if e["type"] == "content_added"]
+    assert [c["result"]["data"]["response_type"] for c in said if c["role"] == "tool_result"][-2:] == [
+        "action_done", "error"]
+
+
+@pytest.mark.asyncio
+async def test_a_mixed_conversation_keeps_every_turn_the_same_way(home):
+    """A built-in command, the AI's turn, then a built-in command again: each keeps what heard it, its own request and
+    its own calls; the AI's, what it was given too, which says the same request and device."""
+    asked = [await home.said("turn on the desk lamp", at="Study")]
+    home.ai.calls = [("intent__HassTurnOn", {"name": "Hall lamp"}), ("intent__HassTurnOff", {"name": "Desk lamp"})]
+    asked.append(await home.said("I'm off to the hall", at="Study"))
+    asked.append(await home.said("turn off the hall lamp", at="Hall"))
+    turns = await home.turns()
+    assert [log(t) for t in turns] == [
+        turning("on", "light.desk_lamp"),
+        [*turning("on", "light.hall_lamp"), ("homeassistant.turn_off", "light.desk_lamp", None),
+         ("light.turn_off", "light.desk_lamp", 2)],
+        turning("off", "light.hall_lamp")]
+    assert [requests(t) for t in turns] == [[c.id] for c in asked]
+    assert [t["heard_by"] for t in turns] == [home.heard_by(at) for at in ("Study", "Study", "Hall")]
+    assert ["prepared" in t for t in turns] == [False, True, False]
+    given = turns[1]["prepared"]["context"]
+    assert (given["context"]["id"], given["device_id"]) == (asked[1].id, home.speakers["Study"])
+
+
+@pytest.mark.asyncio
+async def test_a_call_an_earlier_turn_set_off_is_that_turns_though_it_lands_during_the_next(home):
+    """A script's second step waits until the next turn's own command is under way: it's the first turn's, and the
+    next turn keeps only its own."""
+    going, landed = asyncio.Event(), asyncio.Event()
+
+    async def wait(call):
+        await going.wait()
+
+    async def meanwhile():
+        going.set()
+        await landed.wait()
+
+    async def lands():
+        if going.is_set():
+            landed.set()
+    home.hass.services.async_register("fixture", "wait", wait)
+    home.lamps["Desk lamp"].before, home.lamps["Hall lamp"].before = meanwhile, lands
+    await home.has("script", {"story": {"alias": "Story time", "sequence": [
+        {"action": "light.turn_on", "target": {"entity_id": "light.hall_lamp"}}, {"action": "fixture.wait"},
+        {"action": "light.turn_off", "target": {"entity_id": "light.hall_lamp"}}]}})
+    asked = [await home.said("run story time"), await asyncio.wait_for(home.said("turn on the desk lamp"), 10)]
+    story, desk = await home.turns()
+    assert [a for a, *_ in log(story)][2:] == ["light.turn_on", "fixture.wait", "light.turn_off"]
+    assert log(desk) == turning("on", "light.desk_lamp")
+    assert [requests(t) for t in (story, desk)] == [[c.id] for c in asked]
+    assert story["actions"][-1]["at"] > desk["actions"][-1]["at"]  # It did land during the next turn.
+
+
+@pytest.mark.asyncio
+async def test_conversations_at_the_same_time_keep_their_own(home):
+    """Two rooms ask at once, each lamp waiting for the other's: each conversation keeps its own device and calls."""
+    both = asyncio.Barrier(2)
+    home.lamps["Desk lamp"].before = home.lamps["Hall lamp"].before = both.wait
+    asked = await asyncio.wait_for(asyncio.gather(*(home.said("turn on the lights", at=room, conversation_id=room)
+                                                    for room in ("Study", "Hall"))), 10)
+    for room, lamp, context in zip(("Study", "Hall"), ("desk", "hall"), asked):
+        turn, = await home.turns(room)
+        assert turn["heard_by"] == home.heard_by(room) and requests(turn) == [context.id]
+        assert log(turn)[-1][:2] == ("light.turn_on", f"light.{lamp}_lamp")
+
+
+@pytest.mark.asyncio
+async def test_a_call_of_the_homes_own_is_never_taken_for_a_turns(home):
+    """What the home does by itself, under contexts of its own, isn't what a turn asked for: a call a lamp makes
+    while it's turned on, and one made when a timer the turn set runs out, during a later turn or after it."""
+    hass, rang = home.hass, asyncio.Event()
+
+    async def noted(call):
+        pass
+    hass.services.async_register("fixture", "note", noted)
+
+    async def notes():
+        await hass.services.async_call("fixture", "note", {}, blocking=True, context=Context())
+
+    @callback
+    def timer(event, info):
+        if event == TimerEventType.FINISHED:
+            hass.async_create_task(hass.services.async_call("fixture", "note", {}, context=Context()))
+            rang.set()
+    async_register_timer_handler(hass, home.speakers["Study"], timer)
+    heard = []
+    hass.bus.async_listen(EVENT_CALL_SERVICE, callback(
+        lambda event: heard.append(event) if event.data["service"] == "note" else None))
+    home.lamps["Desk lamp"].before = notes
+    await home.said("set a timer for 1 second", at="Study")
+    await home.said("turn on the desk lamp", at="Study")
+    await asyncio.wait_for(rang.wait(), 10)
+    timed, lit = await home.turns()
+    assert len(heard) == 2 and timed["actions"] == [] and log(lit) == turning("on", "light.desk_lamp")

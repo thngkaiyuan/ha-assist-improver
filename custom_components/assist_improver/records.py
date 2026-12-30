@@ -41,10 +41,15 @@ class Turn(TypedDict, total=False):
     # scripts, automations, scenes, to-do items, household knowledge).
     source: dict
     prepared: dict  # api_id, api_prompt, tools, provider_config (its subentry's data whole), context.
+    # What heard it, where it came through a voice assistant: device_id, satellite_id (both None: the app or a browser),
+    # language.
+    heard_by: dict
     pipeline: dict  # The voice assistant it ran through, as Home Assistant keeps it (Pipeline.to_json), where known.
     preparations: list[dict]  # The chat log as each answer was prepared.
     context_limitations: list[str]  # What the turn's record lacks when the assistant had no LLM API.
-    actions: list[ActionCall]  # The action calls under its request, in the order Home Assistant announced them.
+    # The action calls under its request, in the order Home Assistant announced them. The request is the first one's
+    # context, whoever answered (each automation's, where a sentence runs several); none called, none kept.
+    actions: list[ActionCall]
 
 
 class Recording(TypedDict, total=False):
@@ -57,7 +62,7 @@ class Recording(TypedDict, total=False):
     core_version: str
     integration_version: str
     status: str  # As in its summary.
-    pipeline_id: str  # The voice assistant it ran through, where its voice device or HA's pipeline runs showed it.
+    pipeline_id: str  # The voice assistant its first turn to come through one ran through.
     events: list[dict]  # The chat log's events: at, type, data.
     turns: list[Turn]
     state_changes: list[dict]  # at, entity_id, old, new: every one while active, labelled by readers (digest.kept).
