@@ -28,7 +28,7 @@ from homeassistant.util.dt import utcnow
 from . import happened, measures, reflective, targets
 from .analyzer import question_run
 from .cases import (CaseError, calls_in, digest, hosted, is_ai, recording_turns, replayed, started_from,
-                    transcript, user_of)
+                    transcript, user_of, who_answered)
 from .changes import apis_now, setup_from_changes
 from .const import DOMAIN, STORAGE_VERSION, TESTED_PROVIDERS
 from .digest import _clip, _naming, kept, requests_of
@@ -733,7 +733,7 @@ class Trial:
             found = await home.turn(turn, self.agent, self.conversation_id)
         new = found["content"]
         last = new[-1] if new else {}
-        answered_by, reply = last.get("agent_id"), last.get("content") or ""
+        answered_by, reply = who_answered(new, last), last.get("content") or ""
         ai = is_ai(answered_by)  # Its own error is Home Assistant's answer, and it says some with no words.
         # The AI's hosted tools run at its provider, and calls beyond the home are stood in (sandbox.outside): outside
         # receipts (DETAILS P11.7), as is what wasn't simulated (unemulated), the turn's own.

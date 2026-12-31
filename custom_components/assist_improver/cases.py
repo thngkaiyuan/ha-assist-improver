@@ -9,9 +9,9 @@ import re
 
 CLOSED = ("session_expired", "interrupted", "capture_timed_out")  # A conversation Assist has closed.
 # Who answers a turn in an AI's place, by the agent Home Assistant names on its reply, as the roles read it.
-HOME_ASSISTANT = "conversation.home_assistant"
+HOME_ASSISTANT, SENTENCE = "conversation.home_assistant", "sentence_trigger"
 NOT_AI = {HOME_ASSISTANT: "Home Assistant itself, not the AI",
-          "sentence_trigger": "an automation's sentence trigger, not the AI"}
+          SENTENCE: "an automation's sentence trigger, not the AI"}
 
 
 class CaseError(ValueError):
@@ -23,8 +23,14 @@ def digest(value):
                              ensure_ascii=False).encode()).hexdigest()
 
 
+def who_answered(messages, reply):
+    """Who answered a turn, recorded or replayed: the agent its reply names, or SENTENCE, which Home Assistant's own
+    agent doesn't say where it's the whole assistant: its log does."""
+    return SENTENCE if any(c["tool"] == "trigger_sentence" for c in calls_in(messages)) else reply.get("agent_id")
+
+
 def is_ai(agent):
-    """Whether who answered a turn (answered_by: the agent its last reply names, recorded or replayed) is an AI."""
+    """Whether who answered a turn (who_answered) is an AI."""
     return agent not in NOT_AI
 
 
@@ -173,7 +179,7 @@ def recording_turns(recording, replay=True):
                    and (m.get("content") or not is_ai(m.get("agent_id")))]
         if not replies:
             raise CaseError(f"Turn {number} has no complete final reply")
-        answered_by, prepared = replies[-1].get("agent_id"), snapshot.get("prepared")
+        answered_by, prepared = who_answered(exchange["messages"], replies[-1]), snapshot.get("prepared")
         history = (snapshot.get("preparations") or [{}])[0].get("content") or []
         if not snapshot.get("source") or bool(prepared) != bool(history) or (
                 replay and not prepared and is_ai(answered_by)):

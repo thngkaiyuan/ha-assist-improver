@@ -113,7 +113,7 @@ async def replays(home, record, turns):
 
 NO_AI = [("turn on the anglepoise", "Study", OURS, "Sorry, I am not aware of any device called anglepoise", []),
          ("is the hall lamp on", "Study", OURS, "No, off", []),
-         ("good night", "Study", OURS, "Sleep well.", ["desk"]),  # Its own agent names itself for a sentence's too.
+         ("good night", "Study", SENTENCE, "Sleep well.", ["desk"]),  # Whose reply names Home Assistant's own agent.
          ("turn on the lights", "Hall", OURS, "Turned on the lights", ["hall"])]
 
 
@@ -129,7 +129,7 @@ async def test_a_home_with_no_ai_replays_with_none(without_ai, provider):  # noq
 @pytest.mark.asyncio
 async def test_words_said_by_an_action_replay_to_home_assistants_own_agent(without_ai):  # noqa: F811
     """An automation's conversation.process, or a script's, says who it's asked by, and no voice assistant hears it."""
-    turns = [("good night", None, OURS, "Sleep well.", ["desk", "hall"]),  # Its automation waits, then goes on.
+    turns = [("good night", None, SENTENCE, "Sleep well.", ["desk", "hall"]),  # Its automation waits, then goes on.
              ("turn off the desk lamp", None, OURS, "Turned off the light", ["desk"]),
              ("turn on the anglepoise", None, OURS, "Sorry, I am not aware of any device called anglepoise", [])]
     await without_ai.has("automation", [LATER])
