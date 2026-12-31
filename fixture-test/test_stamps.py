@@ -367,6 +367,19 @@ def test_the_proposer_reads_why_a_question_is_still_unanswered_and_which_was_set
     assert found["set_aside"] == ["Whether the lamp is on"]
 
 
+def test_the_proposer_reads_that_the_home_couldnt_do_a_part_not_that_assist_missed_it():
+    """Of two devices asked on at once, the fan was unavailable at home, so no change gets it on in the replay."""
+    from custom_components.assist_improver.stamps import result
+    judged = {"1:0": {"summary": "Lamp on", "root": "1:0", "kind": "state"},
+              "1:1": {"summary": "Fan on", "root": "1:0", "kind": "state", "home_couldnt": "unavailable"}}
+    replay = {"goals": {"1:0": "met", "1:1": "unmet"}, "turns_per_root_goal": {"1:0": 1}, "side_effects_left": []}
+    test = {"validated": False, "gains": [], "judged": judged, "before": replay, "after": replay}
+    assert [o["why"] for o in result(test)["open"]] == [
+        "its device was unavailable as it was asked for, so the home couldn't do it"]
+    del judged["1:1"]["home_couldnt"]
+    assert [o["why"] for o in result(test)["open"]] == ["Assist didn't reach it"]
+
+
 @pytest.mark.parametrize("validated", [[True, False], [False, True]])
 def test_simulates_stamp_is_the_latest_test_of_the_changes(validated):
     """P0.4: an idea holds Simulate's stamp when its changes validate. The same changes tested again on another setup

@@ -309,7 +309,7 @@ class Improvements:
         """The improvement for an idea the proposer sent on (hypothesis), with both its stamps, for the one
         conversation it came from and was tested on (SPEC.md P0.10), in that conversation's round: a verbatim copy of
         the round's test that validated its changes, the root goals that test helped (measures.helped) and the devices
-        they want. revises: the improvement the household sent back for this round (a revision, or a conflict), which
+        they and their sub-goals want. revises: the improvement the household sent back for this round (a revision, or a conflict), which
         this new version beside it replaces: marked revised while still pending or in conflict. Its id."""
         improvement_id = digest({"changes": test["changes"], "conversation": recording_id, "round": round_number})[:16]
         roots = helped(test["before"], test["after"], test["judged"])
@@ -319,7 +319,8 @@ class Improvements:
                  "changes": deepcopy(hypothesis["changes"]), "test": deepcopy(test), "round": round_number,
                  "conversation": recording_id,
                  "fixes": [f"{recording_id[:8]}:{test['judged'][root]['turn']}" for root in roots],
-                 "devices": sorted(touched | {e for root in roots for e in test["judged"][root]["devices"]}),
+                 "devices": sorted(touched | {e for g in test["judged"].values() if g["root"] in roots
+                                              for e in g["devices"]}),
                  "setup": deepcopy(test["setup"]), "tested": deepcopy(test["tested"]),
                  "provider": deepcopy(test["provider"]), "user_ids": [test["user_id"]],
                  "reach": [reach(change) for change in hypothesis["changes"]], "checked_on": list(checked_on)}

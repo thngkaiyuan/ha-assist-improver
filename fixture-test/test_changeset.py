@@ -1322,6 +1322,29 @@ def test_a_test_names_what_it_fixed_of_devices_asked_for_at_once_whichever_the_a
         first, ["2 \u2192 1 turns"], "1 turn(s) instead of 2", 0)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asked", [("light.hall", "lock.front"), ("lock.front", "light.hall")],
+                         ids=["the light first", "the lock first"])
+async def test_an_improvement_involves_every_device_of_the_request_it_helped_whichever_the_analysis_names_first(
+        home, asked):
+    """The hall light and the front door's lock asked for at once, only the lock missed, fixed by a household line: it
+    lists both devices, so its review says a lock's motion isn't simulated (DETAILS P11.5), and another conversation
+    about the lock finds it. One about something the change didn't help isn't in it."""
+    from custom_components.assist_improver.improvements import Improvements, moves
+    line = [{"kind": "preference", "for": "everyone", "text": "Lock up means the front door's lock."}]
+    test = tested(said=("Hall light on and lock up",), replies=("Done.",))
+    test["judged"] = {f"1:{n}": {"summary": e, "turn": 1, "root": "1:0", "kind": "state", "devices": [e]}
+                      for n, e in enumerate(asked)}
+    test["judged"]["2:2"] = {"summary": "Fan on", "turn": 2, "root": "2:2", "kind": "state", "devices": ["fan.den"]}
+    test["before"]["goals"] = {f"1:{n}": "unmet" if e == "lock.front" else "met" for n, e in enumerate(asked)}
+    test["after"]["goals"] = {f"1:{n}": "met" for n in range(len(asked))}
+    test["hypothesis"]["changes"] = line
+    improvements = Improvements(home.hass, None)
+    built = improvements.items[await improvements.build_for(
+        {"title": "Lock up", "cause": "C", "changes": line}, test, "s1000000conversation", 1)]
+    assert built["devices"] == ["light.hall", "lock.front"] and moves(home.hass, built)
+
+
 def test_only_what_was_asked_for_at_once_is_not_done_or_makes_a_goal_newly_met():
     """A repair of a later turn and a step are no part of the request; an action is. The repair newly done is only part
     of the goal, which stays named by itself."""
