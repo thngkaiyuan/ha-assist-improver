@@ -49,7 +49,7 @@ def test_every_touchpoint_resolves_on_this_home_assistant():
 
 def _owner(path):
     """What holds a touchpoint, and its name there."""
-    module, _, attribute = path.partition(":")
+    module, _, attribute = path.partition(".__code__")[0].partition(":")
     *parents, name = attribute.split(".")
     found = importlib.import_module(module)
     for part in parents:
@@ -77,7 +77,7 @@ def test_a_parameter_a_key_or_an_event_home_assistant_renamed_fails_the_check_to
         ("pipeline_events, used in recorder.py: homeassistant.components.assist_pipeline:PipelineEventType",
          "intent-start"),
         ("pipeline_intent_start, used in recorder.py: homeassistant.components.assist_pipeline.default_pipeline:"
-         "_DefaultPipelineProcessor.recognize_intent", "device_id"),
+         "_DefaultPipelineProcessor.recognize_intent.__code__.co_consts", "device_id"),
         ("timer_start, used in sandbox.py: homeassistant.components.intent.timers:TimerManager.start_timer",
          "conversation_command, conversation_agent_id")]
 

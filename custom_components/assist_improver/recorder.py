@@ -171,8 +171,7 @@ def _heard(hass, conversation_id):
         return {}
     # No public API names a conversation's pipeline run: assist_pipeline's own debug log of runs, read only here.
     with touchpoints.guarded(hass, "pipeline_debug"):
-        for name in ("pipeline_runs", "pipeline_events"):
-            touchpoints.get(hass, name)
+        touchpoints.get(hass, "pipeline_events")
         for pipeline_id, runs in hass.data[touchpoints.get(hass, "pipeline_debug")].pipeline_debug.items():
             for run in runs.values():
                 step = next((e for e in reversed(run.events) if e.type in ("intent-start", "intent-end", "run-end")), None)
@@ -217,9 +216,9 @@ def _as_given(chat_log):
 
 
 def _given_this_turn(chat_log):
-    """The AI was given the chat log up to the latest user words (not just an earlier turn's)."""
+    """An AI with Assist's tools was given the chat log up to the latest user words (not just an earlier turn's)."""
     users = [i for i, c in enumerate(chat_log.content) if c.role == "user"]
-    return bool(users) and chat_log.llm_input_provided_index == users[-1] + 1
+    return bool(users) and chat_log.llm_api is not None and chat_log.llm_input_provided_index == users[-1] + 1
 
 
 class Recorder:
@@ -500,8 +499,8 @@ class Recorder:
         content = data.get("content", {})
         turn_added = kind == "content_added" and content.get("role") == "user"
         self._pin(key, _agent(content, data.get("chat_log")))
-        if kind == "content_added" and content.get("role") == "assistant" and not content.get("tool_calls"):
-            self.actions.settled(key)  # Its answer, empty or not.
+        if answer := kind == "content_added" and content.get("role") == "assistant" and not content.get("tool_calls"):
+            self.actions.settled(key)  # The turn's, empty or not.
         if turn_added:  # The home as the user's words came: read now, serialized off the event loop.
             with span("recorder.snapshot", recording_id=key):  # On the event loop: watched.
                 read = taken(self.hass, moment=not session["turns"])  # The moment once, in the first turn.
@@ -520,17 +519,16 @@ class Recorder:
         given = data.get("chat_log") if active and kind == "updated" else None  # The chat log as the AI was given it.
         # Home Assistant gives a turn like the last one the last turn's prompt and tools, without an update: read at
         # its first answer.
-        if (given is None and active and active.llm_api and content.get("role") == "assistant" and session["turns"]
-                and "prepared" not in session["turns"][-1] and _given_this_turn(active)):
+        turns, ai_given = session["turns"], bool(active) and _given_this_turn(active)
+        if given is None and ai_given and content.get("role") == "assistant" and turns and "prepared" not in turns[-1]:
             given = _as_given(active)
         if given is not None:
             self.logs[key] = active
-            if session["turns"]:
-                session["turns"][-1].setdefault("preparations", []).append(plain(given))
+            if turns:
+                turns[-1].setdefault("preparations", []).append(plain(given))
                 if active.llm_api is None:
-                    session["turns"][-1]["context_limitations"] = [
-                        "No selected LLM API: identity, device and tool metadata unavailable from ChatLog"
-                    ]
+                    turns[-1]["context_limitations"] = ["No selected LLM API: identity, device and tool metadata "
+                                                        "unavailable from ChatLog"]
         if given is not None and active.llm_api:
             api = active.llm_api
             self._pin(key, getattr(api.llm_context, "agent_id", None))  # Its settings are the ones kept.
@@ -544,17 +542,14 @@ class Recorder:
                     "integration": tool.integration,
                     "parameters": plain(probatio.to_openapi(tool.parameters,
                         custom_serializer=api.custom_serializer, openapi_version="3.1.0"))})
-            if session["turns"]:
-                session["turns"][-1]["prepared"] = metadata
+            if turns:
+                turns[-1]["prepared"] = metadata
                 if request := (metadata["context"].get("context") or {}).get("id"):  # Its calls are kept with it.
-                    self.actions.watch(key, request, session["turns"][-1]["actions"])
-        if (kind == "content_added" and content.get("role") == "assistant" and content.get("content")
-                and not content.get("tool_calls")):  # A turn's answer.
-            turns = session["turns"]
+                    self.actions.watch(key, request, turns[-1]["actions"])
+        if answer and content.get("content"):
             if turns and "prepared" in turns[-1]:
                 touchpoints.ok(self.hass, "chat_log_events")
-            elif active and active.llm_api and _given_this_turn(active) and (
-                    turns or "recording_started_mid_session" not in session["limitations"]):
+            elif ai_given and (turns or "recording_started_mid_session" not in session["limitations"]):
                 # An AI with Assist's tools gave it: Home Assistant changed how its chat log tells a turn.
                 touchpoints.report(self.hass, "chat_log_events",
                                    f"turn {len(turns) or 1} was recorded without its words or what its AI was given")

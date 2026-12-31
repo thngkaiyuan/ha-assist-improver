@@ -102,9 +102,8 @@ def step(call, result):
     space, _, name = (call.get("tool_name") or result.get("tool_name") or "").rpartition("__")
     what = (f"Run script {name.replace('_', ' ')}" if space == "script" else STEPS.get(name)
             or " ".join(re.findall(r"[A-Z][a-z]*|[a-z]+|\d+", name.removeprefix("Hass")) or [name]).capitalize())
-    args, error = call.get("tool_args") or {}, _result(result)["data"]
-    said = error.get("error_text") or error.get("error") or (
-        (error.get("speech") or {}).get("plain") or {}).get("speech")
+    args, data = call.get("tool_args") or {}, _result(result)["data"]
+    said = data.get("error_text") or data.get("error") or ((data.get("speech") or {}).get("plain") or {}).get("speech")
     on = [", ".join(map(str, v)) if isinstance(v, list) else str(v)
           for v in (args.get(k) for k in ("name", "area", "floor")) if v]
     on += [", ".join(d.replace("_", " ") for d in (domain if isinstance(domain, list) else [domain]))

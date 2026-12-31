@@ -161,8 +161,7 @@ async def _answered(hass, conversation_id, agent_id, actions, cap):
                 loop.window = None
     with relied_on("chat_log_subscribe"):
         unsubscribe = [subscribe(hass, heard)]
-    if is_ai(agent_id):
-        unsubscribe.append(async_track_state_change_event(hass, agent_id, ai_asked))
+    unsubscribe.append(async_track_state_change_event(hass, [agent_id] if is_ai(agent_id) else [], ai_asked))
     sandbox.actions.asked(None, actions)
     wait()
     try:

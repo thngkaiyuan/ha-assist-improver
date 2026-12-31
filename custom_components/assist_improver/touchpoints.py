@@ -30,7 +30,7 @@ class Touchpoint(NamedTuple):
     path: str  # module:attribute
     feature: str  # Whose Repairs notice names it (FEATURES).
     used_in: str
-    needs: tuple[str, ...] = ()  # Its parameters, attributes, keys (those of the data it gives) or enum values used.
+    needs: tuple[str, ...] = ()  # Its parameters, attributes, keys or enum values the improver relies on.
 
 
 FEATURES = ("recording", "replays", "ai_models", "changes", "usage", "ha_tools")
@@ -55,9 +55,9 @@ TOUCHPOINTS = {
                                 "recorder.py", ("pipeline_debug",)),
     "pipeline_events": Touchpoint("homeassistant.components.assist_pipeline:PipelineEventType", "recording",
                                   "recorder.py", ("intent-start", "intent-end", "run-end")),
-    "pipeline_intent_start": Touchpoint(
-        "homeassistant.components.assist_pipeline.default_pipeline:_DefaultPipelineProcessor.recognize_intent",
-        "recording", "recorder.py", ("conversation_id", "device_id", "satellite_id", "language")),
+    "pipeline_intent_start": Touchpoint(  # The keys of its data.
+        "homeassistant.components.assist_pipeline.default_pipeline:_DefaultPipelineProcessor.recognize_intent.__code__"
+        ".co_consts", "recording", "recorder.py", ("conversation_id", "device_id", "satellite_id", "language")),
     # Another integration's entities (scripts, automations, template entities), through its own entity platforms:
     # each core caller asks only for its own.
     "entity_platforms": Touchpoint("homeassistant.helpers.entity_platform:async_get_platforms", "recording",
@@ -173,9 +173,9 @@ def resolve(name):
 
 
 def _has(found, part):
-    """Whether found still has part: a key, an enum value, an attribute (a dataclass field, one a class's __init__
-    sets, or one it declares), a string a function gives as a key, or a parameter."""
-    if isinstance(found, dict):
+    """Whether found still has part: a key (or one a function's code names: its co_consts), an enum value, an attribute
+    (a dataclass field, one a class's __init__ sets, or one it declares), or a parameter."""
+    if isinstance(found, (dict, tuple)):
         return part in found
     if isinstance(found, type) and issubclass(found, Enum):
         return part in {member.value for member in found}
@@ -185,8 +185,6 @@ def _has(found, part):
             getattr(vars(k).get("__init__"), "__code__", None) for k in found.__mro__) if code is not None):
         return True
     if isinstance(found, type) and any(part in get_annotations(k, format=Format.STRING) for k in found.__mro__):
-        return True
-    if part in getattr(getattr(found, "__code__", None), "co_consts", ()):
         return True
     try:  # Annotations as written: evaluating them could fail on names imported only for type checking.
         return part in inspect.signature(found, annotation_format=Format.STRING).parameters

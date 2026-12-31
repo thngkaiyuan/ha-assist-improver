@@ -346,8 +346,7 @@ def applies(b, fp):
     if fp["devices"] & {*b["entities"], *b["heard_by"]}:
         return "its devices"
     text = "\n".join([*b["words"], *(r.casefold() for r in b["requests"])])
-    for kind in ("names", "areas"):  # Where a word starts, which only a Latin letter right before one rules out: "den"
-        # isn't in "garden", "küche" is in "küchenlicht", and one in a script without spaces is found.
+    for kind in ("names", "areas"):  # Where a word starts: a Latin letter right before rules it out.
         if fp[kind] and re.search(f"(?<![a-zà-öø-ɏḁ-ỿ])({'|'.join(map(re.escape, fp[kind]))})", text):
             return f"their {kind}"
     if b.get("assistant_target") and b["assistant_target"] in fp.get("assistants", ()):

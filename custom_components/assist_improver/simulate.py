@@ -35,7 +35,6 @@ from .failures import closing
 from .instructions import household_line, is_edit, live, ran_with, target
 from .replay import SandboxHome, today as setup_today
 from .sandbox import seeded
-from .serialization import plain
 from .settings import role_model
 from .simulation import (BETWEEN_TURNS, BY_ASSISTANT, assist_settings, assist_transitions, causes, ended, entry,
                          failed_on, its_own, moved_by_others, per_entity, same_effects, same_settings, setting_off,
@@ -198,8 +197,7 @@ def setup_for(hypothesis, recording, today, hass):
     applying it later finds a conflict if one changed since); the assistant it ran on, if any."""
     if not isinstance(hypothesis, dict) or not hypothesis.get("changes"):
         raise CaseError("The idea has no changes to test.")
-    turn = recording_turns(recording)[0]
-    source, config = at_moment(today["home"], turn["source"]), today["provider"]
+    source, config = at_moment(today["home"], recording["turns"][0]["source"]), today["provider"]
     if not config and any(map(household_line, hypothesis["changes"])):  # It couldn't be accepted.
         raise CaseError("No AI answers this conversation, so nothing reads a household line: leave it out.")
     scripts = source.get("scripts") or {}
@@ -735,10 +733,9 @@ class Trial:
         if last.get("role") != "assistant" or last.get("tool_calls"):
             raise CaseError("The assistant didn't finish this turn")
         step = {"turn": number, "input": turn["messages"][0]["content"], "answered_by": found["answered_by"],
-                "reply": last.get("content") or "", "output": new,
-                "changes": [], "external_calls": external, "commands": found["commands"],
+                "reply": last.get("content") or "", "output": new, "changes": [], "external_calls": external,
                 "actions": [{k: v for k, v in a.items() if k != "context"} for a in found["actions"]],  # New each run.
-                "outside": found["outside"], "not_simulated": found["unemulated"]}
+                "commands": found["commands"], "outside": found["outside"], "not_simulated": found["unemulated"]}
         self.entry["said"].append(number)
         self.entry["steps"].append(step)
         did = self._did(step, found, number)
