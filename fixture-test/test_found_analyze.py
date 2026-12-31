@@ -602,7 +602,8 @@ def test_a_goal_the_checks_threw_out_takes_only_its_own_turns_out_of_the_trouble
 def test_someone_putting_back_what_assist_just_changed_is_never_its_follow_on():
     """simulation.told: a change right after Assist's on the same physical device is a
     follow-on (a blind reporting it got there), counted as Assist's own (reached()); one that puts the entity Assist
-    changed back where it was is a correction, by whoever did it, signed in or not."""
+    changed back where it was is a correction, by whoever did it, signed in or not: neither Assist's nor undoing what
+    Assist did."""
     from custom_components.assist_improver.analyzer import reached
     from custom_components.assist_improver.exploration import SessionView
 
@@ -626,7 +627,8 @@ def test_someone_putting_back_what_assist_just_changed_is_never_its_follow_on():
         return SessionView(record), light
     view, light = light_after(("off", {}))  # Flipped back at the wall switch.
     assert view.changes[light][1]["by"].startswith("not the assistant")
-    assert reached(view, {"turn": 1, "kind": "state", "entity_id": light, "state": "on"}) is False
+    ended = lambda state: reached(view, {"turn": 1, "kind": "state", "entity_id": light, "state": state})  # noqa: E731
+    assert ended("off") is False and ended("on") is True
     view, light = light_after(("on", {"brightness": 255}))  # The lamp's own report as it came on: its follow-on.
     assert view.changes[light][1]["by"].startswith("follow-on")
 

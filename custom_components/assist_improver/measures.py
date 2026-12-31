@@ -11,7 +11,7 @@ conversation went (P0.1: easier than it was for the household).
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
-from .analyzer import couldnt, destination, done, question_run, reached, root_turn, side_effects_left
+from .analyzer import asked_at_once, couldnt, destination, done, question_run, reached, root_turn, side_effects_left
 from .cases import calls_in
 from .simulation import ASSISTANT, BETWEEN_TURNS, moved_by_others
 
@@ -47,12 +47,13 @@ def root_of(goals, goal):
 
 
 def _windows(goals):
-    """Each goal's window, as the analysis judges it: a root's runs to the next root on its device (its sub-goals'
-    turns count for it), a sub-goal's to the next goal on its device; None to the end."""
-    roots = [g for g in goals if g.get("serves") is None]
+    """Each goal's window, as the analysis judges it: a root's, and a part's asked at once with it, runs to the next
+    request for its device (the sub-goals' turns between count for it), another sub-goal's to the next goal on its
+    device; None to the end."""
+    asked = [g for g in goals if asked_at_once(goals, g)]
     out = {}
     for goal in goals:
-        among = roots if goal.get("serves") is None else goals
+        among = asked if goal in asked else goals
         later = [g["turn"] for g in among if g is not goal and isinstance(g.get("turn"), int)
                  and isinstance(goal.get("turn"), int) and g.get("entity_id") == goal.get("entity_id")
                  and g["turn"] > goal["turn"]]

@@ -78,6 +78,8 @@ HEATER_FAILED_OBJECTED = "heater failed, objected"  # the heater's command faili
                              # and will warm the room; asked again, it fails again, and the user objects to the
                              # promise; a fix closes the objection
 LOOKED_UP = "looked up"      # a question about the pasta timer, answered from what Assist's lookup returned
+ONE_DOOR_OF_BOTH = "one door of both"  # one request to open both garage doors at one time, and Assist opens the one its
+                             # analysis names first; a fix opens both
 
 
 class Missing(Exception):

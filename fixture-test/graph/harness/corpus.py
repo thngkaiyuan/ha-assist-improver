@@ -540,6 +540,16 @@ KINDS = {kind.name: kind for kind in (
          fix=Fix("Say when the heater doesn't respond", "Assist says Done when the heater fails", "Heater on, or say so",
                  (on(HEATER),), "Turns on the heater.", "Assist says when the heater doesn't respond"),
          fix_works=True, fixed={1: "fix"}),
+    # Both garage doors asked for at once, and Assist opens the left one alone: the analysis names that one as the goal,
+    # the other as its part. A script that opens both meets it.
+    Kind("one door of both", "Open the two garage doors.",
+         talk=(Say("Open the two garage doors.", ((LEFT, "open"),), "The left garage door is open."),),
+         analysis=goals(goal(1, "The left door open", LEFT, "open"),
+                        goal(1, "The right door open", RIGHT, "open", serves=1)),
+         fix=Fix("Open both doors with one script", "Assist opens one door when asked for both",
+                 "Open both garage doors", (("cover.open_cover", LEFT), ("cover.open_cover", RIGHT)),
+                 "Opens both garage doors.", "Both doors open when asked"),
+         fix_works=True, fixed={1: "fix"}),
 )}
 ORDER = list(KINDS)  # Each kind's conversations start on a day of their own.
 

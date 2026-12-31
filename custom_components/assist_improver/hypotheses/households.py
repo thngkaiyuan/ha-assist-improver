@@ -114,8 +114,8 @@ class Sessions(Assistants, SessionSet):
         analysis = self.analyses[session]
         items = friction_by_goal(analysis).get(turn, [])
         return {"turn": turn, "summary": goal_summary(analysis, turn), "friction": sorted({f["kind"] for f in items}),
-                **({"home_couldnt": why} if (why := next((f["home_couldnt"] for f in items if f.get("home_couldnt")),
-                                                         None)) else {})}
+                **({"unmet": unmet} if (unmet := [{k: f[k] for k in ("summary", "home_couldnt") if k in f}
+                                                  for f in items if f["kind"] == "unmet"]) else {})}
 
     def overview(self):
         """Background; the newest open friction as scripts (within a budget) and the rest of it one line per goal;

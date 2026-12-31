@@ -1280,6 +1280,43 @@ def test_the_editor_is_never_told_a_turn_count_that_didnt_change():
     assert result() == "done before you had to ask again: Open both garage doors"
 
 
+@pytest.mark.parametrize("first, other", [("1:0", "1:1"), ("1:1", "1:0")], ids=["the root's own", "a part"])
+def test_a_request_done_in_part_with_the_change_never_reads_as_done_whichever_part_its_goal_names(home, first, other):
+    """Of both garage doors, neither opened without the change, and one does with it. The editor is told which, and
+    that the other isn't done; the review's chip and count don't call the goal met. Both open, it's met. One the home
+    couldn't open isn't "not done", nor said of the one that opened."""
+    from custom_components.assist_improver import editor, panel
+    test = tested("Left door open", said=("Open both garage doors",), replies=("No.",), after=("Done.",),
+                  met_before=False, validated=True)
+    test["judged"]["1:1"] = {"summary": "Right door open", "turn": 1, "root": "1:0", "devices": ["cover.right"],
+                             "kind": "state"}
+    test["before"]["goals"]["1:1"] = "unmet"
+    item = {**proposal(home), "test": test, "cause": "C", "status": "awaiting_review", "created": "1",
+            "decisions": [], "application": None, "history": []}
+
+    def shown(**goals):
+        test["after"]["goals"].update(goals)
+        review = panel.review(item, ([], [], []), hass=home.hass)
+        return editor.payload(item)["tested"][0]["result"], review["tests"][0]["result"], review["enabled"]
+    opened, left = test["judged"][first]["summary"], test["judged"][other]["summary"]
+    assert shown(**{first: "met", other: "unmet"}) == (
+        f"part of the goal now met: {opened}; still not done: {left}", ["improved"], 0)
+    assert shown(**{first: "met", other: "met"}) == ("goal now met (it went unmet before)", ["goal now met"], 1)
+    test["judged"]["1:1"]["home_couldnt"] = "unavailable"
+    assert shown(**{"1:0": "met", "1:1": "unmet"}) == ("part of the goal now met: Left door open", ["improved"], 0)
+    assert panel.review(item, ([], [], []), hass=home.hass)["tests"][0]["summary"] == "Left door open"
+
+
+def test_what_isnt_done_names_only_what_was_asked_for_at_once():
+    """A repair of a later turn and a step are no part of the request; an action is."""
+    from custom_components.assist_improver.improvements import row
+    test = tested("Relay off", said=("Relay off, and say so", "Again"), after=("Done.",), validated=True)
+    for key, turn, kind in (("1:1", 1, "action"), ("2:2", 2, "state"), ("2:3", 2, "step"), ("1:4", 1, "conduct")):
+        test["judged"][key] = {"summary": key, "turn": turn, "root": "1:0", "devices": [], "kind": kind}
+        test["before"]["goals"][key] = test["after"]["goals"][key] = "unmet"
+    assert row(test)["unmet"] == ["1:1"]
+
+
 def test_a_change_to_a_device_or_a_room_is_named_as_home_assistant_names_it_and_by_its_id_when_its_gone(home):
     """The editor and the review read the device moved and the room it moves to by their names in Home Assistant's
     registries now (a name the household gave the device first), never an ID it knows better."""

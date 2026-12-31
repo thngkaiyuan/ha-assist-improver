@@ -535,18 +535,21 @@ def display_title(item):
 
 def row(test):
     """A test as the screens show it (the review, the editor, read_improvement): the root goals it helped, whether it
-    validated, the turns those whose turns compare took (measures.compared), the goals newly met, the parts of the
-    others (parts_met) and those done before a step asked again (sooner), the side effects left without the change and
-    those gone with it, what the household objected to that the change fixed (feedback: their words), what it still does
-    (open: their words, the first reply that does it, by its place among the replies with the change, and the judge's
-    reason) and what couldn't be told (set_aside), each goal it helped (goals; with home_couldnt, its devices when the
-    home couldn't do it either way, and because: failed or unavailable), those still unmet with it the home could do
-    (unmet), the conversation as it went
-    beside its replay with the change (with the steps that failed in each turn), and the turns no longer needed."""
+    validated, the turns those whose turns compare took (measures.compared), the goals newly met, with no part missed,
+    the parts of the others (parts_met) and those done before a step asked again (sooner), the side effects left
+    without the change and those gone with it, what the household objected to that the change fixed (feedback: their
+    words), what it still does (open: their words, the first reply that does it, by its place among the replies with
+    the change, and the judge's reason) and what couldn't be told (set_aside), each goal it helped (goals; with
+    home_couldnt, its devices when the home couldn't do it either way, and because: failed or unavailable), those still
+    unmet with it the home could do, their parts too (unmet), the conversation as it went beside its replay with the
+    change (with the steps that failed in each turn), and the turns no longer needed."""
     before, after, judged = test["before"], test["after"], test["judged"]
     roots = set(before["turns_per_root_goal"])
     both = compared(after, before)
-    newly = [r for r in roots if after["goals"].get(r) == "met" and before["goals"].get(r) != "met"]
+    missed = [k for k, g in judged.items() if after["goals"].get(k) == "unmet" and g.get("kind") not in REACTIONS
+              and g["turn"] == judged[g["root"]]["turn"]]  # A root goal, or a part asked at once with it.
+    newly = [r for r in roots if after["goals"].get(r) == "met" and before["goals"].get(r) != "met"
+             and r not in {judged[k]["root"] for k in missed}]
     gone = {s["entity_id"] for s in before["side_effects_left"]} - {s["entity_id"] for s in after["side_effects_left"]}
     followed = [goal.get("quote") or "" for key, goal in judged.items() if goal.get("kind") == "conduct"
                 and before["goals"].get(key) != "met" and after["goals"].get(key) == "met"]
@@ -562,13 +565,13 @@ def row(test):
             "goals": [{"goal": judged[r]["summary"] or "", **({"home_couldnt": judged[r]["devices"], "because": couldnt(
                 judged[r]["home_couldnt"])} if judged[r].get("home_couldnt") and after["goals"].get(r) != "met" else {})}
                       for r in roots_helped],
-            "unmet": [judged[r]["summary"] or "" for r in roots_helped
-                      if after["goals"].get(r) == "unmet" and not judged[r].get("home_couldnt")],
+            "unmet": [judged[k]["summary"] or "" for k in missed
+                      if judged[k]["root"] in roots_helped and not judged[k].get("home_couldnt")],
             "improved": test["validated"],
             "turns_before": sum(before["turns_per_root_goal"][r] for r in both),
             "turns_after": sum(after["turns_per_root_goal"][r] for r in both),
             "newly_met": [judged[r]["summary"] for r in newly],
-            "parts_met": [g["summary"] or "" for k, g in judged.items() if k != g["root"] and g["root"] not in newly
+            "parts_met": [g["summary"] or "" for k, g in judged.items() if g["root"] not in newly
                           and g.get("kind") not in REACTIONS and after["goals"].get(k) == "met"
                           and before["goals"].get(k) != "met"],
             "sooner": list(dict.fromkeys(judged[g["root"]]["summary"] or "" for k, g in judged.items()
