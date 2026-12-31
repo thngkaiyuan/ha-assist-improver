@@ -454,11 +454,11 @@ class ReadAssistantInstructions(RoleTool):
     description = ("Read the assistants' own instructions (each assistant's template, which Home Assistant renders "
                    "for every request) and the household knowledge (the lines every assistant reads: for everyone, "
                    "and for each person). Give a session to see which assistant it used, the exact instructions it "
-                   "ran with and that assistant's current ones; give an assistant to read its current ones; give "
-                   "neither for every assistant. Each lists the recommended facts its instructions lack, its other "
-                   "settings now, and the tools Assist had (with their parameters) and its provider's hosted tools, "
-                   "as a session recorded them. Preference changes add lines to the household knowledge; an assistant "
-                   "change edits one assistant's instructions.")
+                   "ran with, that assistant's current ones and its voice assistant's settings (pipeline); give an "
+                   "assistant to read its current ones; give neither for every assistant. Each lists the recommended"
+                   " facts its instructions lack, its other settings now, and the tools Assist had (with their "
+                   "parameters) and its provider's hosted tools, as a session recorded them. Preference changes add "
+                   "lines to the household knowledge; an assistant change edits one assistant's instructions.")
     parameters = probatio.Schema({probatio.Optional("session"): str, probatio.Optional("assistant"): str})
 
     def __init__(self, sessions):
@@ -480,8 +480,8 @@ class ReadAssistantInstructions(RoleTool):
             if view is None:
                 return {"error": f"There is no session {session!r}; list_sessions shows them."}
             if record is None:
-                return {"error": f"Session {session} shows no assistant's instructions: no AI answered it, or its "
-                                 "recording doesn't say which."}
+                return {"note": f"Session {session} shows no assistant's instructions: no AI answered it, or its "
+                                "recording doesn't say which.", "as_recorded": view.assistant_setup()}
             ran = (ran_with(view.recording) or {}).get("template")
             return {**self.sessions.instructions_of(record, (session[:8], ran, view.assistant_setup())),
                     "household_knowledge": household}
