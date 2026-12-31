@@ -79,7 +79,7 @@ TOUCHPOINTS = {
     "skip_pip": Touchpoint("homeassistant.core_config:Config", "replays", "sandbox.py", ("skip_pip",)),
     # Today's registries, written in Home Assistant's own storage form for it to load whole, and the states its own
     # integrations restore, in its storage folder; each storage helper's store there too, named for its domain, read
-    # at home (replay._helpers) and written as it is.
+    # at home (replay._helpers).
     "entity_storage": Touchpoint("homeassistant.helpers.entity_registry:RegistryEntry", "replays", "sandbox.py",
                                  ("as_storage_fragment",)),
     "device_storage": Touchpoint("homeassistant.helpers.device_registry:DeviceEntry", "replays", "sandbox.py",
