@@ -16,8 +16,8 @@ import time
 import pytest
 
 from conftest import assist_home
-from recordings import (PROFILE, REPLAY_ENTITIES, TARGET, at_home, bind_agent, make_recording, prepared_recording,
-                        recorded_today)
+from recordings import (PROFILE, REPLAY_ENTITIES, TARGET, at_home, bind_agent, make_recording, moves,
+                        prepared_recording, recorded_today)
 from kit import improver  # noqa: F401 - a fixture.
 from custom_components.assist_improver import replay
 from custom_components.assist_improver import sandbox as sandbox_module
@@ -133,7 +133,7 @@ async def test_a_replays_sandbox_runs_in_the_worker_process_and_none_in_this_one
         result = await home.sandbox.call("tool", tool_name="intent__HassTurnOff", tool_args={"name": "Fixture Relay"})
         assert result["data"]["response_type"] == "action_done"
         world = await home.snapshot()
-        assert world["transitions"] == [{"entity_id": TARGET, "old": "on", "new": "off"}]  # The worker's home.
+        assert moves(world["changes"]) == [{"entity_id": TARGET, "old": "on", "new": "off"}]  # The worker's home.
         assert hass.states.get(TARGET) is None  # The real instance's home never moved.
     finally:
         await home.stop()
@@ -225,7 +225,7 @@ async def test_the_worker_process_answers_as_a_sandbox_in_this_process_does(hass
 async def test_a_turns_answer_from_the_worker_process_carries_what_a_replay_keeps_of_it_the_turns_own(
         hass, provider_process, monkeypatch):
     """Each turn's answer crosses from the worker with all a replay keeps of it (simulate.Trial._turn): the words the
-    turn added and its reply, the provider's usage, the watched devices' attributes, the turn's own transitions,
+    turn added and its reply, the provider's usage, the watched devices' attributes, the turn's own
     changes, commands, calls beyond the home and what wasn't simulated, its call log, and the home after it."""
     await assist_home(hass, REPLAY_ENTITIES)
     record = prepared_recording()
@@ -244,14 +244,14 @@ async def test_a_turns_answer_from_the_worker_process_carries_what_a_replay_keep
         second = await home.turn(two, agent_id, home.id)
     finally:
         await home.stop()
-    kept = {"content", "reply", "usage", "attributes", "transitions", "changes", "commands", "outside", "actions",
-            "unemulated", "home"}
+    kept = {"content", "reply", "usage", "attributes", "changes", "commands", "outside", "actions", "unemulated",
+            "home"}
     assert kept <= set(first) and kept <= set(second)
     assert [m["role"] for m in first["content"]] == ["assistant", "tool_result", "assistant"]
     assert first["content"][-1]["content"] == first["reply"]["speech"]["plain"]["speech"] == "Done."
     assert first["usage"] and second["usage"]
     assert [t["attributes"][TARGET]["friendly_name"] for t in (first, second)] == ["Fixture relay"] * 2
-    assert first["transitions"] == [{"entity_id": TARGET, "old": "on", "new": "off"}] == first["changes"][:1]
+    assert moves(first["changes"]) == [{"entity_id": TARGET, "old": "on", "new": "off"}]
     assert first["commands"] == [{"entity_id": TARGET, "service": "switch.turn_off", "data": {}}]
     assert first["outside"] == [{"action": "notify.mobile_app_phone", "data": {"message": "Relay off"},
                                  "answer": "not simulated"}] and first["unemulated"] == ["notify.mobile_app_phone"]
@@ -260,7 +260,7 @@ async def test_a_turns_answer_from_the_worker_process_carries_what_a_replay_keep
     assert first["home"][TARGET]["state"] == second["home"][TARGET]["state"] == "off"
     # Turn 2's lists are its own: nothing of turn 1's.
     assert second["content"][-1]["content"] == second["reply"]["speech"]["plain"]["speech"] == "Ok."
-    assert second["transitions"] == second["changes"] == second["commands"] == second["outside"] == []
+    assert second["changes"] == second["commands"] == second["outside"] == []
     assert second["actions"] == second["unemulated"] == []
 
 
@@ -409,7 +409,7 @@ async def replayed_as_it_went(improver):
     [replayed] = [r for r in improver.runtime.replays.items.values() if r["plan"]["kind"] == "before"]
     assert replayed["status"] == "reproduced"
     [step] = [s for s in replayed["steps"] if s["turn"] == 4]
-    assert [(t["old"], t["new"]) for t in step["transitions"]] == [("on", "off"), ("off", "on")]
+    assert [(t["old"], t["new"]) for t in moves(step["changes"])] == [("on", "off"), ("off", "on")]
     assert len(improver.runtime.improvements.pending()) == 1
 
 

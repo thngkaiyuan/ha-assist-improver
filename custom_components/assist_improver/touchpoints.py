@@ -79,13 +79,13 @@ TOUCHPOINTS = {
     "skip_pip": Touchpoint("homeassistant.core_config:Config", "replays", "sandbox.py", ("skip_pip",)),
     # Today's registries, written in Home Assistant's own storage form for it to load whole, and the states its own
     # integrations restore, in its storage folder; each storage helper's store there too, named for its domain, read
-    # at home (replay._helpers) and written as it is.
+    # at home (replay._helpers).
     "entity_storage": Touchpoint("homeassistant.helpers.entity_registry:RegistryEntry", "replays", "sandbox.py",
                                  ("as_storage_fragment",)),
     "device_storage": Touchpoint("homeassistant.helpers.device_registry:DeviceEntry", "replays", "sandbox.py",
                                  ("as_storage_fragment",)),
     "restore_storage": Touchpoint("homeassistant.helpers.restore_state:StoredState", "replays", "sandbox.py",
-                                  ("as_dict",)),
+                                  ("as_dict", "entity_registry_id")),
     "storage_folder": Touchpoint("homeassistant.helpers.storage:STORAGE_DIR", "replays", "replay.py, sandbox.py"),
     "sandbox_exposure": Touchpoint(_EXPOSE[0], "replays", "sandbox.py", _EXPOSE[1]),
     # Replaced on the instance: HA's timer manager's start_timer, and each turn's chat log's async_trace.
@@ -97,9 +97,6 @@ TOUCHPOINTS = {
     # The person speaking, as the sandbox's stand-in for Home Assistant's accounts reports them.
     "auth_user": Touchpoint("homeassistant.auth.models:User", "replays", "replay.py, sandbox.py",
                             ("name", "is_admin", "groups", "permissions")),
-    # How long after a request Home Assistant puts what a device reports down to it (a recording's turn ends then).
-    "recent_context": Touchpoint("homeassistant.helpers.entity:CONTEXT_RECENT_TIME_SECONDS", "replays",
-                                 "simulation.py"),
     "chat_log_trace": Touchpoint("homeassistant.components.conversation:ChatLog.async_trace", "replays",
                                  "sandbox.py", ("agent_details",)),
     # AI models: a provider's add-AI-Task flow keeping the settings the improver answers it with, by the names each

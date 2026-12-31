@@ -185,4 +185,4 @@ async def test_what_failed_at_home_fails_again_in_its_replay(home, monkeypatch):
     found = await (await replay(home.hass, monkeypatch, record)).run()
     step, = found["steps"]
     assert found["status"] == "reproduced" and failed(step) == [SILENT]
-    assert {t["entity_id"] for t in step["transitions"]} == {"light.desk_lamp", "light.hall_lamp"}
+    assert {c["entity_id"] for c in step["changes"]} == {"light.desk_lamp", "light.hall_lamp"}

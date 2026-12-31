@@ -173,7 +173,7 @@ def test_a_setting_is_a_field_an_action_sets_it_with_not_one_another_action_take
     assert targets.problems(source, fan, "on", {"percentage": 67}) == []
     stepped = {"number": 1, "source": source, "actions": [{"action": "fan.increase_speed",
                                                            "data": {"entity_id": fan, "percentage_step": 50}}]}
-    assert assist_settings({"turns": [stepped]}, stepped) == {}
+    assert assist_settings(None, stepped) == {}
     assert "entity_id" not in targets.settable("tts")
     assert {"volume_level", "is_volume_muted", "media_content_id", "media_content_type"} <= set(
         targets.settable("media_player"))
@@ -236,7 +236,7 @@ def test_the_before_compares_a_setting_as_its_device_shows_it_whatever_the_field
     turn = {"number": 1, "source": source, "actions": [
         {"action": "cover.set_cover_position", "data": {"entity_id": blind, "position": 50}},
         {"action": "remote.turn_on", "data": {"entity_id": remote, "activity": "Watch TV"}}]}
-    asked = assist_settings({"turns": [turn]}, turn)
+    asked = assist_settings(None, turn)
     assert asked == {blind: {"current_position": 50}, remote: {"current_activity": "Watch TV"}}
     for entity, name, as_asked, otherwise in ((blind, "current_position", 50, 20),
                                               (remote, "current_activity", "Watch TV", "Music")):
