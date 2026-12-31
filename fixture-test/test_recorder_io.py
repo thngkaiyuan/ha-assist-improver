@@ -207,7 +207,7 @@ def test_the_views_read_the_kept_changes_machinery_left_out_readings_last():
     lamp = next(c for c in digest["relevant_entities"] if c["entity_id"] == "light.lamp")  # Only its brightness moved.
     assert [(c["old"], c["new"], c["attributes_changed"]) for c in lamp["changes_during_session"]] == [
         ("on", "on", ["brightness"])]
-    assert "conversation.fixture" not in [c["entity_id"] for c in view.during(1)]
+    assert "conversation.fixture" not in [c["entity_id"] for c, _ in view.during(1)]
 
 
 def test_a_views_upfront_size_stays_bounded_with_2000_readings():

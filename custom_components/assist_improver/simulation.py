@@ -77,11 +77,10 @@ def told(changes, turns, source, caused):
     change set off) or, named only by Assist's results, after the turn's reply: else it's someone's, putting it back.
 
     Its follow-on is what a device Assist called does with its own actions, under the same request (follow_ons: a
-    template light's helper), and a change by no one signed in, within FOLLOW_ON seconds of Assist's, that only carries
-    that through: on an entity Assist changed (ever before it), the state it set, reported again or settling (a blind
-    opening, then open), with nothing it set set back; on another entity of the same physical device, one Assist never
-    changed, the device's own reaction (a fan's climate turning off with it). Anything else is someone's, a correction
-    above all."""
+    template light's helper), and a change by no one signed in, within FOLLOW_ON seconds of Assist's last on the same
+    physical device, that only carries that through: on an entity Assist changed (ever before it), the state it set,
+    reported again or settling (a blind opening, then open), with nothing it set set back; on another, the device's own
+    reaction (a fan's climate turning off with it). Anything else is someone's, a correction above all."""
     since = lambda c, at: (datetime.fromisoformat(c["at"]) - datetime.fromisoformat(at)).total_seconds()  # noqa: E731
     said = {n: SimpleNamespace(
         request=request_of(t), inside=follow_ons(t), named=named(t),
@@ -89,10 +88,11 @@ def told(changes, turns, source, caused):
         replied=max((m["created"] for m in t["messages"] if m["role"] == "assistant"), default=None))
         for n, t in turns.items()}
     before = SimpleNamespace(inside=(), named=None, acted=())  # The first turn.
-    assisted, near = {}, {}  # What Assist changed so far: {entity: _Assisted}, {device: when last}.
+    assisted, last = {}, {}  # What Assist changed so far: {entity: _Assisted}, {physical device, or entity: when last}.
     for c in changes:
         entity, turn = c["entity_id"], said.get(c["during_turn"], before)
-        device, own, how = ((source.get("entities") or {}).get(entity) or {}).get("device_id"), assisted.get(entity), 0
+        device = ((source.get("entities") or {}).get(entity) or {}).get("device_id") or entity
+        own, how = assisted.get(entity), 0
         if c["by"] is None:
             c["by"], how = _who(c, turn, caused)
             direct = own.how.get(c["during_turn"]) if own else None  # How directly Assist changed it this turn.
@@ -101,13 +101,12 @@ def told(changes, turns, source, caused):
             elif how and direct is not None and (
                     direct < how or how == 2 and turn.replied and since(c, turn.replied) > 0) and not own.carries(c):
                 c["by"] = NOBODY
-            if c["by"] == NOBODY and (at := own.at if own else near.get(device)) and since(c, at) <= FOLLOW_ON and (
+            if c["by"] == NOBODY and (at := last.get(device)) and since(c, at) <= FOLLOW_ON and (
                     not own or own.carries(c)):
                 c["by"] = BY_FOLLOW_ON
         if c["by"] == BY_ASSISTANT:
             assisted.setdefault(entity, _Assisted()).add(c, how, turn.named)
-            if device:
-                near[device] = c["at"]
+            last[device] = c["at"]
     return changes
 
 
@@ -118,8 +117,9 @@ def _who(change, turn, caused):
     signed-in person, or nobody known."""
     context = change.pop("context")
     how, person = caused.get(context.get("id"), 2), context.get("user_id")
-    # Before identity capture, what Assist did carried the person's too.
-    if how in (0, 1) or how == 2 and change["entity_id"] in turn.acted and not (person and turn.request):
+    # Before identity capture, what Assist did carried the person's too. Nothing Assist calls sets a reading.
+    if how in (0, 1) or how == 2 and change["entity_id"] in turn.acted and not (
+            person and turn.request or change.get("reading") and change["old"] != change["new"]):
         return BY_ASSISTANT, how
     return BY_PERSON if person else NOBODY, 0
 
@@ -148,7 +148,7 @@ class _Assisted:
 
     def __init__(self):
         self.how = {}  # {turn: how directly it changed it then, at best (_who)}
-        self.at = self.state = self.brightness = None  # When it last did, the state it set, the brightness it last set.
+        self.state = self.brightness = None  # The state it last set, and the brightness.
         self.was, self.left = {}, {}  # Each other attribute it set: as it was before, and as Assist last left it.
 
     def add(self, change, how, named):
@@ -156,9 +156,7 @@ class _Assisted:
         change moved, where a turn's calls weren't recorded (None)."""
         turn, moved = change["during_turn"], change.get("attributes_changed") or {}
         self.how[turn] = min(how, self.how.get(turn, how))
-        self.at, self.state = change["at"], change["new"]
-        if (brightness := moved.get("brightness_pct", (None, None))[1]) is not None:
-            self.brightness = brightness
+        self.state, self.brightness = change["new"], moved.get("brightness_pct", (None, self.brightness))[1]
         for k, (old, new) in moved.items():
             if (named is None or k in named) and k not in targets.BRIGHTNESS:
                 self.was.setdefault(k, old)
@@ -176,17 +174,21 @@ class _Assisted:
         ) and not any(_set_back(self.was[k], self.left[k], now) for k, (_, now) in moved.items() if k in self.left)
 
 
-def its_own(change, by, caused):
-    """Whether a logged change is Assist's (by: as told), or came with its request another way: what a device it called
-    did with its own actions, an automation it set off putting back what it set."""
-    return by == BY_ASSISTANT or caused.get((change["new"].get("context") or {}).get("id")) is not None
+def its_own(change, caused):
+    """Whether a request caused a logged change, by its context (causes): all that a replay is held to, since a device
+    only Assist's results name may have moved by itself (someone at its switch, a TV losing its connection)."""
+    return caused.get(((change["new"] or {}).get("context") or {}).get("id")) is not None
 
 
-def assist_transitions(changes):
-    """The state changes among these that Assist made itself, a device's own follow-ons aside: what a replay's turn is
-    compared with its recording's by (DETAILS P6.6.1)."""
-    return [{k: c[k] for k in ("entity_id", "old", "new")} for c in changes
-            if c["by"] == BY_ASSISTANT and c["old"] != c["new"]]
+def assist_changes(log, caused):
+    """The changes of a log ([(change, as told)]) that a replay's turn is compared with its recording's by (DETAILS
+    P6.6.1): what Assist's request did itself (its_own), not a device's own follow-on, nor what put it back."""
+    return [made for change, made in log if made["by"] == BY_ASSISTANT and its_own(change, caused)]
+
+
+def assist_transitions(log, caused):
+    """The state changes among them (assist_changes)."""
+    return [{k: c[k] for k in ("entity_id", "old", "new")} for c in assist_changes(log, caused) if c["old"] != c["new"]]
 
 
 def moved_by_others(view, turns, turn):
@@ -194,16 +196,16 @@ def moved_by_others(view, turns, turn):
     this turn's snapshot shows otherwise than the turn before's left it, Assist's own changes on it: its_own, and a
     device it set moving getting there (a door closed, past what Home Assistant puts down to the request). A replay
     applies them on top of what it did itself (sandbox.observe); it doesn't do a device's own reaction, so that's
-    among them. view: the conversation's (exploration.SessionView). {entity_id: {"state"?: new, "attributes": {name:
-    new}, "removed": [name]}}"""
+    among them, as is what only Assist's results name. view: the conversation's (exploration.SessionView). {entity_id:
+    {"state"?: new, "attributes": {name: new}, "removed": [name]}}"""
     before = turns[turn["number"] - 2]
     start, end = before["source"]["at"], turn["source"]["at"]
     left, moving = dict(before["source"]["states"]), {}  # moving: Assist's last state for each device, from the start.
     for change, made in view.log:
-        if change["at"] >= end or not change.get("old") or not change.get("new"):
+        if change["at"] >= end:
             continue
-        entity_id, old, new = change["entity_id"], change["old"]["state"], change["new"]["state"]
-        own = its_own(change, made["by"], view.caused) or moving.get(entity_id) == old and UNDERWAY.get(new) == old
+        entity_id, old, new = change["entity_id"], made["old"], made["new"]
+        own = its_own(change, view.caused) or moving.get(entity_id) == old and (old, new) in SETTLES
         if own or new != old:  # A door's own reports on its way (its position) leave it moving.
             moving[entity_id] = new if own else None
         if own and change["at"] >= start:
@@ -306,7 +308,7 @@ def assist_settings(view, turn):
                     out.setdefault(entity, {}).update({attribute_of(domain, k): v for k, v in data.items()
                                                        if targets.known(domain, k)})
     else:
-        for change in (c for c in view.during(turn["number"]) if c["by"] == BY_ASSISTANT):
+        for change in assist_changes(view.during(turn["number"]), view.caused):
             settable = targets.settable(change["entity_id"].split(".", 1)[0])
             out.setdefault(change["entity_id"], {}).update({k: new for k, (_, new) in (
                 change.get("attributes_changed") or {}).items() if k in settable and new is not None})
@@ -341,7 +343,7 @@ def setting_off(transitions):
     for t in transitions:
         if t["entity_id"].startswith("script.") and t["new"] == "on":
             started.add(t["entity_id"])
-        elif UNDERWAY.get(t["new"]) == t["old"] or (t["entity_id"] in started and t["new"] == "off"):
+        elif (t["old"], t["new"]) in SETTLES or (t["entity_id"] in started and t["new"] == "off"):
             continue
         out.append(t)
     return out

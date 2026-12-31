@@ -43,7 +43,7 @@ from .sandbox import SANDBOX_KEY, Sandbox, observe, seed, seed_options, set_up, 
 from .serialization import plain
 from .sessions import applies, footprint
 from .simulate import agent_of
-from .simulation import assist_transitions, causes, ended, entry, moved_by_others, recorded, told
+from .simulation import BY_ASSISTANT, causes, ended, entry, moved_by_others, recorded, told
 from .snapshot import at_moment, on_today, renamed, renaming
 from .touchpoints import Broken
 from .weeks import week
@@ -161,8 +161,8 @@ async def _replay(recording, today, setup=None):
     turns = replayable_turns(recording)
     if not turns or (context := _context(turns[0])) is None:
         return None
-    sandbox = await _start(recording, turns[0], today, setup)
     out, view = [], SessionView(recording)
+    sandbox = await _start(recording, turns[0], today, setup)
     try:
         for index, turn in enumerate(turns):
             if index:
@@ -413,8 +413,8 @@ async def run_scripts(recording, turn, today, setup, scripts, goals):
                 await sandbox.run(run)
                 said = happened.announcements([], calls[called:], sandbox.home)  # What its calls carried.
                 runs.append({"script": f"script.{object_id}", "devices_changed": [
-                    f"{c['entity_id']}: {c['old']}→{c['new']}" for c in assist_transitions(
-                        _made(sandbox, request, calls)[before:])],
+                    f"{c['entity_id']}: {c['old']}→{c['new']}" for c in _made(sandbox, request, calls)[before:]
+                    if c["by"] == BY_ASSISTANT and c["old"] != c["new"]],
                     **({"spoken": [f"{s['message'] or s.get('media') or ''!r} on "  # Its words, or its audio.
                                    f"{', '.join(sorted(s['targets'])) or 'no device'}" for s in said]} if said else {})})
             except Exception as err:  # noqa: BLE001

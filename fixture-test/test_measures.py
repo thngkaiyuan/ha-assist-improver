@@ -274,7 +274,9 @@ def test_a_replays_view_holds_what_others_moved_between_turns_on_a_device_assist
     turns = recorded_turns({LAMP: "off"}, {LAMP: "off"})
     recorded = view({LAMP: "off"}, (LAMP, "off", "on", 1), (LAMP, "on", "off", 1, "person"), (LAMP, "off", "on", 2))
     recorded.log = [({"entity_id": LAMP, "at": made["at"], "old": {"state": made["old"]},
-                      "new": {"state": made["new"]}}, made) for made in recorded.changes[LAMP][:2]]
+                      "new": {"state": made["new"], "context": {"id": made["by"]}}}, made)
+                    for made in recorded.changes[LAMP][:2]]
+    recorded.caused = {"assistant": 0}
     home = measures.replay_view(turns, recorded, went(turns, (LAMP, "off", "on"), (LAMP, "off", "on")))
     assert [(c["during_turn"], c["new"], c["by"]) for c in home.changes[LAMP]] == [
         (1, "on", "assistant"), (1, "off", "someone else, between turns"), (2, "on", "assistant")]

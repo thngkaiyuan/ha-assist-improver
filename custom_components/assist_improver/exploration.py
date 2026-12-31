@@ -103,8 +103,8 @@ class SessionView:
         self.caused = causes(recording.get("state_changes", []), requests(recording))
         self.log = self._told()
         self.changes = {}  # The changes by entity.
-        for change, made in self.log:
-            self.changes.setdefault(change["entity_id"], []).append(made)
+        for _, made in self.log:
+            self.changes.setdefault(made["entity_id"], []).append({k: v for k, v in made.items() if k != "entity_id"})
         self.notes = {}  # Its notes, where the analyzer hears them, by their turns after those said (read_turn).
 
     def _turn_of(self, at):
@@ -118,7 +118,6 @@ class SessionView:
         entries = told([entry(c, self._turn_of(c["at"]), label) for c, label in zip(changes, labels)],
                        dict(enumerate(self.turns, 1)), self.source, self.caused)
         for made in entries:
-            del made["entity_id"]
             reply = self.replies[made["during_turn"] - 1] if made["during_turn"] else None
             at = datetime.fromisoformat(made["at"])
             if reply and (late := (at - datetime.fromisoformat(reply)).total_seconds()) > LATE:
@@ -126,8 +125,8 @@ class SessionView:
         return list(zip(changes, entries))
 
     def during(self, turn):
-        """Every change in a turn, oldest first."""
-        return [{"entity_id": c["entity_id"], **made} for c, made in self.log if made["during_turn"] == turn]
+        """Every change in a turn, oldest first: [(change, as told)]."""
+        return [(change, made) for change, made in self.log if made["during_turn"] == turn]
 
     def _entry(self, entity_id):
         return self.source.get("entities", {}).get(entity_id) or {}

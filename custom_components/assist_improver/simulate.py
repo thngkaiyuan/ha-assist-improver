@@ -325,7 +325,7 @@ def _recorded_turn(view, number):
     recording keeps one (P8.2.10), and its changes. view: the conversation's (exploration.SessionView)."""
     turn = view.turns[number - 1]
     return _turn(number, turn["messages"][0]["content"], turn["messages"][1:], _home_did(
-        turn["messages"][1:], turn["actions"], turn["source"], view.during(number)))
+        turn["messages"][1:], turn["actions"], turn["source"], [made for _, made in view.during(number)]))
 
 
 def judgeable(goal, view, goals):
@@ -644,7 +644,7 @@ class Trial:
             # The devices the recorded Assist changed itself, in any turn, their state or a setting: what a before is
             # judged on.
             self.mine = {c["entity_id"] for turn in turns
-                         for c in assist_transitions(self.session.during(turn["number"]))} | {
+                         for c in assist_transitions(self.session.during(turn["number"]), self.session.caused)} | {
                 e for turn in turns for e in assist_settings(self.session, turn)}
             said = self.branch - 1  # The turns before the branch: the baseline's (DETAILS P6.2).
             carried = [s for s in self.baseline["steps"] if s["turn"] <= said] if said else []
@@ -747,11 +747,14 @@ class Trial:
         # effects from its request, however the model phrased its calls: their states, the settings the recorded Assist
         # set on them (simulation.same_settings), as the request left them, and each command that failed at home failing
         # again. It may vary elsewhere (a question, another device): kept as notes.
-        expected = assist_transitions(self.session.during(number))
+        expected = assist_transitions(self.session.during(number), self.session.caused)
+        # An intent that passes no context on may do what an action did at home: its result counts on that device.
+        did, moved = list(zip(found["changes"], step["changes"])), {t["entity_id"] for t in expected}
+        caused = found["caused"] | {c["new"]["context"]["id"]: 0 for c, made in did
+                                    if made["by"] == BY_ASSISTANT and c["entity_id"] in moved}
         mine, attributes = self.mine, found["attributes"] | {
-            c["entity_id"]: c["new"]["attributes"] for c, made in zip(found["changes"], step["changes"])
-            if its_own(c, made["by"], found["caused"])}
-        actual_by, expected_by = (per_entity(setting_off(m)) for m in (assist_transitions(step["changes"]), expected))
+            c["entity_id"]: c["new"]["attributes"] for c, _ in did if its_own(c, caused)}
+        actual_by, expected_by = (per_entity(setting_off(m)) for m in (assist_transitions(did, caused), expected))
         asked, source = assist_settings(self.session, turn), turn["source"]
         failed = lambda actions: {e for a in actions or [] if happened.at_home(a)  # noqa: E731
                                   for e in happened.named(a["action"], a.get("data") or {}, source)}
