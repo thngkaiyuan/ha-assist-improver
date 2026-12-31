@@ -379,7 +379,7 @@ class AskReviewer(StampTool):
             async with span("evidence.check"):
                 checks = await self.sessions.evidence.check(hypothesis, hass)
         related = self.sessions.related([(g["session"], g["goal_turn"]) for g in hypothesis.get("goals", [])],
-                                        self.sessions.devices_of(hypothesis.get("changes", [])))
+                                        self.sessions.footprint(hypothesis.get("changes"))["devices"])
         applies = self.sessions.where_it_applies_to(hypothesis)
         draft = contracts.check({**args, **({"checks": checks} if checks else {}),  # What the reviewer reads.
                                  **({"related_improvements": related} if related else {}),
@@ -432,9 +432,9 @@ class CheckHypothesis(RoleTool):
                    "states and settings, a sequence, an announcement or a command), including what the user chose for "
                    "settings left open; new aliases and names are matched by Home "
                    "Assistant's own name matching. resolution_signals: the requests and the AI's tool calls of "
-                   "every session the change could affect (one that touches its devices, their names or areas; any, "
-                   "for a sentence trigger) are replayed with it, listing those someone else now answers or that now "
-                   "resolve differently: signals to weigh, not proof of a regression. "
+                   "every session the change could affect (one its devices heard, or that touches them, their names "
+                   "or areas; any, for a sentence trigger) are replayed with it, listing those someone else now "
+                   "answers or that now resolve differently: signals to weigh, not proof of a regression. "
                    "Instruction lines (preference, assistant) don't change how Home Assistant resolves devices; their "
                    "effect shows only when the conversation is replayed with the model, later. instructions: each "
                    "assistant's instructions as an assistant change edits them, rendered by Home Assistant for its "

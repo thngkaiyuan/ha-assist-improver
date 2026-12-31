@@ -2,25 +2,26 @@
 loaded only when a tool or a check opens it.
 
 Why each piece is there (what it helps the roles do):
-- A brief (when, the user's requests, the devices, names and areas its calls touched, whether it can be replayed)
-  lets code list, filter and search sessions, and find the ones a change would apply to, without loading them.
-  Briefs are kept between runs (BriefCache), so a recording is read in full once to make its brief.
+- A brief (when, the user's requests and what heard them, the devices, names and areas its calls touched, whether it
+  can be replayed) lets code list, filter and search sessions, and find the ones a change would apply to, without
+  loading them. Briefs are kept between runs (BriefCache), so a recording is read in full once to make its brief.
 - A full recording (about 9 MB in memory) is what read_session, read_session_turn, device_details and the
   sandboxes need. At most LOADED stay loaded; the household (today's setup at the newest replayable session's
   moment) and the assistant's configuration stay for the whole run.
-- where_it_applies: the sessions whose recorded calls or requests touch a change's devices, their names or areas,
-  and every session on an assistant whose own instructions it edits. Sessions without friction come first: they're
-  where a rule could misfire on requests that already work. The resolution signals (evidence.py) use the same test
-  (without the assistants: an instruction edit doesn't change how Home Assistant resolves a call; a sentence trigger's
-  change could affect any), so a session no change could affect isn't replayed.
+- where_it_applies: the sessions one of a change's devices heard, those whose recorded calls or requests touch its
+  devices, their names or areas, and every session on an assistant whose own instructions it edits. Sessions without
+  friction come first: they're where a rule could misfire on requests that already work. The resolution signals
+  (evidence.py) use the same test (without the assistants: an instruction edit doesn't change how Home Assistant
+  resolves a call; a sentence trigger's change could affect any), so a session no change could affect isn't replayed.
 """
 
 from collections import Counter, OrderedDict
 
 from homeassistant.helpers.storage import Store
 
-from .cases import CaseError, replayable_turns
+from .cases import CaseError, asked, replayable_turns
 from .const import DOMAIN, STORAGE_VERSION
+from .digest import _naming
 from .exploration import session_view
 from .failures import contained
 from .instructions import is_edit, ran_with
@@ -30,7 +31,8 @@ PAGE = 20  # Sessions per list_sessions page.
 APPLIES_SHOWN = 12  # Sessions where a change applies, listed with a draft; the count covers the rest.
 STATES = ("open_friction", "without_friction", "not_analysed")
 # A brief made by an earlier format is made again (2: which assistant the session used; 3: the devices a session
-# touched read the one record of what happened, 0.40.34; 4: one Home Assistant answered can be replayed).
+# touched read the one record of what happened, 0.40.34; 4: one Home Assistant answered can be replayed, and what
+# heard it).
 BRIEF_FORMAT = 4
 
 
@@ -65,6 +67,9 @@ def brief(view, recording_id):
     used = ran_with(view.recording) or {}
     return {"recording_id": recording_id, "session": short(recording_id), "started": view.digest["started"],
             "turns": len(turns), "requests": [(t.get("user_says") or "").strip()[:300] for t in turns],
+            # The devices, and their satellites' entities, that heard it.
+            "heard_by": sorted({said[k] for said in map(asked, view.turns) for k in ("device_id", "satellite_id")
+                                if said[k]}),
             "words": sorted(words), "entities": sorted(entities), "domains": sorted(domains),
             "live_context": any(str(c["calls"]).endswith("GetLiveContext") for c in calls),
             "replayable": replayable, "assistant": view.assistant is not None,
@@ -299,11 +304,14 @@ def _names_of(entity_ids, names):
     return {n for e in entity_ids for n in (names or {}).get(e, ()) if len(n) >= 3}
 
 
-def footprint(changes, household, entities=()):
-    """What a set of changes touches, for matching sessions: devices (entities: those Home Assistant reads in them,
-    changes.referenced), their names and aliases (and the names they give), their areas and domains, whether it changes
-    what Assist can see, and the assistants whose own instructions it edits."""
-    entities = set(entities)
+def footprint(changes, household, touched):
+    """What a set of changes touches, for matching sessions: devices (touched: what Home Assistant reads in them,
+    changes.referenced; a device with each of its entities), their names and aliases (and the names they give), their
+    areas and those the changes name (one put in a room is in what's asked of the room, and of its floor), their
+    domains, whether it changes what Assist can see, and the assistants whose own instructions it edits."""
+    source = household.source
+    entities = touched["entities"] | {e for e, entry in source.get("entities", {}).items()
+                                      if entry.get("device_id") in touched["devices"]}
     names, areas = set(), set()
     for change in changes:
         config = change.get("config") if isinstance(change.get("config"), dict) else {}
@@ -312,14 +320,13 @@ def footprint(changes, household, entities=()):
             if isinstance(name, str) and name.strip():
                 names.add(name.casefold().strip().replace("_", " "))
     for entity_id in entities:
-        names |= set(device_names(household, entity_id))
-        try:
-            card = household._card(entity_id)
-        except (KeyError, AttributeError, TypeError):
-            card = {}
-        if card.get("area"):
-            areas.add(str(card["area"]).casefold())
-    return {"entities": entities, "names": {n for n in names if len(n) >= 3}, "areas": areas,
+        names |= device_names(household, entity_id)
+        areas.add(_naming(source, entity_id)[1])
+    for area_id in touched["areas"]:
+        area = source.get("areas", {}).get(area_id) or {}
+        areas |= {area.get("name"), (source.get("floors", {}).get(area.get("floor_id")) or {}).get("name")}
+    return {"devices": entities | touched["devices"], "names": {n for n in names if len(n) >= 3},
+            "areas": {a.casefold() for a in areas if a},
             "domains": {e.split(".", 1)[0] for e in entities},
             "exposure": any(c.get("kind") == "registry" and "expose" in c
                             or c.get("kind") in ("script", "scene") and c.get("expose") is not False for c in changes),
@@ -328,25 +335,19 @@ def footprint(changes, household, entities=()):
 
 def device_names(household, entity_id):
     """A device's name and aliases, casefolded."""
-    out = set()
-    try:
-        card = household._card(entity_id)
-        if card.get("name"):
-            out.add(str(card["name"]).casefold())
-        out |= {str(a).casefold() for a in household.aliases(entity_id) or []}
-    except (KeyError, AttributeError, TypeError):
-        pass
-    return out
+    name, _, aliases = _naming(household.source, entity_id)
+    return {n.casefold() for n in (name, *aliases)}
 
 
 def applies(b, fp):
-    """Why a change could apply to a session (what of it the session's calls or requests touch), or None."""
-    if fp["entities"] & set(b["entities"]):
+    """Why a change could apply to a session (what of it the session's calls or requests touch, or heard it), or
+    None."""
+    if fp["devices"] & {*b["entities"], *b["heard_by"]}:
         return "its devices"
     text = b["words"] + [r.casefold() for r in b["requests"]]
     if any(n in t for n in fp["names"] for t in text):
         return "their names"
-    if any(a in w for a in fp["areas"] for w in b["words"]):
+    if any(a in t for a in fp["areas"] for t in text):
         return "their areas"
     if b.get("assistant_target") and b["assistant_target"] in fp.get("assistants", ()):
         return "its assistant's instructions"

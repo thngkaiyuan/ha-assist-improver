@@ -6,12 +6,13 @@ touched.
 
 - implementation: HA loads the hypothesis's scripts, each runs from the state its goals started in, and the goal's
   devices are compared with the goal; a new alias is matched by HA's own name matching.
-- resolution signals: every session the change could affect (sessions.applies: its calls or requests touch the change's
-  devices, their names or areas, or what Assist can see; a changed sentence trigger could take any) is said again
-  without and with the change: HA decides who answers, a stand-in takes what goes to the AI, and the AI's recorded calls
-  are made. The requests and calls that come out differently are listed. Another session comes out as before, so it
-  isn't replayed; how many weren't, and why, is said. They are signals to weigh, not regressions: a change that folds
-  several flows into one more general script makes the old calls resolve differently while the new script covers them.
+- resolution signals: every session the change could affect (sessions.applies: one of the change's devices heard it, or
+  its calls or requests touch them, their names or areas, or what Assist can see; a changed sentence trigger could take
+  any) is said again without and with the change: HA decides who answers, a stand-in takes what goes to the AI, and the
+  AI's recorded calls are made. The requests and calls that come out differently are listed. Another session comes out
+  as before, so it isn't replayed; how many weren't, and why, is said. They are signals to weigh, not regressions: a
+  change that folds several flows into one more general script makes the old calls resolve differently while the new
+  script covers them.
 - capabilities: each of HA's Assist tools is tried on each device, and what HA carries out is what Assist can do.
 - instructions: an assistant's instructions as an assistant change edits them, rendered by HA for that assistant's newest
   conversation as its chat log renders them (ha_name, user_name, llm_context): what Assist would read, or HA's error;
@@ -43,7 +44,7 @@ from .instructions import is_edit, ran_with
 from .replay import as_said, llm_context, setup_now, voice_now
 from .sandbox import GAP_SECONDS, SANDBOX_KEY, Sandbox, observe, run_turn, seed, seed_options, set_up, setup_of
 from .serialization import plain
-from .sessions import applies, footprint
+from .sessions import applies
 from .simulation import BY_ASSISTANT, causes, ended, entry, moved_by_others, recorded, told
 from .snapshot import at_moment, on_today, renamed, renaming
 from .standin import AI
@@ -276,7 +277,7 @@ class Evidence:
         if any(setup.get(k) for k in RESOLVING):
             # An edit of an assistant's instructions doesn't change how HA resolves a recorded call.
             changes = hypothesis.get("changes") or []
-            fp = {**footprint(changes, self.sessions.household, self.sessions.devices_of(changes)), "assistants": set()}
+            fp = {**self.sessions.footprint(changes), "assistants": set()}
             replayable = {s for s, b in self.sessions.briefs.items() if b["replayable"]}
             # A sentence a changed automation listens for, or did, can take any request, whatever that names.
             ids = {str(c.get("id")) for c in changes if c.get("kind") == "automation"}
@@ -287,8 +288,9 @@ class Evidence:
             if replayable - affected:
                 signals["not_replayed"] = {
                     "count": len(replayable - affected),
-                    "why": "None of their recorded calls or requests touch the change's devices, their names or "
-                           "areas, or what Assist can see, so they resolve as before."}
+                    "why": "None of the change's devices heard them, and none of their recorded calls or requests "
+                           "touch those devices, their names or areas, or what Assist can see, so they resolve as "
+                           "before."}
         else:
             signals = {"note": "Only instruction lines change: HA resolves devices as before; their effect needs a "
                                "replay with the model."}

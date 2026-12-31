@@ -69,6 +69,24 @@ def test_a_draft_comes_with_the_sessions_it_would_apply_to_without_friction_firs
     assert applies["count"] == 2 and all(r["touches"] == "its devices" for r in applies["sessions"])
 
 
+def test_a_change_applies_to_what_its_devices_heard_and_what_is_asked_of_the_rooms_and_floors_it_names():
+    """A device with each of its entities: its lamp, its satellite."""
+    s = household(("talkaaaa1", "Say it.", False))
+    [talk], source = s.briefs.values(), s.household.source
+    source["devices"] = {"post": {"name": "Post"}}
+    source["entities"] = {e: {"name": e, "device_id": "post"} for e in ("light.post", "assist_satellite.post")}
+    source["areas"] = {"den": {"name": "Den", "floor_id": "top"}}
+    source["floors"] = {"top": {"name": "Upstairs"}}
+    moved = {"kind": "registry", "device_id": "post", "area_id": "den"}
+    for of_it, touches in (({"heard_by": ["post"]}, "its devices"), ({"entities": ["light.post"]}, "its devices"),
+                           ({"heard_by": ["assist_satellite.post"]}, "its devices"), ({"words": ["den"]}, "their areas"),
+                           ({"words": ["upstairs"]}, "their areas"), ({"words": ["attic"]}, None),
+                           ({"requests": ["Turn off the lights in the den"]}, "their areas")):
+        s.briefs["talkaaaa"] = {**talk, "heard_by": [], "entities": [], "words": [], **of_it}
+        found = s.where_it_applies_to({"changes": [moved]})["sessions"]
+        assert [r["touches"] for r in found] == ([touches] if touches else []), of_it
+
+
 @pytest.mark.asyncio
 async def test_regression_replays_only_the_sessions_a_change_could_affect(monkeypatch):
     s = household(("roughaa01", FIRST, True), ("smoothaa1", "Relay off.", False), ("elsewhra1", "Kitchen on.", False))

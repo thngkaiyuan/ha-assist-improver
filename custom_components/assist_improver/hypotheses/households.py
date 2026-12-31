@@ -57,9 +57,10 @@ class Sessions(Assistants, SessionSet):
         """What check_changes found in a change (None: it never checked it)."""
         return self.checked.get(digest(self.with_targets([change])[0]))
 
-    def devices_of(self, changes):
-        """The entities changes touch, as Home Assistant reads them (changes.referenced)."""
-        return reading.referenced(self.hass, self.with_targets(changes), self.home())["entities"]
+    def footprint(self, changes):
+        """What changes touch, for matching sessions (sessions.footprint), as Home Assistant reads them."""
+        changes = self.with_targets(changes)
+        return footprint(changes, self.household, reading.referenced(self.hass, changes, self.home()))
 
     async def load_evidence(self):
         """Facts from HA's own engine, on today's setup: what Assist can do with each device in open friction, and an
@@ -199,9 +200,7 @@ class Sessions(Assistants, SessionSet):
     def where_it_applies_to(self, hypothesis):
         """The sessions a draft's changes would apply to, besides its own goals' (sessions.where_it_applies)."""
         mine = {g["session"][:8] for g in hypothesis.get("goals") or []}
-        changes = self.with_targets(hypothesis.get("changes"))
-        rows, total = self.where_it_applies(footprint(changes, self.household, self.devices_of(changes)),
-                                            exclude=mine)
+        rows, total = self.where_it_applies(self.footprint(hypothesis.get("changes")), exclude=mine)
         out = {"sessions": rows, "count": total}
         if total > len(rows):
             out["more"] = f"{total - len(rows)} more: list_sessions filtered by a device or area finds them"

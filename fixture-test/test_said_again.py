@@ -10,7 +10,7 @@ from homeassistant.components import assist_pipeline
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.intent import async_register_timer_handler
 from homeassistant.core import Context
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from recordings import moves
 from test_milestone1 import fake_entry
@@ -249,6 +249,11 @@ async def twins(home):
     async_expose_entity(home.hass, "conversation", "light.porch_lamp", False)
 
 
+async def no_room(home):
+    """The hall's speaker is in no room."""
+    dr.async_get(home.hass).async_update_device(home.speakers["Hall"], area_id=None)
+
+
 async def ai_only(home):
     await assist_pipeline.async_update_pipeline(
         home.hass, assist_pipeline.async_get_pipeline(home.hass), prefer_local_intents=False)
@@ -269,6 +274,7 @@ class Check:
 ANGLEPOISE = ("turn on the anglepoise", "Study", AI, "Done.", ["hall"])
 COSY = ("make it cosy", "Study", AI, "Done.", ["hall"])
 DESK = ("turn on the desk lamp", "Study", OURS, None, ["desk"])
+LIGHTS = ("turn on the lights", "Study", OURS, None, ["desk"])
 MILK = ("add milk to the shopping list", "Study", AI, "Error: Unknown intent HassShoppingListAddItem", [])
 CALL = "intent__HassTurnOn"
 CHECKS = {
@@ -287,6 +293,12 @@ CHECKS = {
     "a lamp Assist sees makes a name two lamps'": Check(
         [("turn on the hall lamp", None, OURS, None, ["hall"])], [of("porch", expose=True)],
         [(1, "turn on the hall lamp", [OURS, "hall"], [AI])], home=twins),
+    "a lamp put in a room": Check(
+        [LIGHTS], [of("porch", area_id="study")], [(1, LIGHTS[0], [OURS, "desk"], [OURS, "desk", "porch"])]),
+    "a room given to the speaker that heard it": Check(
+        [("turn on the lights", "Hall", AI, "Which ones?", [])],
+        [{"kind": "registry", "device_id": "Hall", "area_id": "hall"}],
+        [(1, "turn on the lights", [AI], [OURS, "hall"])], home=no_room),
     "a sentence takes another request, whatever it names": Check(
         [DESK, COSY], [sentence(listens("Mood", "make it {mood}", lamp("on", "porch"), says("So be it.")))],
         [(2, COSY[0], [AI, "hall"], [SENTENCE, "porch"])]),
@@ -318,7 +330,8 @@ async def test_a_changes_check_says_the_households_other_requests_again(home, pr
     assert [t["answered_by"] for t in recording_turns(record)] == [who for _, _, who, *_ in check.turns]
     sessions = Sessions([{"recording_id": record["id"], "extra_turns": [], "goals": []}], [SessionView(record)])
     sessions.today = await replay.setup_now(home.hass)
-    found = (await evidence.Evidence(sessions, sessions.today).check({"changes": check.change}))["resolution_signals"]
+    changes = [{**c, "device_id": home.speakers[c["device_id"]]} if "device_id" in c else c for c in check.change]
+    found = (await evidence.Evidence(sessions, sessions.today).check({"changes": changes}))["resolution_signals"]
     answerer = {"the AI": AI, **{name: who for who, name in NOT_AI.items()}}
 
     def short(came):
