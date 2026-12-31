@@ -18,7 +18,7 @@ from homeassistant.helpers import device_registry as dr
 
 from test_touchpoints import _gone
 from voice_home import home, log, without_ai  # noqa: F401 - home and without_ai are fixtures.
-from custom_components.assist_improver import replay, touchpoints, triage
+from custom_components.assist_improver import recorder, replay, touchpoints, triage
 from custom_components.assist_improver.cases import failed_calls, transcript
 from custom_components.assist_improver.digest import requests_of
 from custom_components.assist_improver.exploration import SessionView
@@ -120,17 +120,20 @@ async def test_each_turn_keeps_the_voice_assistant_it_ran_through(home, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_an_actions_turn_keeps_its_request_and_that_no_voice_assistant_heard_it(home):
+async def test_an_actions_turn_keeps_its_request_and_that_no_voice_assistant_heard_it(home, monkeypatch):
     """Words an automation sends Assist (a chat bot's message, an event) run under the automation's own context, whose
     parent is the event's: the calls made for them are kept, though their request has a parent, and nothing is said to
     have heard them."""
     await home.has("automation", [{"id": "bot", "alias": "Chat bot", "triggers": [
         {"trigger": "event", "event_type": "message"}], "actions": [
             {"action": "conversation.process", "data": {"text": "turn on the desk lamp", "conversation_id": "bot"}}]}])
-    message = Context()
+    message, looked, heard = Context(), [], recorder._heard
+    monkeypatch.setattr(recorder, "_heard", lambda hass, conversation: looked.append(conversation) or heard(
+        hass, conversation))
     home.hass.bus.async_fire("message", {}, context=message)
     turn, = await home.turns("bot")
     assert log(turn) == turning("on", "light.desk_lamp") and "heard_by" not in turn and "pipeline" not in turn
+    assert looked == ["bot"]  # Once, as its words came.
     assert {a["context"]["parent_id"] for a in turn["actions"]} == {message.id} and len(requests(turn)) == 1
 
 

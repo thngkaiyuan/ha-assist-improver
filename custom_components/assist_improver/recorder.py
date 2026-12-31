@@ -504,13 +504,12 @@ class Recorder:
         if turn_added:  # The home as the user's words came: read now, serialized off the event loop.
             with span("recorder.snapshot", recording_id=key):  # On the event loop: watched.
                 read = taken(self.hass, moment=not session["turns"])  # The moment once, in the first turn.
-            session["turns"].append(turn := {"user": plain(content), "actions": []})
+            session["turns"].append(turn := {
+                "user": plain(content), "actions": [], **_heard(self.hass, conversation_id)})
             self.actions.asked(key, turn["actions"])
             task = self.hass.async_create_task(self._serialized(key, turn, read), "assist_improver_snapshot")
             self.sourcing.add(task)
             task.add_done_callback(self.sourcing.discard)
-        if session["turns"] and "heard_by" not in (turn := session["turns"][-1]):
-            turn.update(_heard(self.hass, conversation_id))
         try:  # The chat log of the request being answered, which says what its AI is given.
             active = touchpoints.get(self.hass, "current_chat_log").get()
         except touchpoints.Broken:
