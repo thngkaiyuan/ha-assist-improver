@@ -126,9 +126,9 @@ UNSEEN = ("name", "original_name", "aliases")
 def setup_digest(today):
     """What a plan carries of the setup its replay runs on (DETAILS P6.7.1): a digest of what a replay depends on in it
     (replay.today's): what the sandbox is seeded with besides the devices' states (sandbox.seeded, and setup_of's
-    entries, helpers, custom sentences and actions), not how what Assist can't see is named; and the assistant's
-    provider and settings (its subentry's data), never its provider entry's data or options, which hold its
-    credentials."""
+    entries, helpers, custom sentences and actions), not how what Assist can't see is named; the home's voice
+    assistants (replay.voice_of); and the assistant's provider and settings (its subentry's data), never its provider
+    entry's data or options, which hold its credentials."""
     home, states = seeded(today["home"]), today["home"].get("states") or {}
     exposed = {e for e, on in (home.get("exposure") or {}).items() if on}
     entities = {e: {k: v for k, v in x.items() if e in exposed or k not in UNSEEN} for e, x in home["entities"].items()}
@@ -141,7 +141,7 @@ def setup_digest(today):
                             "all": sorted({*entities, *states})},
                    "assistant": plain({"domain": entry["domain"], "settings": entry["subentries"][0].get("data")}),
                    **{k: today[k] for k in ("tools", "timers")},
-                   **{k: today.get(k) for k in ("entries", "helpers", "sentences", "services")}})
+                   **{k: today.get(k) for k in ("entries", "helpers", "sentences", "services", "voices")}})
 
 
 def before_plan(recording, today, attempt=1):
@@ -722,10 +722,11 @@ class Trial:
             found = await home.turn(turn, self.agent, self.conversation_id)
         self.usage += found["usage"]
         new = found["content"]
-        # Hosted tools run at the provider, and calls beyond the home are stood in (sandbox.outside): outside
+        # The AI's hosted tools run at its provider, and calls beyond the home are stood in (sandbox.outside): outside
         # receipts (DETAILS P11.7), as is what wasn't simulated (unemulated), the turn's own.
         external = [{"name": c["tool_name"], "args": deepcopy(c["tool_args"]), "provenance": "provider_execution"}
-                    for m in new if m.get("role") == "assistant" for c in m.get("tool_calls") or [] if c.get("external")]
+                    for m in new if m.get("role") == "assistant" for c in m.get("tool_calls") or []
+                    if c.get("external") and new[-1].get("agent_id") == self.agent]
         if found["reply"].get("response_type") == "error":  # The provider or HA failed it: the machinery's, not the run's.
             raise HomeAssistantError(((found["reply"].get("speech") or {}).get("plain") or {}).get("speech") or "error")
         if not new or new[-1].get("role") != "assistant" or not new[-1].get("content") or new[-1].get("tool_calls"):
@@ -903,6 +904,8 @@ async def test(hass, entry, runtime, rid, goals, hypothesis):
     # The test branches from the baseline where the change has to make the difference (DETAILS P6.2).
     branch = measures.branch(goals, b, base["home"], aside, {
         k: [a["turn"] for a in v["answers"] if a["shows"]] for k, v in heard_before.items()})
+    if any(m["agent_id"] != before["agent_id"] for s in without["steps"] if s["turn"] < branch for m in s["output"]):
+        branch = 1  # Home Assistant answered one itself: what "it" means to its commands isn't in the chat log.
     with_change = await _settled(hass, replays, after_plan(before, setup, goals, aside, model, branch), recording,
                                  today, goals=goals, setup=setup, aside=aside, judge=model, session=session,
                                  baseline=without)

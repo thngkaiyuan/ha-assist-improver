@@ -91,6 +91,19 @@ def prepared_recording():
     return record
 
 
+def heard(record, **settings):
+    """The recording's turns as heard by a voice assistant (recorder._heard), its settings Home Assistant's defaults but
+    for these."""
+    pipeline = {"id": "voice", "name": "Voice", "conversation_engine": "conversation.fixture",
+                "conversation_language": "en", "language": "en", "stt_engine": "stt.home", "stt_language": "en",
+                "tts_engine": "tts.home", "tts_language": "en", "tts_voice": None, "wake_word_entity": None,
+                "wake_word_id": None, "prefer_local_intents": False, **settings}
+    for turn in record["turns"]:
+        turn["pipeline"] = deepcopy(pipeline)
+        turn["heard_by"] = {"device_id": "fixture-phone", "satellite_id": None, "language": "en"}
+    return record
+
+
 # The relay as Home Assistant's entity registry knows it: what changing its entity ID keeps.
 RELAY_IDENTITY = {"platform": "fixture", "config_entry_id": "relay-entry", "device_id": "relay-device",
                   "original_name": "Relay"}
@@ -226,8 +239,9 @@ def recorded_today(record, services=None, **home):
     """Today's setup (replay.today's) where the household's Home Assistant is as the recording's first turn found it
     (home: what's different now, its scripts say), its registries as the recorder keeps them (kept_home): its home,
     the tools Assist had, the asking device when one of them set timers, the actions it has beyond the sandbox's own
-    (services: {domain: {service: whether it answers}}), and the assistant that answered with the settings it ran
-    with, its agent's registry entry as bound (bind_agent)."""
+    (services: {domain: {service: whether it answers}}), the voice assistants it was heard by (heard), and the assistant
+    that answered with the settings it ran with, its agent's registry entry as bound (bind_agent)."""
+    from custom_components.assist_improver.replay import voice_of
     turn = record["turns"][0]
     ctx, tools = turn["prepared"]["context"], [t["name"] for t in turn["prepared"]["tools"]]
     config = {"config_entry_id": "fixture-entry", "subentry_id": "fixture-anthropic", "title": None,
@@ -241,7 +255,8 @@ def recorded_today(record, services=None, **home):
                                      "config_subentry_id": config["subentry_id"]}
     today = {"home": kept_home(source), "tools": tools,
              "timers": [ctx["device_id"]] if ctx.get("device_id") and "HassStartTimer" in tools else [],
-             "services": services or {}}
+             "services": services or {},
+             "voices": {t["pipeline"]["id"]: voice_of(t["pipeline"]) for t in record["turns"] if t.get("pipeline")}}
     today["provider"] = config
     today["assistant"] = {"entry": {"domain": ctx.get("platform") or "anthropic", "entry_id": config["config_entry_id"],
                                     "subentries": [{"subentry_id": config["subentry_id"], "subentry_type": "conversation",
@@ -258,7 +273,7 @@ def at_home(monkeypatch, record, services=None, **home):
 
     async def now(hass):
         return {k: v for k, v in recorded_today(record, services, **home).items()
-                if k in ("home", "tools", "timers", "services")}
+                if k in ("home", "tools", "timers", "services", "voices")}
     monkeypatch.setattr(replay, "setup_now", now)
 
 

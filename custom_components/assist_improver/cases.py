@@ -110,8 +110,9 @@ def recording_turns(recording, replay=True):
     (no prepared context; marked handled_locally), which a replay could not reproduce.
 
     Each turn's source is the recording's own home snapshot, not a copy (megabytes, and this runs on the event loop),
-    and its actions the recording's own call log (None where it kept none, P8.2.10): readers only read them, from a
-    recording that is already their own copy (Recorder.export).
+    its actions the recording's own call log (None where it kept none, P8.2.10), and pipeline and heard_by what it keeps
+    of the voice assistant that heard it (None: none did, or it doesn't say): readers only read them, from a recording
+    that is already their own copy (Recorder.export).
     """
     if recording.get("format") != 1:
         raise CaseError("Unsupported recording format")
@@ -158,6 +159,7 @@ def recording_turns(recording, replay=True):
         exchange.update(number=number, source=snapshot["source"], handled_locally=bool(local),
                         prepared=deepcopy(snapshot.get("prepared")), history=deepcopy(history),
                         calls=deepcopy(calls), results=deepcopy(results), actions=snapshot.get("actions"),
+                        pipeline=snapshot.get("pipeline"), heard_by=snapshot.get("heard_by"),
                         final_reply=finals[-1]["content"], ended=finals[-1]["created"])
     return exchanges
 

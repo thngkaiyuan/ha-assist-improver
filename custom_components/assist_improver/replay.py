@@ -132,15 +132,19 @@ class SandboxHome:
         return (await self.sandbox.call("assistant", **found))["agent"]
 
     async def turn(self, turn, agent_id, conversation_id):
-        """One recorded turn said to the household's assistant in the sandbox (sandbox.run_turn), in the context it
-        was recorded in: its words, identity, language and device; its clock never past the next recorded moment
-        (horizon)."""
-        ctx = turn["prepared"]["context"]
+        """One recorded turn said in the sandbox (sandbox.run_turn), in the context it was recorded in: its words,
+        identity, language, device and satellite, and what the AI was told besides; its clock never past the next
+        recorded moment (horizon). To the voice assistant it was recorded running through, as it's set up today (as
+        recorded, for one that's gone), its AI the one that answered (agent_id); to that AI itself where none was."""
+        ctx, ran = turn["prepared"]["context"], turn.get("pipeline")
         identity = ctx.get("context") or {}
         return await self.sandbox.call(
             "turn", text=turn["messages"][0]["content"], conversation_id=conversation_id,
             context={k: identity.get(k) for k in ("id", "user_id", "parent_id")}, language=ctx.get("language") or "en",
-            agent_id=agent_id, device_id=ctx.get("device_id"), watch=self.watch,
+            agent_id=agent_id, device_id=ctx.get("device_id"),
+            satellite_id=(turn.get("heard_by") or {}).get("satellite_id"),
+            extra_system_prompt=turn["prepared"].get("extra_system_prompt"),
+            voice=ran and ((self.today.get("voices") or {}).get(ran["id"]) or voice_of(ran)), watch=self.watch,
             until=horizon(self.recording, turn["number"]))
 
     async def carry(self, steps):
@@ -209,6 +213,23 @@ async def _person(hass, user_id, entities):
         raise
 
 
+def voice_of(pipeline):
+    """What of a voice assistant's settings (Assist pipeline, as Home Assistant keeps it) says who answers what it
+    hears, and in what language, as assist_pipeline.async_update_pipeline takes them: whether Home Assistant tries
+    first, and its languages, its speech's what Home Assistant hears a request in when the conversation's is any
+    ("*")."""
+    return {**{k: pipeline[k] for k in ("language", "conversation_language", "prefer_local_intents")},
+            "stt_language": pipeline["stt_language"] or pipeline["tts_language"] or pipeline["language"]}
+
+
+def _voices(hass):
+    """The home's voice assistants (voice_of), by ID."""
+    if "assist_pipeline" not in hass.config.components:  # Loaded: importing it reads no files.
+        return {}
+    from homeassistant.components.assist_pipeline import async_get_pipelines
+    return {p.id: voice_of(p.to_json()) for p in async_get_pipelines(hass)}
+
+
 def _sentences(folder):
     """The home's custom sentence files, as they are, by path: what's wrong with one Home Assistant says, in a sandbox
     as at home."""
@@ -222,10 +243,10 @@ def _sentences(folder):
 async def setup_now(hass):
     """Today's setup, as a replay and code's checks seed a sandbox with it (DETAILS P6.2.4): the household's Home
     Assistant as the recorder reads a home (snapshot.py); the tools Home Assistant's Assist has there, as the household's
-    own conversations get them (an improver role's never file); the devices that run timers; and what a sandbox sets up
-    beyond the home (sandbox.setup_of): each config entry (its integration, title and whether it's disabled), each
-    storage or YAML helper the home has (_helpers), its custom sentence files, and every action, by whether it
-    answers."""
+    own conversations get them (an improver role's never file); the devices that run timers; its voice assistants; and
+    what a sandbox sets up beyond the home (sandbox.setup_of): each config entry (its integration, title and whether
+    it's disabled), each storage or YAML helper the home has (_helpers), its custom sentence files, and every action, by
+    whether it answers."""
     from homeassistant.components.intent import async_device_supports_timers
     from homeassistant.helpers import device_registry as dr
     read = taken(hass)
@@ -243,7 +264,8 @@ async def setup_now(hass):
                 for domain, found in hass.services.async_services().items()}
     return {"home": await hass.async_add_executor_job(_home, read), "tools": tools, "timers": timers,
             "entries": plain(entries), "helpers": await _helpers(hass, read), "services": services,
-            "sentences": await hass.async_add_executor_job(_sentences, Path(hass.config.path("custom_sentences")))}
+            "voices": _voices(hass), "sentences": await hass.async_add_executor_job(
+                _sentences, Path(hass.config.path("custom_sentences")))}
 
 
 def _home(read):

@@ -1051,7 +1051,7 @@ async def test_a_stand_in_sets_up_after_another_sandbox_in_the_process_stopped(h
 
         async def entries(h):
             return [e.state for e in h.config_entries.async_entries(STANDIN)], h.states.get("switch.relay").state
-        assert await first.run(entries) == ([ConfigEntryState.LOADED], "on")
+        assert await first.run(entries) == ([ConfigEntryState.LOADED] * 2, "on")  # Zigbee's, and its speech engine's.
     finally:
         await first.stop()
     assert effect_guards == []

@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from recordings import TARGET, before, replay
+from recordings import TARGET, before, heard, replay
 from test_clock import START, at, call, conversation, moved, relay_off, replayed
 from test_spec_what_counts_as_trouble import FRIDGE, NO_ONE, RELAY, home, with_device
 from test_simulate import KITCHEN, PORCH, hass, kitchen, pressed, recording, run, setup  # noqa: F401 - hass: a fixture.
@@ -429,8 +429,9 @@ def turns_on(switch, *triggers, more=()):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("spoken", [False, True])  # To its AI (an action's turn); to the voice assistant.
 async def test_a_conversation_and_its_replay_with_the_same_events_tell_the_same_who(hass, monkeypatch, effect_guards,
-                                                                                    logged):
+                                                                                    logged, spoken):
     """Every kind of change in one turn: Assist switches a relay (which one automation follows, another that one, and a
     third in the next turn), opens a blind, turns a scene on, runs a script that waits ten minutes, and sets a
     temperature and adds to a list, whose intents pass no context on; the thermostat's own device turns its fan on, and
@@ -438,6 +439,8 @@ async def test_a_conversation_and_its_replay_with_the_same_events_tell_the_same_
     automation runs at its time and starts a timer, which ends. The replay tells who made each, and the same events
     recorded as a conversation are told the same."""
     record = conversation(timedelta(minutes=20), timedelta(minutes=40))
+    if spoken:
+        heard(record)
     for turn in record["turns"]:
         turn["prepared"]["context"]["context"]["user_id"] = None  # Said to a speaker: no one signed in.
         turn["actions"] = []  # It went another way at home.

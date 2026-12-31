@@ -28,9 +28,10 @@ import tempfile
 import threading
 from types import SimpleNamespace
 
-from homeassistant.const import EVENT_CALL_SERVICE, Platform
+from homeassistant.const import EVENT_CALL_SERVICE, MATCH_ALL, Platform
 from homeassistant.core import SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
@@ -126,9 +127,9 @@ async def advance(hass, at):
 def _tool_windows(hass, conversation_id, cap):
     """In a sandbox's loop, while a turn runs: a window (clock.Window, never past cap) from each assistant message
     with tool calls Home Assistant runs being added to the conversation's chat log (its stream has ended) until the
-    last of their results is (the next model call starts there)."""
+    last of their results is (the next model call starts there). It gives what's added after the person's words."""
     subscribe, events = resolve("chat_log_subscribe"), resolve("chat_log_events")
-    open_ = {}  # "window" and the "calls" whose results it waits for, while one is open.
+    open_, added = {}, []  # "window" and the "calls" whose results it waits for, while one is open.
 
     def close():
         if open_:
@@ -139,6 +140,8 @@ def _tool_windows(hass, conversation_id, cap):
         if chat != conversation_id or kind != events.CONTENT_ADDED:
             return
         content = plain(data.get("content") or {})
+        if content.get("role") != "user":
+            added.append(content)
         if content.get("role") == "assistant":
             if calls := {c["id"] for c in content.get("tool_calls") or [] if not c.get("external")}:
                 close()
@@ -150,7 +153,7 @@ def _tool_windows(hass, conversation_id, cap):
     with relied_on("chat_log_subscribe"):
         unsubscribe = subscribe(hass, heard)
     try:
-        yield
+        yield added
     finally:
         unsubscribe()
         close()
@@ -183,6 +186,8 @@ class Sandbox:
         self.conversations = {}
         self.moving = set()  # Devices the recording shows reporting their movement (simulation.reports_movement).
         self.machinery = set()  # The voice assistant's own entities (digest.machinery).
+        self.words = None  # What the voice assistant's stand-in speech engine hears (standin.EAR), in the turn it's at.
+        self.asked = False  # The AI asked something in a test's kept turns, or since (carry): the next turn is its.
         self.cut = set()  # The improver's own AI Tasks (settings.own_models).
         self.recorded = {}  # What the recording answered and failed (replay.recorded): answers to the same calls.
         self.failures = {}  # (entity_id, turn's at) -> the error its command failed with then (recorded's failed).
@@ -535,6 +540,7 @@ async def seed(hass, *, person=None, timer_device=None, filing=False, scripts=No
                 await hass.services.async_call("scene", "create", {"scene_id": name, "entities": as_is}, blocking=True)
             else:
                 found.setdefault(domain, []).append(entity_id)
+    sandbox.groups[standin.EAR] = {"title": "Recorded words", "registered": [], "entities": {"stt": [standin.EAR]}}
     for group, found in sandbox.groups.items():
         made = await set_up(
             hass, standin.STANDIN, platforms=found["entities"], by=lambda: hass.config_entries.flow.async_init(
@@ -843,43 +849,94 @@ async def system_prompt(hass, llm_context, api_id, prompt):
 MARKED = ("changes", "commands", "outside", "unsimulated")  # A turn's own lists (run_turn).
 
 
-async def run_turn(hass, text, conversation_id, context, language, agent_id, device_id=None, watch=(), until=None):
-    """One Assist turn as Home Assistant runs it at home, on the household's assistant loaded here (load_assistant),
-    at the recorded turn's time: HA opens the chat session and log as its pipeline does, the assistant renders its
-    prompt, builds its tools, asks its model and runs each tool call here, at once, as it comes, waits inside them
-    passing at once (_tool_windows), never past until (the next recorded turn's time, ISO; None: none). Its answer:
-    what the turn added to the chat log after the person's words (each as HA gives it), the provider's usage as Home
-    Assistant's trace of it has it, the watched entities' attributes after, the turn's call log (each action it set off,
-    a script's own among them, as recorded at home: recorder.Actions), and the home once everything the turn set off has
-    run or until came (snapshot): its changes, commands and calls beyond the home (outside), and what of it wasn't
-    simulated (unemulated), the turn's own; and what caused the changes so far (caused: simulation.causes)."""
+async def run_turn(hass, text, conversation_id, context, language, agent_id, device_id=None, satellite_id=None,
+                   extra_system_prompt=None, voice=None, watch=(), until=None):
+    """One turn, said as at home at the recorded turn's time: to the voice assistant that heard it (voice: its settings
+    today, replay.voice_of), whole, Home Assistant deciding who answers (_heard); else, and where the AI had just asked
+    something, to the household's assistant loaded here (agent_id: load_assistant's). Home Assistant opens the chat log,
+    the assistant renders its prompt, builds its tools, asks its model and runs each tool call here, at once, as it
+    comes, waits inside them passing at once (_tool_windows), never past until (the next recorded turn's time, ISO;
+    None: none). Its answer: what the turn added to the chat log after the person's words (each as HA gives it), the
+    provider's usage as Home Assistant's trace of the conversation has it, the watched entities' attributes after, the
+    turn's call log (each action it set off, a script's own among them, as recorded at home: recorder.Actions), and the
+    home once everything the turn set off has run or until came (snapshot): its changes, commands and calls beyond the
+    home (outside), and what of it wasn't simulated (unemulated), the turn's own; and what caused the changes so far
+    (caused: simulation.causes)."""
     from homeassistant.components import conversation
     from homeassistant.core import Context
     from homeassistant.helpers import chat_session
     sandbox = hass.data[SANDBOX_KEY]
     marks, traced = {k: len(getattr(sandbox, k)) for k in MARKED}, _traces(hass)
-    sandbox.requests.add(context["id"])
+    asked = sandbox.asked
     sandbox.actions.watch(None, context["id"], actions := [])  # As a recording keeps them (DETAILS P8.2.10).
     with chat_session.async_get_chat_session(  # Its owner: whoever says the turn (async_converse).
             hass, sandbox.conversations.get(conversation_id, conversation_id), context=None) as session, \
-            conversation.async_get_chat_log(hass, session) as chat_log, \
-            _tool_windows(hass, session.conversation_id, _epoch(until)):
+            _tool_windows(hass, session.conversation_id, _epoch(until)) as added:
         sandbox.conversations[conversation_id] = session.conversation_id
-        start = len(chat_log.content)
-        result = await conversation.async_converse(
-            hass, text, session.conversation_id, Context(**context), language=language, agent_id=agent_id,
-            device_id=device_id)
-        added = chat_log.content[start:]
-        if added and added[0].role == "user":
-            added = added[1:]
+        said = {"conversation_id": session.conversation_id, "context": Context(**context), "device_id": device_id,
+                "satellite_id": satellite_id}
+        if voice and not asked:
+            reply = await _heard(hass, text, {**voice, "conversation_engine": agent_id}, added, actions,
+                                 _epoch(until), **said, conversation_extra_system_prompt=extra_system_prompt)
+        else:
+            result = await conversation.async_converse(hass, text, language=language, agent_id=agent_id, **said,
+                                                       extra_system_prompt=extra_system_prompt)
+            reply, sandbox.asked = result.response.as_dict(), asked and result.continue_conversation
     usage = [stats for i, trace in _traces(hass).items() if i not in traced for stats in reported(trace)]
     found = await snapshot(hass, watch, until)
-    return {"content": plain([c.as_dict() for c in added]), "reply": plain(result.response.as_dict()),
-            "usage": usage, "attributes": plain(found["attributes"]),
+    # Its requests: its own, and a sentence's automations', which run under contexts of their own.
+    sandbox.requests |= {context["id"], *(a["context"]["id"] for a in actions if not a["context"]["parent_id"])}
+    return {"content": added, "reply": plain(reply), "usage": usage, "attributes": plain(found["attributes"]),
             **{k: plain(found[k][marks[k]:]) for k in marks if k != "unsimulated"},
             "actions": [{k: v for k, v in a.items() if k != "context"} for a in actions],  # Its ids differ each run.
             "caused": causes(sandbox.changes, sandbox.requests),  # What moved between turns can act in a later one.
             "unemulated": found["unsimulated"][marks["unsimulated"]:], "home": moved(sandbox.moment, home_now(hass))}
+
+
+async def _heard(hass, text, voice, added, actions, cap, **said):
+    """Words said to a voice assistant (voice: its settings), by Home Assistant's public way in for voice devices, from
+    speech to answer, the speech engine a stand-in that hears the words (standin.EAR): the answer's response. Until its
+    AI is asked, what's done is Home Assistant's own answer: its waits pass at once (never past cap), and each call a
+    sentence's automation makes, in a context of its own, goes in the turn's call log (actions). A run Home Assistant
+    ended in an error has no answer: the words it left in the chat log (added) say why, where it did."""
+    from homeassistant.components import assist_pipeline, conversation, stt
+    if voice["prefer_local_intents"]:
+        language = voice["conversation_language"]
+        try:
+            await conversation.async_prepare_intents(hass, voice["stt_language"] if language == MATCH_ALL else language)
+        except Exception as err:  # noqa: BLE001 - whatever is wrong with the home's own sentences.
+            _LOGGER.warning("Home Assistant can't load its own commands, so the AI answers: %s", err)
+            voice = {**voice, "prefer_local_intents": False}
+    sandbox, ran = hass.data[SANDBOX_KEY], {}
+    sandbox.words = text
+    ours = assist_pipeline.async_get_pipeline(hass)  # The sandbox's one, set up as the one that heard the words.
+    await assist_pipeline.async_update_pipeline(hass, ours, stt_engine=standin.EAR, **voice)
+
+    async def silence():
+        yield b""
+
+    @callback
+    def ai_asked(_):  # Its entity's state says when.
+        sandbox.actions.settled(None)
+        window.__exit__()
+    sandbox.actions.asked(None, actions)
+    unsubscribe = async_track_state_change_event(hass, voice["conversation_engine"], ai_asked)
+    try:
+        with clock.Window(hass.loop, cap) as window:
+            await assist_pipeline.async_pipeline_from_audio_stream(
+                hass, event_callback=lambda event: ran.update({event.type: event.data}), pipeline_id=ours.id,
+                stt_metadata=stt.SpeechMetadata(
+                    language=voice["stt_language"], format=stt.AudioFormats.WAV, codec=stt.AudioCodecs.PCM,
+                    bit_rate=stt.AudioBitRates.BITRATE_16, sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+                    channel=stt.AudioChannels.CHANNEL_MONO),
+                stt_stream=silence(), audio_settings=assist_pipeline.AudioSettings(is_vad_enabled=False),
+                end_stage=assist_pipeline.PipelineStage.INTENT, **said)
+    finally:
+        unsubscribe()
+        sandbox.actions.settled(None)
+    if error := ran.get(assist_pipeline.PipelineEventType.ERROR):
+        raise HomeAssistantError((added[-1].get("content") if added else None) or error["message"])
+    return ran[assist_pipeline.PipelineEventType.INTENT_END]["intent_output"]["response"]
 
 
 def _traces(hass):
@@ -918,7 +975,8 @@ async def carry(hass, conversation_id, llm_context, steps):
     conversation, as Home Assistant keeps a conversation's history, through its public conversation API: each turn's
     words, then the baseline's replies, tool calls and their results, which no tool runs again. steps: the
     baseline's, each {input, output: what Assist added, as run_turn gives it}. The assistant builds its own prompt and
-    tools at the branch turn, as at a conversation's first."""
+    tools at the branch turn, as at a conversation's first. A last reply that asks something has Home Assistant send
+    the next turn to the AI, whatever would answer it otherwise (run_turn)."""
     from homeassistant.components import conversation
     from homeassistant.helpers import chat_session, llm
     sandbox, context = hass.data[SANDBOX_KEY], llm_context
@@ -950,6 +1008,7 @@ async def carry(hass, conversation_id, llm_context, steps):
                         agent_id=item["agent_id"], tool_call_id=item["tool_call_id"], tool_name=item["tool_name"],
                         result=results[item["tool_call_id"]]))
         await chat_log.async_provide_llm_data(context)  # No API: the assistant's own comes at the branch turn.
+        sandbox.asked = chat_log.continue_conversation
 
 
 def _tool_result(item):

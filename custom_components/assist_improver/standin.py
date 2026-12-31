@@ -34,6 +34,7 @@ from .happened import tts_message
 from .serialization import plain
 
 STANDIN = "assist_improver_standin"
+EAR = "stt.assist_improver_ear"  # The speech engine a sandbox's voice assistant hears by (ear).
 TARGETS = (ATTR_ENTITY_ID, ATTR_DEVICE_ID, ATTR_AREA_ID, ATTR_FLOOR_ID, ATTR_LABEL_ID)  # A call's target, not its data.
 # What a device that reports its movement shows on its way to each end, as Home Assistant's covers, valves and locks
 # report it (DETAILS P6.2.7).
@@ -135,7 +136,32 @@ def platform(domain):
 
 
 def stand_in(hass, sandbox, domain, entity_id, entry):
+    if entity_id == EAR:
+        return ear(sandbox)
     return _class(domain)(hass, sandbox, domain, entity_id, entry, sandbox.home["states"][entity_id])
+
+
+def ear(sandbox):
+    """The speech engine a sandbox's voice assistant hears by: whatever the sound, it hears the words of the turn being
+    said (sandbox.run_turn). It isn't the home's, so it has no state, no registry entry and no device."""
+    from homeassistant.components import stt
+
+    class Ear(stt.SpeechToTextEntity):
+        entity_id = EAR
+        supported_languages = supported_formats = supported_codecs = supported_bit_rates = ()
+        supported_sample_rates = supported_channels = ()
+
+        def check_metadata(self, metadata):
+            return True
+
+        async def async_process_audio_stream(self, metadata, stream):
+            async for _ in stream:
+                pass
+            return stt.SpeechResult(sandbox.words, stt.SpeechResultState.SUCCESS)
+
+        def _async_write_ha_state(self):  # Where Home Assistant has an integration say what it writes.
+            pass
+    return Ear()
 
 
 @functools.cache

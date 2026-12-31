@@ -503,10 +503,11 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     device's stand-in, or Home Assistant itself as a scene sets a state (a helper's value, an automation on or off);
     what a scene can't set (the sun, a script running) goes on as the sandbox runs it. The original assistant's own
     changes are left out. (MILESTONE-6.md)
-  - **P6.2.9 Delays settle at once.** A script's delay runs its course, as it would at home, but in no time: while a
-    turn's tool calls run and its result settles, the clock moves straight on to each next timer, never past the next
-    recorded turn's time (after the last turn, the conversation's end). Otherwise it runs at real speed. (Kai,
-    2026-10-23: "it's reproducing the actual behavior as a simulation should"; Kai, 2026-11-05: "time travel")
+  - **P6.2.9 Delays settle at once.** A script's delay runs its course, as it would at home, but in no time: while
+    Home Assistant itself answers, a turn's tool calls run and its result settles, the clock moves straight on to each
+    next timer, never past the next recorded turn's time (after the last turn, the conversation's end). Otherwise it
+    runs at real speed. (Kai, 2026-10-23: "it's reproducing the actual behavior as a simulation should"; Kai,
+    2026-11-05: "time travel")
   - **P6.2.10 No hindsight.** Later corrections, and outcomes reported afterwards, never enter the replayed
     assistant's starting context. (PRODUCT-SPEC.md, 2026-10-21; MILESTONE-2.md)
   - **P6.2.11** A replay keeps its own replies and the provider's own history between the recorded user turns,
@@ -520,6 +521,18 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     reported "not simulated", a limit of the test, never a made-up success. (PRODUCT-SPEC.md, 2026-10-21; INSTALL.md)
   - **P6.2.14** A recording without the request's identity (its user and context) can't be replayed. (INSTALL.md;
     MILESTONE-6.md)
+  - **P6.2.15 Said to the voice assistant, whole.** A turn that came through a voice assistant is said to it again: the
+    recorded words, device, satellite and language, by Home Assistant's own way in for voice devices, to the voice
+    assistant as it's set up today (as recorded, if it's gone), its AI the one that answered. Home Assistant decides
+    who answers: a sentence an automation listens for, its own commands where the voice assistant tries them first, or
+    the AI. So a test shows a change that has Home Assistant answer in the AI's place, or stop. A turn the recording
+    names no voice assistant for (an action's, an older recording's) is said to its AI.
+    - **P6.2.15.1** After an AI's reply that asks something, the next turn goes to the AI, as at home, across a test's
+      branch too (P6.2).
+    - **P6.2.15.2** A test whose turns before the branch include an answer of Home Assistant's own starts at the first
+      turn instead: what "it" is to its commands isn't in the history a branch is given.
+    - **P6.2.15.3** Sentence files Home Assistant can't load stop all its own commands at home. In a replay the
+      automations' sentences and the AI answer then, so the conversation can still be tested.
   - **P6.2.17** A condensed recording is never replayed or used to seed a sandbox. (fixture-test/SPEC.md, 2026-10-25)
   - **P6.2.18** A replay is never recorded as a household conversation, and never sets the improver off.
     (HANDOFF.md; FEASIBILITY.md)
@@ -598,10 +611,11 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
 - **P6.7 No resampling.** A test is never repeated in the hope of a better result; only a baseline gets its tries
   (P6.6.5). A different plan (a change in how replays are judged, or the baseline it branches from) is a different
   test. (DESIGN.md; INSTALL.md; MILESTONE-6.md; Kai, 2026-11-05)
-  - **P6.7.1** Each test plan carries the replay engine's version and a digest of the setup it runs on (P6.2.4),
-    leaving out the devices' states, when it was read and the names of what Assist can't see. A baseline settled under
-    an older plan or on another setup runs its tries again under the new one, keeping the old ones. The same plan is
-    never resampled, and a change already tried isn't run again under the same plan. (MILESTONE-6.md; Kai, 2026-11-05)
+  - **P6.7.1** Each test plan carries the replay engine's version and a digest of the setup it runs on (P6.2.4), the
+    home's voice assistants and its own sentences and intents (P11.8) included, leaving out the devices' states, when it
+    was read and the names of what Assist can't see. A baseline settled under an older plan or on another setup runs its
+    tries again under the new one, keeping the old ones. The same plan is never resampled, and a change already tried
+    isn't run again under the same plan. (MILESTONE-6.md; Kai, 2026-11-05)
 - **P6.8 What's tested.** Simulate replays a conversation only for a goal with trouble a fix can show it improves: one
   unmet, met with extra turns, with the household's feedback (P6.1.9), or with a side effect left (P6.1.10). A goal with
   none of these has nothing to fix, but is still re-judged in its conversation's replays. (fixture-test/SPEC.md;

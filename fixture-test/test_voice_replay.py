@@ -1,0 +1,342 @@
+"""A replayed turn is said to the household's voice assistant, whole, and Home Assistant decides who answers: a sentence
+an automation listens for, its own commands where the voice assistant tries them first, or the AI (DETAILS P6.2.15)."""
+
+import json
+from copy import deepcopy
+from types import SimpleNamespace
+
+import pytest
+from homeassistant.components import assist_pipeline, conversation
+from homeassistant.components.conversation.const import DATA_COMPONENT as AGENTS
+from homeassistant.core import Context
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.chat_session import async_get_chat_session
+
+from recordings import TARGET, at_home, before, bind_agent, heard, kept_home, moves, recorded_today
+from test_simulate import LATE, hass, recording, run, setup  # noqa: F401 - hass is a fixture.
+from test_worker import provider_process, real_worker  # noqa: F401 - fixtures.
+from voice_home import AI
+from custom_components.assist_improver import replay, simulate
+from custom_components.assist_improver.cases import recording_turns
+from custom_components.assist_improver.sandbox import Sandbox, home_now, run_turn, seed
+
+DESK, HALL, SPEAKER, SATELLITE = "light.desk", "light.hall", "speaker", "assist_satellite.speaker"
+VOICE = {"language": "en", "conversation_language": "en", "stt_language": "en", "prefer_local_intents": True}
+ALEX = {"name": "Alex", "is_admin": True, "group_ids": [], "refused": []}
+GOOD_NIGHT = {"id": "night", "alias": "Night", "triggers": [{"trigger": "conversation", "command": ["good night"]}],
+              "actions": [{"action": "light.turn_off", "target": {"entity_id": DESK}},
+                          {"delay": {"minutes": 30}}, {"action": "light.turn_on", "target": {"entity_id": HALL}},
+                          {"set_conversation_response": "Sleep well from {{ trigger.satellite_id }}."}]}
+
+
+def rooms():
+    """A desk lamp in the study and one in the hall; a speaker in the study whose satellite is set to the hall."""
+    lamp = lambda name, on: {"state": on, "attributes": {"friendly_name": name,  # noqa: E731
+                                                         "supported_color_modes": ["onoff"], "color_mode": "onoff"}}
+    return kept_home({
+        "states": {DESK: lamp("Desk lamp", "on"), HALL: lamp("Hall lamp", "off"),
+                   SATELLITE: {"state": "idle", "attributes": {"friendly_name": "Speaker"}}},
+        "entities": {DESK: {"area_id": "study"}, HALL: {"area_id": "hall"},
+                     SATELLITE: {"area_id": "hall", "device_id": SPEAKER}},
+        "areas": {"study": {"name": "Study"}, "hall": {"name": "Hall"}}, "exposure": {DESK: True, HALL: True},
+        "devices": {SPEAKER: {"name": "Speaker", "area_id": "study"}}, "automations": [GOOD_NIGHT]})
+
+
+class Listening(AI):
+    """An AI that keeps what it was asked, and asks back when asked to."""
+
+    def __init__(self):
+        self.asked = []
+
+    async def _async_handle_message(self, user_input, chat_log):
+        self.asked.append((user_input.text, user_input.device_id, user_input.satellite_id, user_input.language,
+                           user_input.extra_system_prompt, user_input.context.user_id))
+        reply = "Which one?" if "ask me" in user_input.text else "The AI's answer."
+        chat_log.async_add_assistant_content_without_tools(
+            conversation.AssistantContent(agent_id=self.entity_id, content=reply))
+        return conversation.async_get_result_from_chat_log(user_input, chat_log)
+
+
+async def talk(turns, *, typed=False, voice=None, home=None, setup=None):
+    """These words said one after another in a sandbox to its voice assistant (run_turn), or typed to it, as Home
+    Assistant's own text entry says them: who answered each and what, how the lamps are after, what the AI was asked,
+    and each turn as run_turn gives it."""
+    seeded, ai, found = home or rooms(), Listening(), []
+    sandbox = await Sandbox.start("UTC", seeded, setup)
+
+    async def add(h):
+        await h.data[AGENTS].async_add_entities([ai])
+
+    async def text(h, words, number, device=None, satellite=None, told=None):
+        ran, ours = {}, assist_pipeline.async_get_pipeline(h)
+        await assist_pipeline.async_update_pipeline(h, ours, conversation_engine=ai.entity_id, **(voice or VOICE))
+        with async_get_chat_session(h, "typed", context=None) as session:
+            await h.loop.settle(until=assist_pipeline.PipelineInput(
+                run=assist_pipeline.PipelineRun(
+                    h, context=Context(id=f"turn-{number}", user_id="alex"),
+                    pipeline=assist_pipeline.async_get_pipeline(h), start_stage=assist_pipeline.PipelineStage.INTENT,
+                    end_stage=assist_pipeline.PipelineStage.INTENT,
+                    event_callback=lambda e: ran.update({e.type: e.data})),
+                session=session, intent_input=words, device_id=device, satellite_id=satellite,
+                conversation_extra_system_prompt=told).execute(validate=True))  # The night's half hour, at once.
+            await h.async_block_till_done()
+            await h.loop.settle(until=h.async_block_till_done())
+            with conversation.async_get_chat_log(h, session) as log:
+                return {"by": log.content[-1].agent_id,
+                        "reply": ran[assist_pipeline.PipelineEventType.INTENT_END]["intent_output"]["response"]}
+
+    async def said(h, words, number, device=None, satellite=None, told=None):
+        turn = await run_turn(h, words, "said", {"id": f"turn-{number}", "user_id": "alex", "parent_id": None}, "en",
+                              ai.entity_id, device, satellite, told, voice or VOICE)
+        return {**turn, "by": turn["content"][-1]["agent_id"]}
+
+    async def lamps(h):
+        return h.states.get(DESK).state, h.states.get(HALL).state
+    try:
+        await sandbox.run(lambda h: seed(h, person=ALEX, automations=seeded["automations"]))
+        await sandbox.run(add)
+        for number, (words, *asked) in enumerate(turns):
+            turn = await sandbox.run(text if typed else said, words, number, *asked)
+            speech = turn["reply"]["speech"].get("plain", {}).get("speech")
+            found.append(SimpleNamespace(by=turn["by"], says=speech, lamps=await sandbox.run(lamps), turn=turn,
+                                         response={k: turn["reply"][k] for k in ("response_type", "data")}))
+        return found, ai.asked, sandbox
+    finally:
+        await sandbox.stop()
+
+
+SAID = [("turn on the hall lamp",), ("tell me a joke",), ("turn off the lights", SPEAKER),
+        ("good night", SPEAKER, SATELLITE), ("turn on the lights", SPEAKER, SATELLITE),
+        ("ask me something", SPEAKER, SATELLITE, "Be brief."), ("good night",), ("turn on the desk lamp",),
+        ("open the garage door",)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefer_local", [True, False])
+async def test_words_said_to_the_voice_assistant_get_what_home_assistants_own_text_entry_gives_them(
+        hass, effect_guards, prefer_local):  # noqa: F811
+    """Who answers, the words, what the lamps do and what the AI is asked (the device, the satellite, the language, what
+    it's told besides, whose request it is): all as Home Assistant's own text entry has them, whether the voice
+    assistant tries Home Assistant's commands first or not. After an AI's question, the next words go to the AI."""
+    voice = {**VOICE, "prefer_local_intents": prefer_local}
+    said, asked, sandbox = await talk(SAID, voice=voice)
+    typed, theirs, _ = await talk(SAID, typed=True, voice=voice)
+    assert [(t.by, t.says, t.response, t.lamps) for t in said] == [(t.by, t.says, t.response, t.lamps) for t in typed]
+    assert asked == theirs and sandbox.unsimulated == [] and effect_guards == []
+    own = conversation.HOME_ASSISTANT_AGENT if prefer_local else "conversation.stand_in"
+    assert [t.by for t in said] == [own, "conversation.stand_in", own, "sentence_trigger", own, "conversation.stand_in",
+                                    "conversation.stand_in", own, "conversation.stand_in"]
+    if prefer_local:  # The device's room, the study; then its satellite's own, the hall.
+        assert said[1].lamps == ("on", "on") and said[2].lamps == ("off", "on") and said[4].lamps == ("off", "on")
+    assert said[3].says == f"Sleep well from {SATELLITE}."
+    assert ("ask me something", SPEAKER, SATELLITE, "en", "Be brief.", "alex") in asked
+
+
+@pytest.mark.asyncio
+async def test_a_sentences_automation_is_its_turns_doing_steps_after_a_delay_among_them(
+        hass, effect_guards):  # noqa: F811
+    """An automation a sentence sets off runs under a context of its own: its calls are in the turn's call log and what
+    they changed is the turn's request's doing (caused)."""
+    [night], _, _ = await talk([("good night",)])
+    turn = night.turn
+    assert [a["action"] for a in turn["actions"]] == ["light.turn_off", "light.turn_on"]
+    assert {c["entity_id"]: turn["caused"].get(c["new"]["context"]["id"]) for c in turn["changes"]
+            if c["entity_id"].startswith("light.")} == {DESK: 0, HALL: 0}
+    assert turn["usage"] == [] and effect_guards == []
+
+
+@pytest.mark.asyncio
+async def test_what_the_voice_assistant_hears_by_is_nowhere_in_the_home(hass, effect_guards):  # noqa: F811
+    """The speech engine that hears the words has no state, registry entry or device: never a change, in the home, or
+    there for Assist."""
+    from homeassistant.components import stt
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
+    from custom_components.assist_improver.standin import EAR
+    sandbox = await Sandbox.start("UTC", rooms())
+
+    async def after(h):
+        await h.data[AGENTS].async_add_entities([ai := Listening()])
+        changed = []
+        h.bus.async_listen("state_changed", lambda e: changed.append(e.data["entity_id"]))
+        was = home_now(h)
+        await run_turn(h, "tell me a joke", "said", {"id": "turn", "user_id": None, "parent_id": None}, "en",
+                       ai.entity_id, voice=VOICE)
+        await h.async_block_till_done()
+        assert stt.async_get_speech_to_text_entity(h, EAR) is not None
+        return ({e for e in home_now(h)} ^ {*was}, h.states.async_entity_ids("stt"), changed,
+                {e.entity_id for e in er.async_get(h).entities.values()}, {d.name for d in dr.async_get(h).devices})
+    try:
+        await sandbox.run(seed)
+        moved, engines, changed, registered, devices = await sandbox.run(after)
+    finally:
+        await sandbox.stop()
+    assert moved == set() and engines == [] and devices == {"Speaker", "Sun"} and EAR not in {*changed, *registered}
+    assert effect_guards == []
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_ends_in_an_error_says_why(hass, effect_guards, monkeypatch):  # noqa: F811
+    """What Home Assistant's own voice run gives up on is the machinery's fault, with its reason."""
+    async def broken(self, user_input, chat_log):
+        raise ValueError("The provider's integration broke")
+    monkeypatch.setattr(Listening, "_async_handle_message", broken)
+    with pytest.raises(HomeAssistantError, match="The provider's integration broke"):
+        await talk([("tell me a joke",)])
+
+
+@pytest.mark.asyncio
+async def test_what_a_home_taught_home_assistants_commands_works_in_the_sandbox_beside_what_it_got_wrong(
+        hass, effect_guards):  # noqa: F811
+    """Its custom sentence files, and the sentences and intents of its configuration.yaml. A file that holds no
+    sentences, or YAML Home Assistant refuses, is left out, as at home; one that stops all its commands there leaves
+    what's said to the automations and the AI, and the home can still be tested."""
+    helpers = {"conversation": {"yaml": {"conversation": {"intents": {"HassTurnOn": ["ignite [the] {name}"],
+                                                                      "Quiet": ["hush now"]}}}},
+               "intent_script": {"yaml": {"intent_script": {"Quiet": {"speech": {"text": "Hushed."}, "action": [
+                   {"action": "light.turn_off", "target": {"entity_id": HALL}}]}}}}}
+    setup = {"helpers": helpers, "sentences": {
+        "en/deep/kill.yaml": "language: en\nintents:\n  HassTurnOff:\n    data:\n      - sentences: ['kill {name}']\n",
+        "en/list.yaml": "- not\n- sentences\n"}}
+    found, asked, sandbox = await talk([("kill desk lamp",), ("ignite the hall lamp",), ("hush now",)], setup=setup)
+    assert [t.lamps for t in found] == [("off", "off"), ("off", "on"), ("off", "off")] and asked == []
+    assert found[2].says == "Hushed."
+    for file, heard_in in (("intents: [\n  - {", "en"), ("language: en\nintents:\n", "*")):  # No YAML; no intents.
+        found, asked, sandbox = await talk([("turn on the hall lamp",), ("good night",)], setup={"sentences": {
+            "en/broken.yaml": file}}, voice={**VOICE, "conversation_language": heard_in})
+        assert [t.by for t in found] == ["conversation.stand_in", "sentence_trigger"] and len(asked) == 1
+        assert any("can't load its own commands" in line for line in sandbox.log)
+    broken = {"conversation": {"yaml": {"conversation": ["not", "sentences"]}},
+              "intent_script": {"yaml": {"intent_script": {"Quiet": {"speech": 5}}}}}
+    found, _, sandbox = await talk([("turn on the hall lamp",)], setup={"helpers": broken})
+    assert found[0].by == conversation.HOME_ASSISTANT_AGENT and found[0].lamps == ("on", "on")
+    assert sum("Invalid config for" in line for line in sandbox.log) == 2 and effect_guards == []
+
+
+PRESS = {"id": "press", "alias": "Press", "actions": [
+    {"action": "switch.turn_off", "target": {"entity_id": TARGET}},
+    {"action": "switch.turn_on", "target": {"entity_id": TARGET}}, {"set_conversation_response": "Pressed."}],
+    "triggers": [{"trigger": "conversation", "command": ["toggle the fixture relay", "again off then on"]}]}
+
+
+@pytest.mark.asyncio
+async def test_a_sentences_automation_a_change_adds_answers_in_the_ais_place(
+        hass, monkeypatch, effect_guards):  # noqa: F811
+    """Said to the voice assistant that heard them, the words go to the new automation, whatever its AI would do: the
+    test with the change says them with no model call, and its goals are met by what the automation did. The provider's
+    usage is each AI turn's, as Home Assistant's trace has it."""
+    record = heard(recording())
+    _, client, runtime = await setup(hass, monkeypatch, record)
+    client.blocks = before(record)
+    test = await run(hass, runtime, hypothesis={"title": "Press by a sentence", "changes": [
+        {"kind": "automation", "id": "press", "config": PRESS}]})
+    assert not client.blocks and test["validated"] and effect_guards == []
+    without, with_change = (runtime.replays.items[test[k]["plan"]] for k in ("before", "after"))
+    assert with_change["said"] == [1, 4] and [r["assistant"] for r in test["after"]["replies"]] == ["Pressed."] * 2
+    for step in with_change["steps"]:
+        assert step["output"][-1]["agent_id"] == "sentence_trigger" and step["external_calls"] == []
+        assert [(m["old"], m["new"]) for m in moves(step["changes"])] == [("on", "off"), ("off", "on")]
+        assert {c["by"] for c in step["changes"] if c["entity_id"] == TARGET} == {"assistant"}
+    assert len(without["usage"]["events"]) == len(client.requests) and with_change["usage"]["events"] == []
+
+
+def said_at(record, turn, words):
+    """The recording with these words said at a turn in place of its own."""
+    was = record["turns"][turn - 1]["user"]["content"]
+    for message in [*record["chat_log"]["content"], *(m for t in record["turns"] for m in (
+            t["user"], *(m for p in t["preparations"] for m in p["content"])))]:
+        if message.get("content") == was:
+            message["content"] = words
+
+
+WORKSHOP = {"title": "Call it the workshop relay", "changes": [
+    {"kind": "registry", "entity_id": TARGET, "aliases": ["Workshop relay"]}]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefer_local, asks, by_ai", [(True, "", False), (False, "", True), (True, "?", True)])
+async def test_an_alias_lets_home_assistant_answer_where_it_tries_first_unless_the_ai_just_asked(
+        hass, monkeypatch, effect_guards, prefer_local, asks, by_ai):  # noqa: F811
+    """A test branches at turn 3, whose words name the relay by the alias the change gives it, as turn 4's do: Home
+    Assistant's own commands answer where the voice assistant tries those first, and the AI where it doesn't, and where
+    its last reply asked something: the baseline's (carry), then its own."""
+    record = heard(recording(), prefer_local_intents=prefer_local)
+    said_at(record, 3, "Turn off the workshop relay")
+    said_at(record, 4, "Turn on the workshop relay")
+    _, client, runtime = await setup(hass, monkeypatch, record)
+    went, off = before(record), [[{"type": "tool_use", "id": "off", "name": "intent__HassTurnOff", "input": {
+        "name": "Workshop relay", "domain": ["switch"]}}], [{"type": "text", "text": f"Off.{asks}"}]]
+    went[2] = [{"type": "text", "text": f"Generated response 2.{asks}"}]
+    client.blocks = went + (off + before(record)[-2:]) * by_ai
+    test = await run(hass, runtime, LATE, WORKSHOP)
+    after = runtime.replays.items[test["after"]["plan"]]
+    assert after["plan"]["branch"] == 3 and not client.blocks and effect_guards == []
+    assert [s["output"][-1]["agent_id"] for s in after["steps"][2:]] == [
+        "conversation.fixture" if by_ai else conversation.HOME_ASSISTANT_AGENT] * 2
+    assert test["after"]["goals"]["3:2"] == "met"
+
+
+@pytest.mark.asyncio
+async def test_a_test_starts_over_where_home_assistant_answered_a_turn_before_its_branch(
+        hass, monkeypatch, effect_guards):  # noqa: F811
+    """Today the voice assistant tries Home Assistant's own commands first, so one answers turn 1, as the AI did in the
+    conversation. What "it" is to those isn't in the history a branch is given: the test starts at turn 1, not 3."""
+    record = heard(recording())
+    said_at(record, 1, "Turn off the fixture relay")
+    _, client, runtime = await setup(hass, monkeypatch, record)
+    setup_now = replay.setup_now
+
+    async def today(hass):
+        found = await setup_now(hass)
+        return {**found, "voices": {"voice": {**found["voices"]["voice"], "prefer_local_intents": True}}}
+    monkeypatch.setattr(replay, "setup_now", today)
+    went = before(record)[2:]
+    client.blocks = went + went
+    test = await run(hass, runtime, LATE, WORKSHOP)
+    without, with_change = (runtime.replays.items[test[k]["plan"]] for k in ("before", "after"))
+    assert without["steps"][0]["output"][-1]["agent_id"] == conversation.HOME_ASSISTANT_AGENT
+    assert without["steps"][0]["matched"] and with_change["plan"]["branch"] == 1 and effect_guards == []
+
+
+@pytest.mark.asyncio
+async def test_a_worker_says_each_turn_where_the_recording_says_it_was_said(
+        hass, provider_process, monkeypatch):  # noqa: F811
+    """Through the replay worker's process: the AI's turn with its usage; one a sentence's automation of the home
+    answers, which knows the device and the satellite that heard it; one no voice assistant heard, which goes to its AI,
+    whatever an automation listens for; and one the home taught Home Assistant's own commands in a file."""
+    record = heard(recording(), prefer_local_intents=True)
+    for turn in record["turns"]:
+        turn["heard_by"]["satellite_id"] = SATELLITE
+        turn["prepared"]["extra_system_prompt"] = "The speaker asked first."
+    del record["turns"][2]["pipeline"], record["turns"][2]["heard_by"]
+    agent, client = await bind_agent(hass, record)
+    at_home(monkeypatch, record, automations=[{
+        "id": "said", "alias": "Said", "triggers": [{"trigger": "conversation", "command": [
+            "use the press script", "turn it back on"]}],
+        "actions": [{"set_conversation_response": "{{ trigger.device_id }}, {{ trigger.satellite_id }}"}]}])
+    client.blocks = [[{"type": "text", "text": "Hello."}], [{"type": "text", "text": "It's on."}]]
+    turns = recording_turns(record)
+    today = {**await replay.today(hass, agent.entity_id), "sentences": {"en/press.yaml": (
+        "language: en\nintents:\n  HassTurnOff:\n    data:\n      - sentences: [again off then on]\n"
+        "        slots: {name: Fixture relay}\n")}}
+    at = replay.SandboxHome(hass, record, turns[0], "fixture-voice", today)
+    try:
+        ai = await at.load_assistant()
+        found = [await at.turn(turn, ai, at.id) for turn in turns]
+    finally:
+        await at.stop()
+    assert [(t["content"][-1]["agent_id"], t["content"][-1]["content"]) for t in found] == [
+        (ai, "Hello."), ("sentence_trigger", f"fixture-phone, {SATELLITE}"), (ai, "It's on."),
+        (conversation.HOME_ASSISTANT_AGENT, "Turned off the switch")]
+    assert [len(t["usage"]) for t in found] == [1, 0, 1, 0]
+    assert ["The speaker asked first." in json.dumps(r["system"]) for r in client.requests] == [True, True]
+
+
+def test_a_kept_baseline_is_made_again_when_what_home_assistant_answers_by_changes():
+    """The setup a plan names (DETAILS P6.7.1) has the home's voice assistants, its custom sentences, and the sentences
+    and intents of its configuration.yaml."""
+    today = recorded_today(heard(recording()))
+    plan = simulate.setup_digest(today)
+    changed = [{"voices": {"voice": {**today["voices"]["voice"], "prefer_local_intents": True}}},
+               {"voices": {}}, {"sentences": {"en/kill.yaml": "language: en"}},
+               {"helpers": {"conversation": {"yaml": {"conversation": {"intents": {"Quiet": ["hush now"]}}}}}}]
+    assert len({plan, *(simulate.setup_digest({**deepcopy(today), **c}) for c in changed)}) == 5

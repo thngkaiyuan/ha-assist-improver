@@ -294,3 +294,15 @@ async def test_todays_setup_has_what_the_home_taught_home_assistants_own_command
     assert found["sentences"] == {"en/odd.yaml": "intents: [\ufffd"}
     assert [found["helpers"][k]["yaml"] for k in ("conversation", "intent_script")] == [
         {"conversation": {"intents": {"Quiet": ["hush now"]}}}, {"intent_script": quiet}]
+
+
+@pytest.mark.asyncio
+async def test_todays_setup_has_who_answers_each_voice_assistant_and_in_what_language(home):
+    """One that hears any language does so in its speech's, by Home Assistant's own rule: with none set for hearing, the
+    one it speaks, else the voice assistant's."""
+    ours = assist_pipeline.async_get_pipeline(home.hass)
+    for hears, speaks, language in (("nl-BE", "de", "nl-BE"), (None, "de", "de"), (None, None, "en")):
+        await assist_pipeline.async_update_pipeline(home.hass, ours, conversation_language="*", stt_language=hears,
+                                                    tts_language=speaks)
+        assert (await replay.setup_now(home.hass))["voices"] == {ours.id: {
+            "language": "en", "conversation_language": "*", "stt_language": language, "prefer_local_intents": True}}
