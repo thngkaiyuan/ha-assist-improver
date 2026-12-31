@@ -50,8 +50,9 @@ THREAD_NAME = "assist-improver-sandbox"
 EXECUTOR_WORKERS = 64  # Threads for Home Assistant's blocking jobs, as its own loop has.
 TEARDOWN_TIMEOUT = 5  # Seconds the tasks left when a sandbox ends get to finish cancelling, as Home Assistant gives them.
 SANDBOX_LOG_LIMIT = 200
-# Real seconds the gap before a recorded turn may take (advance): well inside a worker call's limit, and far more than
-# a gap's waits need while they pass at once (an automation's whole week of runs every 30 s takes about 9).
+# Real seconds the gap before a recorded turn may take (advance), or a script or call that code checks
+# (evidence._finished): well inside a worker call's limit, and far more than their waits need while they pass at once
+# (an automation's whole week of runs every 30 s takes about 9).
 GAP_SECONDS = 30
 # Integrations a sandbox sets up for real (DETAILS P11.8), besides homeassistant, intent and llm (start), the storage
 # and YAML helpers the home has (setup_now's), the domains of the stand-ins' entities, and the improver for its
@@ -952,9 +953,9 @@ async def call_tool(hass, api, tool_input):
 async def observe(hass, source, moves=()):
     """Move on to the next recorded turn: its time (advance), and what others in the home moved since, on top of what
     the replay did itself. moves: each skipped turn's then this one's, in order (simulation.moved_by_others). What the
-    moves set off is waited for, as others' doing too. A device's stand-in takes its move itself
-    (standin.StandIn.hold), what another integration here holds takes it through Home Assistant (_reproduce), and a
-    state nothing holds is set as it moved."""
+    moves set off is others' doing too, done here but for its waits: those, like a script's still waiting, go on into
+    the turn, as at home. A device's stand-in takes its move itself (standin.StandIn.hold), what another integration
+    here holds takes it through Home Assistant (_reproduce), and a state nothing holds is set as it moved."""
     from homeassistant.core import State
     await _move_timers(hass, moves)
     await advance(hass, source.get("at"))
@@ -976,7 +977,7 @@ async def observe(hass, source, moves=()):
                 else:
                     held.append(State(entity_id, state, attributes | move["attributes"]))
             await _reproduce(hass, held)
-        await hass.async_block_till_done()
+        await hass.loop.settle(hass.loop.clock.now(), until=hass.async_block_till_done())
     finally:
         sandbox.observing = False
 
