@@ -326,7 +326,9 @@ CHECKS = {
         [(2, COSY[0], [AI, "hall"], [SENTENCE, "porch"])]),
     "a sentence no longer listened for": Check(
         [("where am I", "Study", SENTENCE, "At home.", [])], [{"kind": "automation", "id": "Finder", "on": False}],
-        [(1, "where am I", [SENTENCE], [AI])], automations=(listens("Finder", "where am I", says("At home.")),)),
+        [(1, "where am I", [SENTENCE], [AI])], automations=({
+            "id": "Finder", "alias": "Finder", "action": [says("At home.")],  # As before 2024.10.
+            "trigger": {"triggers": [{"platform": "conversation", "command": "where am I"}]}},)),
     "a lamp's name in a request that comes out the same": Check(
         [DESK, COSY], [of("desk", aliases=["big lamp"]), of("hall", aliases=["small lamp"])]),
     "a question the AI is left": Check(
@@ -335,7 +337,7 @@ CHECKS = {
         [("make it cosy", "Study", AI, "Which lamp?", []), ANGLEPOISE], [of("desk", aliases=["anglepoise"])]),
     "an automation no words start": Check(
         [DESK, COSY], [sentence({"id": "Dusk", "alias": "Dusk", "triggers": [{"trigger": "time", "at": "18:00:00"}],
-                                 "actions": [lamp("on", "porch")]})], checked=0),
+                                 "actions": [lamp("on", "porch"), {"event": "conversation"}]})], checked=0),
     "a voice assistant that asks only its AI": Check(
         [ANGLEPOISE, COSY], [of("desk", aliases=["anglepoise"]), of("hall", expose=False)],
         [(1, CALL, ["hall"], ["failed"]), (2, CALL, ["hall"], ["failed"])], home=ai_only),

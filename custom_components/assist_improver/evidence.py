@@ -280,7 +280,8 @@ class Evidence:
             # A sentence a changed automation listens for, or did, can take any request, whatever that names.
             ids = {str(c.get("id")) for c in changes if c.get("kind") == "automation"}
             automations = [*(setup.get("automations") or {}).values(), *(self.today["home"].get("automations") or [])]
-            listens = '"conversation"' in json.dumps([a for a in automations if str(a.get("id")) in ids])
+            triggers = json.dumps([a.get("triggers", a.get("trigger")) for a in automations if str(a.get("id")) in ids])
+            listens = '"trigger": "conversation"' in triggers or '"platform": "conversation"' in triggers
             affected = {s for s in replayable if listens or applies(self.sessions.briefs[s], fp)}
             signals = await self.resolution_signals(setup, alike([self.sessions.briefs[s] for s in affected]))
             if replayable - affected:
