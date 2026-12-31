@@ -10,6 +10,7 @@ from .cases import digest
 from .hypotheses.goals import HOME_COULDNT
 from .hypotheses.schema import _HYPOTHESIS, verdict
 from .hypotheses.tools import StampTool
+from .measures import newly_met
 from .simulate import Untestable
 
 
@@ -24,11 +25,11 @@ def of(reviews, tests, hypothesis):
 
 
 def result(test):
-    """What the proposer reads of a test: whether it validated, the measures it made better, the goals met without
-    the change that weren't with it, each root goal both ways (a question still unanswered with the change, with
-    why), the side effects left both ways, what's still open with the change (each sub-goal unmet, with why) and what
-    couldn't be told (an objection or a question set aside: the replay without the change didn't show the trouble
-    again)."""
+    """What the proposer reads of a test: whether it validated, the measures it made better, the goals newly met with
+    the change and those met without it that weren't with it (sub-goals too, such as a part asked for at once), each
+    root goal both ways (a question still unanswered with the change, with why), the side effects left both ways,
+    what's still open with the change (each sub-goal unmet, with why) and what couldn't be told (an objection or a
+    question set aside: the replay without the change didn't show the trouble again)."""
     before, after, judged = test["before"], test["after"], test["judged"]
     conduct, facts = after.get("conduct") or {}, after.get("facts") or {}
     return {"validated": test["validated"], "gains": list(test["gains"]),
@@ -37,6 +38,7 @@ def result(test):
                      if state == "unmet" and k in judged and judged[k]["root"] != k],
             "set_aside": [judged[k].get("quote") or judged[k]["summary"] for k, c in [*conduct.items(), *facts.items()]
                           if c.get("set_aside") and k in judged],
+            "newly_met": [judged[k]["summary"] for k in sorted(newly_met(after, before))],
             "lost": [judged[k]["summary"] for k, state in before["goals"].items()
                      if state == "met" and after["goals"].get(k) == "unmet"],
             "roots": [{"summary": judged[root]["summary"], "met_before": before["goals"].get(root) == "met",

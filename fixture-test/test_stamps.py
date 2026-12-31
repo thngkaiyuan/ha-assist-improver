@@ -380,6 +380,21 @@ def test_the_proposer_reads_that_the_home_couldnt_do_a_part_not_that_assist_miss
     assert [o["why"] for o in result(test)["open"]] == ["Assist didn't reach it"]
 
 
+@pytest.mark.parametrize("on, newly", [((), ["Lamp on", "Fan on"]), (("1:0",), ["Fan on"]), (("1:1",), ["Lamp on"]),
+                                       (("1:0", "1:1"), [])])
+def test_the_proposer_reads_which_of_what_was_asked_for_at_once_the_change_newly_got_done(on, newly):
+    """The lamp and the fan asked on at once, some on without the change, both with it. The root goal alone, the lamp's,
+    can read met both ways beside a gain in goals met."""
+    from custom_components.assist_improver.measures import gains
+    from custom_components.assist_improver.stamps import result
+    judged = {f"1:{n}": {"summary": f"{name} on", "root": "1:0", "kind": "state"} for n, name in enumerate(["Lamp", "Fan"])}
+    before, after = ({"goals": {k: "met" if k in met else "unmet" for k in judged}, "turns_per_root_goal": {"1:0": 1},
+                      "side_effects_left": []} for met in (on, judged))
+    found = result({"validated": bool(newly), "gains": gains(after, before), "judged": judged, "before": before,
+                    "after": after})
+    assert (found["newly_met"], found["gains"]) == (newly, ["goals met"] if newly else [])
+
+
 @pytest.mark.parametrize("validated", [[True, False], [False, True]])
 def test_simulates_stamp_is_the_latest_test_of_the_changes(validated):
     """P0.4: an idea holds Simulate's stamp when its changes validate. The same changes tested again on another setup
