@@ -60,10 +60,6 @@ def brief(view, recording_id):
         entities |= view.devices_touched()
     except (KeyError, IndexError, TypeError):
         pass
-    try:
-        replayable = bool(replayable_turns(view.recording))
-    except CaseError:
-        replayable = False
     used = ran_with(view.recording) or {}
     return {"recording_id": recording_id, "session": short(recording_id), "started": view.digest["started"],
             "turns": len(turns), "requests": [(t.get("user_says") or "").strip()[:300] for t in turns],
@@ -72,7 +68,7 @@ def brief(view, recording_id):
                                 if said[k]}),
             "words": sorted(words), "entities": sorted(entities), "domains": sorted(domains),
             "live_context": any(str(c["calls"]).endswith("GetLiveContext") for c in calls),
-            "replayable": replayable, "assistant": view.assistant is not None,
+            "replayable": bool(replayable_turns(view.recording)), "assistant": view.assistant is not None,
             # Which assistant it used (its config subentry), and its name then.
             "assistant_target": used.get("target"), "assistant_title": used.get("title"),
             "assist_tools": [t["name"] for t in view.digest.get("capabilities", {}).get("assist_tools", [])]}
@@ -194,7 +190,7 @@ class SessionSet:
         if views:
             self._loaded.update({short(a["recording_id"]): v for a, v in zip(analyses, views)})
             self.briefs = {short(a["recording_id"]): brief(v, a["recording_id"]) for a, v in zip(analyses, views)}
-            household = max(views, key=lambda v: (bool(_replayable(v)), v.digest["started"]))
+            household = max(views, key=lambda v: (bool(replayable_turns(v.recording)), v.digest["started"]))
             assistant = next((v for v in sorted(views, key=lambda v: v.digest["started"], reverse=True)
                               if v.assistant), None)
         else:
@@ -283,13 +279,6 @@ class SessionSet:
         found.sort(key=lambda f: f[0])  # ...within: sessions without open friction, then those with it.
         rows = [{**self.row(s), "touches": why} for _, _, s, why in found[:APPLIES_SHOWN]]
         return rows, len(found)
-
-
-def _replayable(view):
-    try:
-        return replayable_turns(view.recording)
-    except CaseError:
-        return []
 
 
 def _matching_devices(device, names):

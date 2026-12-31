@@ -148,16 +148,7 @@ class Window:
     the clock moves no further in this window."""
 
     def __init__(self, loop, cap=None, deadline=None):
-        self.loop, self.cap, self.deadline = loop, cap, deadline
-        self.settled = loop.create_future()
-
-    def __enter__(self):
-        self.loop.window = self
-        return self
-
-    def __exit__(self, *exc):
-        if self.loop.window is self:
-            self.loop.window = None
+        self.cap, self.deadline, self.settled = cap, deadline, loop.create_future()
 
 
 class _Selector(selectors.BaseSelector):
@@ -224,7 +215,8 @@ class Loop(asyncio.SelectorEventLoop):
     async def settle(self, cap=None, deadline=None, until=None):
         """Wait in a window (Window) for until (an awaitable: None, until it's settled): what it gave, else None once
         it settled first."""
-        with Window(self, cap, deadline) as window:
+        window = self.window = Window(self, cap, deadline)
+        try:
             if until is None:
                 return await window.settled
             task = asyncio.ensure_future(until)
@@ -233,3 +225,5 @@ class Loop(asyncio.SelectorEventLoop):
                 return task.result()
             task.cancel()
             return None
+        finally:
+            self.window = None

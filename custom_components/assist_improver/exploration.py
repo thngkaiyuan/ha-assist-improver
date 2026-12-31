@@ -358,8 +358,7 @@ class SessionView:
                        "tools": prepared.get("tools"),
                        "hosted_tools_called": sorted({s["calls"] for t in self.digest["turns"] for s in t["assistant"]
                                                       if s.get("provider_hosted")}),
-                       "pipeline": next((t["pipeline"] for t in self.recording.get("turns") or [] if t.get("pipeline")),
-                                        None)})
+                       "pipeline": next((t["pipeline"] for t in self.turns if t["pipeline"]), None)})
 
     def read_definition(self, entity_id):
         """A script's, automation's or scene's definition, as Home Assistant held it when this view's home was read

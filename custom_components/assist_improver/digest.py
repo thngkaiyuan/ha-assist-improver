@@ -14,7 +14,7 @@ import re
 from homeassistant.components.sensor import NON_NUMERIC_DEVICE_CLASSES
 from homeassistant.util import dt as dt_util
 
-from .cases import NOT_AI, CaseError, asked, hosted, recording_turns
+from .cases import NOT_AI, asked, hosted, recording_turns
 
 FORMAT = 1
 READINGS_SHOWN = 25  # Entities whose readings a view lists upfront, those with the most first; the rest are named.
@@ -287,24 +287,3 @@ def build_digest(recording):
         "readings": shown,  # Last: what devices reported on their own (kept).
         **({"more_entities_with_readings": more} if more else {}),
     }
-
-
-def label_coverage(digest, label):
-    """Entities and turns a label depends on that the digest lacks; empty means covered. A label's note (what the
-    conversation was sent in with) is its last turn: the analyzer gets it with the conversation, not in the digest."""
-    turns = {t["turn"] for t in digest["turns"]} | ({len(digest["turns"]) + 1} if label.get("note") else set())
-    present = {c["entity_id"] for c in digest["relevant_entities"]}
-    for cards in digest["capabilities"]["exposed_entities_by_area"].values():
-        present |= {c["entity_id"] for c in cards}
-    missing = []
-    for goal in label.get("goals", []) + label.get("optional_goals", []) + label.get("sub_goals", []):
-        if goal["turn"] not in turns:
-            missing.append(f"turn {goal['turn']}")
-        if goal.get("entity_id") and goal["entity_id"] not in present:
-            missing.append(goal["entity_id"])
-    for item in label.get("not_requests", []):
-        if item["turn"] not in turns:
-            missing.append(f"turn {item['turn']}")
-    if label.get("recording_id") != digest["recording_id"]:
-        raise CaseError("Label belongs to another recording")
-    return missing

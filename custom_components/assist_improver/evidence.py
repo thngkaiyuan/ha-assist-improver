@@ -209,12 +209,12 @@ class Evidence:
 
     def __init__(self, sessions, today):
         self.sessions, self.today = sessions, today
-        self._baselines, self._lock = {}, asyncio.Lock()
+        self._baselines = {}  # Session -> its replay_calls without a change.
 
-    def setup(self, hypothesis, session=None):
-        """A hypothesis's changes as a sandbox runs them, on today's setup and the instructions of the session's
-        assistant now (the household's newest session's by default)."""
-        view = self.sessions.views[session] if session else self.sessions.household
+    def setup(self, hypothesis):
+        """A hypothesis's changes as a sandbox runs them, on today's setup and the instructions now of the assistant of
+        the household's newest session."""
+        view = self.sessions.household
         turn = recording_turns(view.recording)[0]
         assistant = (ran_with(view.recording) or {}).get("target")
         record = self.sessions.assistants().get(assistant)
@@ -384,26 +384,21 @@ class Evidence:
 
         async def one(session):
             async with gate:
-                view = await self.sessions.load(session)
-                if view is None:
-                    return session, None, None, None
-                async with self._lock:
-                    cached = session in self._baselines
+                if (view := await self.sessions.load(session)) is None:
+                    return session, None, None, "it can't be read"
                 # A session HA couldn't replay is skipped, with why (a problem of the run's, unless it's one it
                 # can't replay); the others go on.
                 async with contained("propose", session, step="replay", expected=(CaseError,)) as attempt:
-                    if not cached:
-                        before = await replay_calls(view.recording, self.today)
-                        async with self._lock:
-                            self._baselines[session] = before
+                    if session not in self._baselines:
+                        self._baselines[session] = await replay_calls(view.recording, self.today)
                     after = await replay_calls(view.recording, self.today, setup)
                     return session, self._baselines[session], after, None
                 return session, None, None, attempt.error
         results = await asyncio.gather(*(one(s) for s in sorted(sessions)))
         changed, skipped, checked = [], [], 0
         for session, before, after, why in results:
-            if before is None or after is None:
-                skipped.append(f"{session}: {why or "it can't be read"}"[:200])
+            if before is None:
+                skipped.append(f"{session}: {why}"[:200])
                 continue
             checked += (conversations := sessions[session])
             for (turn, what, was), (_, _, now) in zip(before, after):

@@ -8,13 +8,34 @@ import pytest
 from conftest import private
 from recordings import make_recording, TARGET
 from custom_components.assist_improver.cases import CaseError
-from custom_components.assist_improver.digest import build_digest, label_coverage
+from custom_components.assist_improver.digest import build_digest
 
 
 def label_for(record, criteria_entity=TARGET):
     return {"recording_id": record["id"], "not_requests": [{"turn": 4, "what": "test utterance"}],
             "goals": [{"turn": 1, "summary": "Press", "kind": "sequence", "entity_id": criteria_entity,
                        "states": ["off", "on"]}]}
+
+
+def label_coverage(digest, label):
+    """Entities and turns a label depends on that the digest lacks; empty means covered. A label's note (what the
+    conversation was sent in with) is its last turn: the analyzer gets it with the conversation, not in the digest."""
+    turns = {t["turn"] for t in digest["turns"]} | ({len(digest["turns"]) + 1} if label.get("note") else set())
+    present = {c["entity_id"] for c in digest["relevant_entities"]}
+    for cards in digest["capabilities"]["exposed_entities_by_area"].values():
+        present |= {c["entity_id"] for c in cards}
+    missing = []
+    for goal in label.get("goals", []) + label.get("optional_goals", []) + label.get("sub_goals", []):
+        if goal["turn"] not in turns:
+            missing.append(f"turn {goal['turn']}")
+        if goal.get("entity_id") and goal["entity_id"] not in present:
+            missing.append(goal["entity_id"])
+    for item in label.get("not_requests", []):
+        if item["turn"] not in turns:
+            missing.append(f"turn {item['turn']}")
+    if label.get("recording_id") != digest["recording_id"]:
+        raise CaseError("Label belongs to another recording")
+    return missing
 
 
 def test_digest_keeps_conversation_actions_changes_and_capabilities():

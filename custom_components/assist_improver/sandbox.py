@@ -36,7 +36,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
 from . import clock, standin
-from .cases import HOME_ASSISTANT, CaseError, asked, is_ai
+from .cases import HOME_ASSISTANT, CaseError, _result, asked, is_ai
 from .const import DOMAIN
 from .digest import kept, requests_of
 from .happened import named
@@ -1002,9 +1002,9 @@ async def carry(hass, conversation_id, llm_context, steps):
 
 
 def _tool_result(item):
-    """A tool result as HA's chat log gives it (tool_result: before 2026.10), as Home Assistant's ToolResult."""
+    """A tool result as HA's chat log gives it, as Home Assistant's ToolResult."""
     from homeassistant.helpers import llm
-    found = item["result"] if "result" in item else {"data": item.get("tool_result")}
+    found = _result(item)
     return llm.ToolResult(data=found.get("data"), error=bool(found.get("error")))
 
 
