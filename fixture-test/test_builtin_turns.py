@@ -11,8 +11,10 @@ import pytest
 from homeassistant.components import assist_pipeline
 from homeassistant.components.assist_pipeline.pipeline import KEY_ASSIST_PIPELINE
 from homeassistant.components.intent import TimerEventType, async_register_timer_handler
+from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.const import EVENT_CALL_SERVICE
 from homeassistant.core import Context, callback
+from homeassistant.helpers import device_registry as dr
 
 from test_touchpoints import _gone
 from voice_home import home, log, without_ai  # noqa: F401 - home and without_ai are fixtures.
@@ -20,7 +22,9 @@ from custom_components.assist_improver import replay, touchpoints, triage
 from custom_components.assist_improver.cases import failed_calls, transcript
 from custom_components.assist_improver.digest import requests_of
 from custom_components.assist_improver.exploration import SessionView
-from custom_components.assist_improver.hypotheses.goals import scenario
+from custom_components.assist_improver.hypotheses import ReadAssistantInstructions, Sessions
+from custom_components.assist_improver.hypotheses.goals import capabilities, scenario
+from custom_components.assist_improver.hypotheses.prompts import GENERATOR_INSTRUCTIONS
 
 
 def requests(turn):
@@ -358,3 +362,36 @@ async def test_each_role_reads_who_answered_each_turn_and_what_failed_at_home_in
         for call in message.get("tool_calls") or []:
             call["external"] = True
     assert SessionView(recording).assistant_setup()["hosted_tools_called"] == ["script__story"]
+
+
+@pytest.mark.asyncio
+async def test_each_role_reads_what_heard_each_request_and_the_room_its_in_or_that_its_in_none(home):
+    """The analyzer and the proposer, the overview and a turn in full. The room is the one Home Assistant goes by: a
+    satellite's own before its device's."""
+    dr.async_get(home.hass).async_update_device(home.speakers["Hall"], area_id=None)
+    for at in ("Study", "Hall"):
+        await home.said("what time is it", at=at)
+    view = SessionView(recording := await home.over())
+    for read in (view.overview()["conversation"], view.read_turns([1, 2])["turns"],
+                 scenario({"recording_id": "kept", "goals": []}, view)["turns"]):
+        assert [t["heard_by"] for t in read] == ["Study speaker, in Study", "Hall speaker, in no room"]
+    recording["turns"][0]["source"]["entities"]["assist_satellite.study"] = {"area_id": "porch"}
+    recording["turns"][1]["heard_by"] = {"device_id": None, "satellite_id": None, "language": "en"}  # The app's.
+    assert [t.get("heard_by") for t in SessionView(recording).conversation()] == ["Study speaker, in Porch", None]
+
+
+@pytest.mark.asyncio
+async def test_the_roles_are_pointed_to_what_fixes_a_request_home_assistant_answered(home):
+    """No assistant's instructions or household line reaches it: its names, areas and exposure do. A lamp Assist can't
+    see is first one to expose."""
+    async_expose_entity(home.hass, "conversation", "light.porch_lamp", False)
+    await home.said("turn on the desk lamp", at="Study")
+    view = SessionView(record := await home.over())
+    sessions = Sessions([{"recording_id": record["id"], "extra_turns": [], "goals": []}], [view])
+    assert ReadAssistantInstructions(sessions).run(session=record["id"])["error"] == (
+        f"Session {record['id']} shows no assistant's instructions: no AI answered it, or its recording doesn't say "
+        "which.")
+    assert capabilities(view, "light.porch_lamp", {"light.porch_lamp": {"exposed": False}})["assist_can"] == (
+        "nothing: it isn't exposed (expose it, or have a script control it)")
+    order = GENERATOR_INSTRUCTIONS.split("in this order (")[1].split("):")[0]
+    assert order == "from registry on where Home Assistant itself answered: the lines of the first two never reach it"

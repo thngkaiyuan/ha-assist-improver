@@ -480,7 +480,8 @@ class ReadAssistantInstructions(RoleTool):
             if view is None:
                 return {"error": f"There is no session {session!r}; list_sessions shows them."}
             if record is None:
-                return {"error": f"Session {session} doesn't show which assistant it used."}
+                return {"error": f"Session {session} shows no assistant's instructions: no AI answered it, or its "
+                                 "recording doesn't say which."}
             ran = (ran_with(view.recording) or {}).get("template")
             return {**self.sessions.instructions_of(record, (session[:8], ran, view.assistant_setup())),
                     "household_knowledge": household}

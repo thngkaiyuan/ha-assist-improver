@@ -125,11 +125,7 @@ def scenario(analysis, view):
         n = line["turn"]
         turn = {"turn": n, "at": _local(line["at"], view.zone), "user": line["user_says"].strip(),
                 "answered_by": line["answered_by"], "assist": line["assistant_says"]}
-        heard = view.heard_by[n - 1] if n <= len(view.heard_by) else None
-        device = (view.source.get("devices", {}).get(heard or "") or {}) if heard else {}
-        if device:
-            turn["heard_by"] = device.get("name_by_user") or device.get("name")
-        turn |= {k: line[k] for k in ("assist_called", "failed_at_home") if k in line}
+        turn |= {k: line[k] for k in ("heard_by", "assist_called", "failed_at_home") if k in line}
         # Every field the goal has; its turn is the line's, and what the home couldn't do and why it's unmet in words.
         started = [{**{k: v for k, v in g.items() if k not in ("turn", "answered", "home_couldnt")},
                     **({"home_couldnt": HOME_COULDNT[couldnt(g["home_couldnt"])]} if g.get("home_couldnt") else {}),
@@ -204,7 +200,7 @@ def capabilities(view, entity_id, found):
     if facts is None:
         out["assist_can"] = "unknown"
     elif not facts["exposed"]:
-        out["assist_can"] = "nothing directly: it isn't exposed (a script could control it)"
+        out["assist_can"] = "nothing: it isn't exposed (expose it, or have a script control it)"
     else:
         out["assist_can"] = [f"{c['what']} ({c['tool']})" for c in facts["assist_can"]] or [
             "nothing: no Assist tool carried out a command on it (a script could)"]

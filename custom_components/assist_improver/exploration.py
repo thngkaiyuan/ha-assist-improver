@@ -22,7 +22,7 @@ from homeassistant.util import dt as dt_util
 from . import happened
 from .actions import catalogue, controls, find_actions, operations
 from .browse import Results, sized
-from .cases import asked, calls_in, recording_turns
+from .cases import calls_in, recording_turns
 from .digest import (_clip, _naming, _text, async_time_zone, build_digest, device_of, entity_card, filled, labelled,
                      readings, requests, time_zone)
 from .ha_tools import tools as ha_tools
@@ -92,7 +92,6 @@ class SessionView:
         self.replies = [max((m["created"] for m in t["messages"][1:] if m.get("role") == "assistant"), default=None)
                         for t in turns]
         self.sources = [t["source"] for t in turns]
-        self.heard_by = [asked(t)["device_id"] for t in turns]
         # The assistant's configuration as of this session (its instructions template among it), where recorded.
         self.assistant = next(((t["prepared"].get("provider_config") or [None])[0] for t in turns
                                if t.get("prepared") and t["prepared"].get("provider_config")), None)
@@ -168,23 +167,15 @@ class SessionView:
         tools."""
         return {"recording_id": self.digest["recording_id"], "home": self.digest["home"],
                 "time_zone": self.digest["time_zone"], "conversation": self.conversation(), **self.areas(),
-                "heard_by": self._heard_by(),
                 "assist_tools": [t["name"] for t in self.digest["capabilities"]["assist_tools"]],
                 "limitations": [n for n in self.digest["limitations"] if not n.startswith(INTERNAL_NOTES)]}
 
-    def _heard_by(self):
-        """The device each request came through (a phone, a speaker), where the recording names one."""
-        names = []
-        for device_id in self.heard_by:
-            device = self.source.get("devices", {}).get(device_id or "") or {}
-            names.append(device.get("name_by_user") or device.get("name") or device_id)
-        return sorted({n for n in names if n})
-
     def conversation(self):
-        """What the user and the assistant said in each turn, who answered it, what failed at home in it, and each of
-        Assist's tool calls with Home Assistant's result, clipped (read_turn has them at length, with the turn's state
-        changes)."""
-        return [{**{k: t[k] for k in ("turn", "at", "user_says", "answered_by", "failed_at_home") if k in t},
+        """What the user and the assistant said in each turn, what heard it, who answered it, what failed at home in it,
+        and each of Assist's tool calls with Home Assistant's result, clipped (read_turn has them at length, with the
+        turn's state changes)."""
+        said = ("turn", "at", "heard_by", "user_says", "answered_by", "failed_at_home")
+        return [{**{k: t[k] for k in said if k in t},
                  "assistant_says": " ".join(s["assistant_says"] for s in t["assistant"] if s.get("assistant_says")),
                  **({"assist_called": [{"call": c["tool"], "args": c["args"], "result": _clip(_text(c["result"]), 200)}
                                        for c in calls]} if (calls := self.calls.get(t["turn"])) else {})}

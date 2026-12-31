@@ -791,7 +791,8 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   tools for breadth (prioritised, paged lists and filters) and depth (one item in full). There's no rule that they
   see every conversation, and no payload grows without bound. (Kai, 2026-10-24)
   - **P7.6.1** Upfront, the proposer gets the conversations with trouble, written as scripts with their goals and
-    sub-goals. Other conversations are there on demand. (Kai, 2026-10-23; MILESTONE-5.md)
+    sub-goals, each request with what heard it and the room that's in, or that it's in none, as the analyzer reads it
+    too. Other conversations are there on demand. (Kai, 2026-10-23; MILESTONE-5.md)
   - **P7.6.2** Conversations triage set aside, or not analysed yet, stay within reach: they show where a rule would
     misfire on requests that already work. Skipping their deep analysis is fine. (Kai, 2026-10-24: "Reviewer should
     still have access to all the requests, regardless of whether or not they were deeply analyzed.")

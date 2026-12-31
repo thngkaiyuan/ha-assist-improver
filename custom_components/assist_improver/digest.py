@@ -151,6 +151,17 @@ def device_of(source, device_id):
     return filled({**{k: parent.get(k) for k in ("manufacturer", "model", "model_id", "area_id")}, **filled(device)})
 
 
+def heard_by(source, turn):
+    """What heard a turn's request, and the room Home Assistant takes it to be in (its satellite's own, else its
+    device's): "Hall speaker, in Hall", or "in no room". None where the recording doesn't name it."""
+    said = asked(turn)
+    device = device_of(source, said["device_id"])
+    satellite = source.get("entities", {}).get(said["satellite_id"]) or {}
+    area = source.get("areas", {}).get(satellite.get("area_id") or device.get("area_id")) or {}
+    name = device.get("name_by_user") or device.get("name")
+    return name and f"{name}, in {area.get('name') or 'no room'}"
+
+
 def entity_card(source, entity_id, detailed=False, operations=None):
     """One entity as the views show it: its name, area, aliases, whether Assist may use it (exposed) and its labels
     (entity category, disabled, hidden) where set, then its state. detailed: the state whole, as Home Assistant writes
@@ -219,6 +230,7 @@ def build_digest(recording):
         # Whatever Assist was told, or said, of it: a script's step, an automation's.
         failed = [{k: a[k] for k in ("action", "data", "error")} for a in turn["actions"] or [] if a.get("error")]
         out_turns.append({"turn": turn["number"], "at": turn["messages"][0]["created"],
+                          **({"heard_by": heard} if (heard := heard_by(first, turn)) else {}),
                           "user_says": turn["messages"][0]["content"], "assistant": steps,
                           "answered_by": NOT_AI.get(turn["answered_by"], "the AI"),
                           **({"failed_at_home": failed} if failed else {})})
