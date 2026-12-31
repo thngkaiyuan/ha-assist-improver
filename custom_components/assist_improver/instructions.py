@@ -14,6 +14,7 @@ import re
 
 from homeassistant.helpers import llm
 
+from .cases import asked
 from .serialization import plain
 
 
@@ -93,10 +94,10 @@ def ran_with(recording):
                        if m.get("role") == "system"), None)
         api_prompt = prepared.get("api_prompt")
         rendered = system.split(api_prompt, 1)[0] if system and api_prompt and api_prompt in system else None
-        context = prepared.get("context") or {}
+        said = asked(turn)
         return {"target": target(config), "title": config.get("title"),
                 "template": (config.get("options") or {}).get("prompt"), "rendered": rendered,
-                "user_id": (context.get("context") or {}).get("user_id"), "device_id": context.get("device_id")}
+                "user_id": said["context"]["user_id"], "device_id": said["device_id"]}
     return None
 
 

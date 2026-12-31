@@ -30,8 +30,8 @@ PAGE = 20  # Sessions per list_sessions page.
 APPLIES_SHOWN = 12  # Sessions where a change applies, listed with a draft; the count covers the rest.
 STATES = ("open_friction", "without_friction", "not_analysed")
 # A brief made by an earlier format is made again (2: which assistant the session used; 3: the devices a session
-# touched read the one record of what happened, 0.40.34).
-BRIEF_FORMAT = 3
+# touched read the one record of what happened, 0.40.34; 4: one Home Assistant answered can be replayed).
+BRIEF_FORMAT = 4
 
 
 def short(recording_id):

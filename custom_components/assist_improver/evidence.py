@@ -33,16 +33,15 @@ from homeassistant.helpers import llm
 
 from . import clock, happened, targets
 from .analyzer import done, reached
-from .cases import CaseError, recording_turns, replayable_turns
+from .cases import CaseError, recording_turns, replayable_turns, user_of
 from .changes import RESOLVING, changed, setup_from_changes
 from .exploration import SessionView
 from .failures import contained
-from .instructions import assistant_config, is_edit, target
-from .replay import today as setup_today
+from .instructions import is_edit, ran_with
+from .replay import llm_context, setup_now
 from .sandbox import GAP_SECONDS, SANDBOX_KEY, Sandbox, observe, seed, seed_options, set_up, setup_of
 from .serialization import plain
 from .sessions import applies, footprint
-from .simulate import agent_of
 from .simulation import BY_ASSISTANT, causes, ended, entry, moved_by_others, recorded, told
 from .snapshot import at_moment, on_today, renamed, renaming
 from .touchpoints import Broken
@@ -56,7 +55,7 @@ JOBS = {"replay": "_replay", "run_scripts": "run_scripts", "match_aliases": "mat
 WEEK_DAYS = 7  # An automation's week (automation_week): simulated days,
 WEEK_SECONDS = 60  # within this many real seconds.
 UNCHECKED = "Home Assistant couldn't check this: "  # A fact the sandbox couldn't give (failures.contained).
-NOT_REPLAYABLE = "can't be replayed"
+NOT_REPLAYABLE = "none of its AI's tool calls can be replayed"
 SIGNALS_NOTE = ("Each is a recorded tool call that Home Assistant resolves differently with the change: a signal to "
                 "weigh, not proof of a regression. It may be a problem (a name now matches another device, a device "
                 "is no longer reachable), or expected (a more general script or rule now covers what the old call "
@@ -89,14 +88,6 @@ def _target(goal):
     state, settings = targets.target(goal)
     return {"kind": "state", "entity_id": goal["entity_id"], "state": state,
             **({"attributes": settings} if settings else {})}
-
-
-def _context(turn):
-    ctx = turn["prepared"]["context"]
-    identity = ctx.get("context", {})
-    if not identity.get("id") or not {"id", "user_id", "parent_id"} <= identity.keys():
-        return None
-    return llm.LLMContext(**{**ctx, "context": Context(**identity)})
 
 
 async def _start(recording, turn, today, setup=None):
@@ -166,11 +157,17 @@ async def capabilities(recording, entity_ids, today):
     return await job("capabilities", recording=recording, entity_ids=sorted(entity_ids), today=today)
 
 
+def _ais_calls(turn):
+    """The calls a turn's AI made with Home Assistant's tools: those its provider ran, and those of Home Assistant's own
+    commands, are external."""
+    return [c for c in turn["calls"] if not c.get("external")]
+
+
 async def _replay(recording, today, setup=None):
     """In the worker: replay_calls."""
     recording = on_today(recording, today["home"])
     turns = replayable_turns(recording)
-    if not turns or (context := _context(turns[0])) is None:
+    if not any(_ais_calls(turn) for turn in turns):
         return None
     out, view = [], SessionView(recording)
     sandbox = await _start(recording, turns[0], today, setup)
@@ -179,13 +176,11 @@ async def _replay(recording, today, setup=None):
             if index:
                 moves = moved_by_others(view, turns, turn)
                 await sandbox.run(lambda hass: observe(hass, turn["source"], moves))
-            context = _context(turn) or context
-            calls = [c for c in turn["calls"] if not c.get("external")]
-            if not calls:
+            if not (calls := _ais_calls(turn)):
                 continue
 
-            async def run(hass, calls=calls, context=context, turn=turn):
-                api = await llm.async_get_api(hass, llm.LLM_API_ASSIST, context)
+            async def run(hass, calls=calls, turn=turn):
+                api = await llm.async_get_api(hass, llm.LLM_API_ASSIST, llm_context(turn))
                 return [(turn["number"], c["tool_name"], c["tool_args"], await _call(hass, api, c["tool_name"],
                                                                                   c["tool_args"])) for c in calls]
             out += await sandbox.run(run)
@@ -207,14 +202,13 @@ class Evidence:
         assistant now (the household's newest session's by default)."""
         view = self.sessions.views[session] if session else self.sessions.household
         turn = recording_turns(view.recording)[0]
-        assistant = target(assistant_config(turn["prepared"]["provider_config"]))
+        assistant = (ran_with(view.recording) or {}).get("target")
         record = self.sessions.assistants().get(assistant)
         return setup_from_changes(self.sessions.with_targets(hypothesis.get("changes")),
                                   source=at_moment(self.today["home"], turn["source"]),
                                   prompt=self.sessions.current_template(record) if record else None,
                                   scripts=self._scripts(),
-                                  user_id=(turn["prepared"].get("context") or {}).get("context", {}).get("user_id"),
-                                  assistant=assistant)
+                                  user_id=user_of(view.recording), assistant=assistant)
 
     async def render(self, view, templates, user_name=None, quiet_only=False):
         """Each template rendered as an assistant's instructions for this session's first request, and for one
@@ -444,8 +438,7 @@ async def run_scripts(recording, turn, today, setup, scripts, goals):
 def _made(sandbox, request, calls):
     """Each change logged in a sandbox since it was seeded, and whether these scripts made it (simulation.told), as a
     turn that said nothing: request: the context they ran in; calls: their call log."""
-    turn = {"prepared": {"context": {"context": {"id": request.id}}}, "messages": [], "actions": calls}
-    return told([entry(c, 1) for c in sandbox.changes], {1: turn}, sandbox.home,
+    return told([entry(c, 1) for c in sandbox.changes], {1: {"messages": [], "actions": calls}}, sandbox.home,
                 causes(sandbox.changes, {request.id}))
 
 
@@ -503,13 +496,12 @@ async def render_instructions(recording, today, templates, user_name=None, quiet
     only ({"renders_quietly"}), when the recording is another assistant's."""
     from dataclasses import replace
     from homeassistant.helpers.template import Template
-    turns = replayable_turns(recording)
-    if not turns or (context := _context(turns[0])) is None:
+    if not (turns := replayable_turns(recording)):
         return None
     sandbox = await _start(recording, turns[0], today)
     try:
         async def render(hass):
-            recorded = context
+            recorded = llm_context(turns[0])
             quiet = replace(recorded, context=Context(), device_id=None)
 
             def one(template, name, llm_context):
@@ -575,14 +567,13 @@ def _sample(schema):
 async def probe_capabilities(recording, entity_ids, today):
     """In the worker: what Assist can do with each device: each Assist tool tried on it by name, and what HA did."""
     import probatio
-    turns = replayable_turns(recording)
-    if not turns or (context := _context(turns[0])) is None:
+    if not (turns := replayable_turns(recording)):
         return {}
     sandbox = await _start(recording, turns[0], today)
     try:
         async def probe(hass):
             from homeassistant.components.homeassistant import async_should_expose
-            api = await llm.async_get_api(hass, llm.LLM_API_ASSIST, context)
+            api = await llm.async_get_api(hass, llm.LLM_API_ASSIST, llm_context(turns[0]))
             out, commands = {}, hass.data[SANDBOX_KEY].commands
             for entity_id in entity_ids:
                 state = hass.states.get(entity_id)
@@ -632,8 +623,7 @@ async def improvement_week(hass, recorder, item):
     week (weeks.week) of the improvement's whole setup on top of today's (what it saves with the automation, a scene it
     turns on, say), on the conversation it came from. One whose week couldn't run says why (failed)."""
     recording = await recorder.export(item["conversation"])
-    agent, _ = await hass.async_add_executor_job(agent_of, recording)
-    today = await setup_today(hass, agent)
+    today = await setup_now(hass)
     home = {str(a.get("id")): a for a in today["home"].get("automations") or [] if a.get("id") is not None}
     automations = [{"id": c["id"], "on": c["on"], "config": deepcopy(home.get(str(c["id"])) or {})} if "on" in c else
                    {"id": c["id"], "config": deepcopy(c["config"]), "new": str(c["id"]) not in home}

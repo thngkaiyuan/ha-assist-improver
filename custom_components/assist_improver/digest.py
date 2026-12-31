@@ -14,7 +14,7 @@ import re
 from homeassistant.components.sensor import NON_NUMERIC_DEVICE_CLASSES
 from homeassistant.util import dt as dt_util
 
-from .cases import CaseError, recording_turns
+from .cases import NOT_AI, CaseError, asked, hosted, recording_turns
 
 FORMAT = 1
 READINGS_SHOWN = 25  # Entities whose readings a view lists upfront, those with the most first; the rest are named.
@@ -56,10 +56,10 @@ def kept(change, requests=(), machinery=(), cut=()):
 
 
 def requests_of(turn):
-    """The context IDs of a turn's requests, recorded or replayed, which the changes made for it carry: the one its AI
-    was given, and each its calls ran under that none of these set off (one for Home Assistant's own command; one for
+    """The context IDs of a turn's requests, recorded or replayed, which the changes made for it carry: the one it was
+    asked under, and each its calls ran under that none of these set off (one for Home Assistant's own command; one for
     each automation a sentence runs)."""
-    given = (((turn.get("prepared") or {}).get("context") or {}).get("context") or {}).get("id")
+    given = asked(turn)["context"]["id"]
     ran = {c["id"]: c.get("parent_id") for a in turn.get("actions") or [] if (c := a.get("context"))}
     known = {given, *ran} - {None}
     return {i for i in known if ran.get(i) not in known}
@@ -72,18 +72,18 @@ def requests(recording):
 
 def machinery(recording):
     """The answering voice assistant's own entities in a recording (DETAILS P8.2.9): the conversation agent that
-    answered, as its replies and each turn's request name it; the agent, speech-to-text, text-to-speech and wake word
-    entities each turn's voice assistant (pipeline) names; and the assist_satellite entity of the device each request
-    came through. A voice device's other entities (its speaker) are the home's."""
+    answered, as its replies name it; the agent, speech-to-text, text-to-speech and wake word entities each turn's voice
+    assistant (pipeline) names; and the assist_satellite entity of the device each request came through. A voice
+    device's other entities (its speaker) are the home's."""
     found, turns = set(), recording.get("turns", [])
     found.update(c["agent_id"] for c in (recording.get("chat_log") or {}).get("content") or []
                  if isinstance(c, dict) and isinstance(c.get("agent_id"), str))
     entities = (turns[0].get("source") or {}).get("entities") or {} if turns else {}
     for turn in turns:
-        context, ran = (turn.get("prepared") or {}).get("context") or {}, turn.get("pipeline") or {}
-        found.update(v for v in (context.get("agent_id"), *(ran.get(k) for k in (
-            "conversation_engine", "stt_engine", "tts_engine", "wake_word_entity"))) if isinstance(v, str))
-        if device := context.get("device_id"):
+        ran = turn.get("pipeline") or {}
+        found.update(v for v in map(ran.get, ("conversation_engine", "stt_engine", "tts_engine", "wake_word_entity"))
+                     if isinstance(v, str))
+        if device := asked(turn)["device_id"]:
             found.update(e for e, entry in entities.items()
                          if e.startswith("assist_satellite.") and (entry or {}).get("device_id") == device)
     return found
@@ -199,14 +199,14 @@ def build_digest(recording):
 
     out_turns, mentioned = [], {}  # mentioned: {entity: the first turn that names it}
     for turn in turns:
-        steps, named = [], _named(turn["actions"] or [])
+        steps, named, provider = [], _named(turn["actions"] or []), {c["id"] for c in hosted(turn)}
         for message in turn["messages"][1:]:
             if message["role"] == "assistant":
                 if message.get("content"):
                     steps.append({"assistant_says": message["content"]})
                 for call in message.get("tool_calls") or []:
                     step = {"calls": call["tool_name"], "args": call["tool_args"]}
-                    if call.get("external"):
+                    if call["id"] in provider:
                         step["provider_hosted"] = True
                     steps.append(step)
                     named.update(ENTITY_ID.findall(_text(call["tool_args"])))
@@ -218,8 +218,7 @@ def build_digest(recording):
             mentioned.setdefault(entity_id, turn["number"])
         out_turns.append({"turn": turn["number"], "at": turn["messages"][0]["created"],
                           "user_says": turn["messages"][0]["content"], "assistant": steps,
-                          **({"handled_by": "Home Assistant itself, without the AI model"}
-                             if turn["handled_locally"] else {})})
+                          "answered_by": NOT_AI.get(turn["answered_by"], "the AI")})
 
     changes, found = {}, []  # found: the readings, (entity_id, reading), listed last.
     for change, label in labelled(recording):

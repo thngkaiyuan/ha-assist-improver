@@ -320,4 +320,5 @@ async def test_todays_setup_has_who_answers_each_voice_assistant_and_in_what_lan
         await assist_pipeline.async_update_pipeline(home.hass, ours, conversation_language="*", stt_language=hears,
                                                     tts_language=speaks)
         assert (await replay.setup_now(home.hass))["voices"] == {ours.id: {
-            "language": "en", "conversation_language": "*", "stt_language": language, "prefer_local_intents": True}}
+            "conversation_engine": home.ai.entity_id, "language": "en", "conversation_language": "*",
+            "stt_language": language, "prefer_local_intents": True}}

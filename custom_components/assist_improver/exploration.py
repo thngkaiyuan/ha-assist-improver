@@ -22,7 +22,7 @@ from homeassistant.util import dt as dt_util
 from . import happened
 from .actions import catalogue, controls, find_actions, operations
 from .browse import Results, sized
-from .cases import calls_in, recording_turns
+from .cases import asked, calls_in, hosted, recording_turns
 from .digest import (_clip, _naming, _text, async_time_zone, build_digest, device_of, entity_card, filled, labelled,
                      readings, requests, time_zone)
 from .ha_tools import tools as ha_tools
@@ -92,7 +92,7 @@ class SessionView:
         self.replies = [max((m["created"] for m in t["messages"][1:] if m.get("role") == "assistant"), default=None)
                         for t in turns]
         self.sources = [t["source"] for t in turns]
-        self.heard_by = [((t.get("prepared") or {}).get("context") or {}).get("device_id") for t in turns]
+        self.heard_by = [asked(t)["device_id"] for t in turns]
         # The assistant's configuration as of this session (its instructions template among it), where recorded.
         self.assistant = next(((t["prepared"].get("provider_config") or [None])[0] for t in turns
                                if t.get("prepared") and t["prepared"].get("provider_config")), None)
@@ -361,11 +361,10 @@ class SessionView:
         tools it called, and the voice assistant (pipeline) the requests ran through."""
         prepared = next((t["prepared"] for t in self.turns if t.get("prepared")), None) or {}
         configs = prepared.get("provider_config") or []
-        hosted = {c["tool_name"] for t in self.turns for m in t["messages"] if m.get("role") == "assistant"
-                  for c in m.get("tool_calls") or [] if c.get("external")}
         return filled({"assistant": configs[0].get("title") if len(configs) == 1 else None,
                        "options": configs[0].get("options") if len(configs) == 1 else None,
-                       "tools": prepared.get("tools"), "hosted_tools_called": sorted(hosted),
+                       "tools": prepared.get("tools"),
+                       "hosted_tools_called": sorted({c["tool_name"] for t in self.turns for c in hosted(t)}),
                        "pipeline": next((t["pipeline"] for t in self.recording.get("turns") or [] if t.get("pipeline")),
                                         None)})
 

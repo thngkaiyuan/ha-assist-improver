@@ -83,8 +83,9 @@ def told(changes, turns, source, caused):
     reported again or settling (a blind opening, then open), with nothing it set set back; on another, the device's own
     reaction (a fan's climate turning off with it). Anything else is someone's, a correction above all."""
     since = lambda c, at: (datetime.fromisoformat(c["at"]) - datetime.fromisoformat(at)).total_seconds()  # noqa: E731
+    known = 0 in caused.values()  # The log names its requests: not a recording from before identity capture.
     said = {n: SimpleNamespace(
-        asked=requests_of(t), inside=follow_ons(t), named=named(t),
+        inside=follow_ons(t), named=named(t),
         acted=set().union(*(happened.succeeded(c) for c in calls_in(t["messages"]))),
         replied=max((m["created"] for m in t["messages"] if m["role"] == "assistant"), default=None))
         for n, t in turns.items()}
@@ -95,7 +96,7 @@ def told(changes, turns, source, caused):
         device = ((source.get("entities") or {}).get(entity) or {}).get("device_id") or entity
         own, how = assisted.get(entity), 0
         if c["by"] is None:
-            c["by"], how = _who(c, turn, caused)
+            c["by"], how = _who(c, turn, caused, known)
             direct = own.how.get(c["during_turn"]) if own else None  # How directly Assist changed it this turn.
             if c["by"] == BY_ASSISTANT and entity in turn.inside:
                 c["by"] = BY_FOLLOW_ON
@@ -111,16 +112,16 @@ def told(changes, turns, source, caused):
     return changes
 
 
-def _who(change, turn, caused):
+def _who(change, turn, caused, known):
     """(who made a change, how indirectly that's told): Assist, whose request caused it (causes: 0 or 1); or 2, where
     nothing explains it but the turn's action saying it acted on the entity: Home Assistant's own set-temperature and
     to-do intents pass no context on, nor does a slow device, and a recording from before identity capture has none. A
     signed-in person, or nobody known."""
     context = change.pop("context")
     how, person = caused.get(context.get("id"), 2), context.get("user_id")
-    # Before identity capture, what Assist did carried the person's too. Nothing Assist calls sets a reading.
+    # Before identity capture (not known), what Assist did carried the person's too. Nothing Assist calls sets a reading.
     if how in (0, 1) or how == 2 and change["entity_id"] in turn.acted and not (
-            person and turn.asked or change.get("reading") and change["old"] != change["new"]):
+            person and known or change.get("reading") and change["old"] != change["new"]):
         return BY_ASSISTANT, how
     return BY_PERSON if person else NOBODY, 0
 

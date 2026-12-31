@@ -497,11 +497,9 @@ class Flow:
         """The first turn Home Assistant's built-in commands answered, not the AI (records.CantImprove), or None. An
         automation's sentence trigger answers before the AI too, but no setting gives that turn to the AI."""
         recording = await self.runtime.recorder.export(rid)
-        replied = lambda turn: [m.get("agent_id") for m in turn["messages"]  # noqa: E731 - who answered it last.
-                                if m.get("role") == "assistant"][-1:]
         try:
             local = next((t for t in recording_turns(recording, replay=False)
-                          if t["handled_locally"] and replied(t) == [HOME_ASSISTANT]), None)
+                          if t["answered_by"] == HOME_ASSISTANT), None)
         except CaseError:
             return None
         if local is None:
