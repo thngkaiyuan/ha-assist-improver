@@ -47,9 +47,17 @@ def own_trace(hass):
     """A conversation trace of the call's own, which holds what the provider reports for it (an AI Task's result
     carries no usage, and a replay's is its own); none, the usage unknown, while Home Assistant's has changed."""
     try:
-        return touchpoints.get(hass, "conversation_trace")()
+        return touchpoints.get(hass, "conversation_trace").async_conversation_trace()
     except touchpoints.Broken:
         return nullcontext()
+
+
+def reported(trace):
+    """The usage a provider reported in a conversation trace, a report per model call, as it gives it (absent: unknown,
+    never zero)."""
+    return [plain(e["data"]["stats"]) for e in trace.as_dict()["events"]
+            if e["event_type"] == ConversationTraceEventType.AGENT_DETAIL
+            and isinstance(e["data"], dict) and "stats" in e["data"]]
 
 
 NO_TOOLS = re.compile(r"(does not|doesn't|do not|not) support (tools|tool use|tool calling|function calling)", re.I)
@@ -95,9 +103,7 @@ async def run_role(hass, *, role, entity_id, instructions, payload, structure, l
                     section.fail(f"{type(err).__name__}: {err}")
             stats = []  # The usage the provider reported, if it can be read: never the call's outcome.
             with touchpoints.guarded(hass, "conversation_trace"):
-                stats = [plain(e["data"]["stats"]) for e in (trace.as_dict()["events"] if trace else ())
-                         if e["event_type"] == ConversationTraceEventType.AGENT_DETAIL
-                         and isinstance(e["data"], dict) and "stats" in e["data"]]
+                stats = reported(trace) if trace else []
             section.tag(status=record["status"], tokens=tokens(stats) or None)
         record["usage"] = {"status": "provider_reported_partial" if stats else "unavailable", "events": stats,
                            "billing_total": None,

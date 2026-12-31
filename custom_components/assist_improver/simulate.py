@@ -25,7 +25,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.util.dt import utcnow
 
-from . import happened, measures, reflective, targets, touchpoints
+from . import happened, measures, reflective, targets
 from .analyzer import question_run
 from .cases import (CaseError, calls_in, digest, recording_turns, replay_readiness, replayed, started_from,
                     transcript)
@@ -624,7 +624,6 @@ class Trial:
         self.through = through or len(self.turns)
         self.home, self.agent, self.session, self.mine = None, None, session, set()
         self.conversation_id, self.usage = f"improver-replay-{uuid4()}", []  # In its sandbox only.
-        self.unheard = False  # A turn the model finished reported no usage.
         self.entry = {"plan": deepcopy(plan), "recording_id": recording["id"], "at": utcnow().isoformat(),
                       "status": "running", "error": None, "notes": list(plan.get("notes") or []), "usage": None,
                       "said": [], "steps": [], "verdicts": {}}
@@ -730,7 +729,6 @@ class Trial:
             raise HomeAssistantError(((found["reply"].get("speech") or {}).get("plain") or {}).get("speech") or "error")
         if not new or new[-1].get("role") != "assistant" or not new[-1].get("content") or new[-1].get("tool_calls"):
             raise CaseError("The assistant didn't finish this turn")
-        self.unheard = self.unheard or not found["usage"]
         steps, said = self.entry["steps"], requests(self.recording)
         step = {"turn": number, "input": turn["messages"][0]["content"], "reply": new[-1]["content"], "output": new,
                 "changes": [entry(c, number, kept(c, said)) for c in found["changes"]],
@@ -802,22 +800,9 @@ async def _settled(hass, replays, plan, recording, today, **kwargs):
         async with span("replay", kind=plan["kind"], plan_id=plan["id"]) as section:
             found = await keep(await trial.run())
             section.tag(status=found["status"])
-    _heard(hass, replays, found, today["assistant"]["entry"]["domain"], trial.unheard)
     if found["status"] in TRANSIENT:
         raise Transient(f"The replay couldn't finish: {(found.get('error') or {}).get('message') or found['status']}")
     return found
-
-
-def _heard(hass, replays, replay, platform, unheard):
-    """A replay's usage, as its provider (platform: its assistant's integration) reports it on each turn's chat log: a
-    turn the model finished with none (unheard), from a provider that reported it on this replay's other turns or on
-    its replays before, means the provider stopped reporting it there. Some providers never report it: no break."""
-    if not unheard:
-        if replay["usage"]["events"]:
-            touchpoints.ok(hass, "provider_usage")
-    elif replay["usage"]["events"] or any(r["plan"].get("platform") == platform and (r.get("usage") or {}).get("events")
-                                          for r in replays.items.values()):
-        touchpoints.report(hass, "provider_usage", f"{platform} reported no usage for a replay's turn")
 
 
 def _why(replay):

@@ -286,9 +286,10 @@ async def replay_hass(hass):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["sandbox_exposure", "chat_log_trace"])  # As the home is seeded; as a turn runs.
-async def test_a_break_in_a_replays_worker_stops_it_as_the_machinerys_fault_never_a_verdict(replay_hass, monkeypatch,
-                                                                                            effect_guards, name):
+@pytest.mark.parametrize("name, issue", [  # As the home is seeded; as a turn runs.
+    ("sandbox_exposure", "update_replays"), ("chat_log_subscribe", "update_recording")])
+async def test_a_break_in_a_replays_worker_stops_it_as_the_machinerys_fault_never_a_verdict(
+        replay_hass, monkeypatch, effect_guards, name, issue):
     """The replay ends as cut off (tried again on a later run), never as unsupported or not reproducible, and the real
     instance shows the notice."""
     hass = replay_hass
@@ -298,29 +299,18 @@ async def test_a_break_in_a_replays_worker_stops_it_as_the_machinerys_fault_neve
         await run(hass, runtime)
     [kept] = runtime.replays.items.values()
     assert kept["status"] == "infrastructure_failure" and kept["error"]["type"] == "Broken"
-    assert client.requests == [] and _issues(hass) == ["update_replays"]
+    assert client.requests == [] and _issues(hass) == [issue]
 
 
 @pytest.mark.asyncio
-async def test_a_provider_that_stops_reporting_a_replays_usage_shows_the_usage_notice_and_the_test_goes_on(
+async def test_a_replay_goes_on_without_the_providers_usage_where_home_assistants_traces_changed(
         replay_hass, monkeypatch, effect_guards):
-    """A replay hears what the provider reports of each turn on the turn's chat log: a turn the model finished with
-    no usage, from a provider that reported it on its replays before (or on the replay's other turns), means it
-    stopped reporting it there. A provider that never reported it (Ollama, OpenRouter) is no break; one that reports
-    it again takes the notice away."""
-    from homeassistant.components.anthropic import entity
-    hass = replay_hass
     record = recording()
-    _, client, runtime = await setup(hass, monkeypatch, record)
-    real, silent = entity.AnthropicDeltaStream.trace_usage, lambda stream, chat_log: None
-    for reports, issues in ((silent, []), (real, []), (silent, ["update_usage"]), (real, [])):
-        monkeypatch.setattr(entity.AnthropicDeltaStream, "trace_usage", reports)
-        runtime.replays.items = {f"earlier-{k}": v for k, v in runtime.replays.items.items()}  # Run again, kept.
-        client.blocks = before(record) + pressed(1, 4)
-        test = await run(hass, runtime)
-        assert test["validated"] and test["before"]["status"] == "reproduced" and _issues(hass) == issues
-        if issues:
-            assert hass.data[touchpoints.BROKEN]["provider_usage"] == "anthropic reported no usage for a replay's turn"
+    _, client, runtime = await setup(replay_hass, monkeypatch, record)
+    _gone(monkeypatch, "conversation_trace")
+    client.blocks = before(record) + pressed(1, 4)
+    assert (await run(replay_hass, runtime))["validated"]
+    assert [r["usage"]["events"] for r in runtime.replays.items.values()] == [[], []]
 
 
 @pytest.mark.asyncio

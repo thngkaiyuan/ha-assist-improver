@@ -88,7 +88,7 @@ TOUCHPOINTS = {
                                   ("as_dict", "entity_registry_id")),
     "storage_folder": Touchpoint("homeassistant.helpers.storage:STORAGE_DIR", "replays", "replay.py, sandbox.py"),
     "sandbox_exposure": Touchpoint(_EXPOSE[0], "replays", "sandbox.py", _EXPOSE[1]),
-    # Replaced on the instance: HA's timer manager's start_timer, and each turn's chat log's async_trace.
+    # Replaced on the instance: HA's timer manager's start_timer.
     "timers": Touchpoint("homeassistant.components.intent.const:TIMER_DATA", "replays", "sandbox.py"),
     "timer_start": Touchpoint("homeassistant.components.intent.timers:TimerManager.start_timer", "replays",
                               "sandbox.py", ("device_id", "conversation_command", "conversation_agent_id")),
@@ -97,8 +97,6 @@ TOUCHPOINTS = {
     # The person speaking, as the sandbox's stand-in for Home Assistant's accounts reports them.
     "auth_user": Touchpoint("homeassistant.auth.models:User", "replays", "replay.py, sandbox.py",
                             ("name", "is_admin", "groups", "permissions")),
-    "chat_log_trace": Touchpoint("homeassistant.components.conversation:ChatLog.async_trace", "replays",
-                                 "sandbox.py", ("agent_details",)),
     # AI models: a provider's add-AI-Task flow keeping the settings the improver answers it with, by the names each
     # provider gives them (checked on each AI Task the improver sets up).
     "ai_task_flow": Touchpoint("homeassistant.config_entries:ConfigSubentryFlowManager", "ai_models", "ai_setup.py",
@@ -118,12 +116,9 @@ TOUCHPOINTS = {
                                 "changes.py"),
     "scene_schema": Touchpoint("homeassistant.components.homeassistant.scene:PLATFORM_SCHEMA", "changes",
                                "changes.py"),
-    # Usage: what a provider reports for the improver's own calls, and for a replay's turns on each turn's chat log
-    # (chat_log_trace): a provider whose replays reported it before and reports none now stopped reporting it there.
-    "conversation_trace": Touchpoint("homeassistant.components.conversation.trace:async_conversation_trace", "usage",
-                                     "reflective.py"),
-    "provider_usage": Touchpoint("homeassistant.components.conversation:ChatLog.async_trace", "usage", "simulate.py",
-                                 ("agent_details",)),
+    # Usage: what a provider reports for the improver's own calls, and for a replay's turns.
+    "conversation_trace": Touchpoint("homeassistant.components.conversation:trace", "usage",
+                                     "reflective.py, sandbox.py", ("async_conversation_trace", "async_get_traces")),
     # Home Assistant's own tools for the proposer and reviewer: the improver's system user, which they run as (built-in
     # integrations make system users this way; it isn't documented for others).
     "system_users": Touchpoint("homeassistant.auth:AuthManager", "ha_tools", "service_user.py",
