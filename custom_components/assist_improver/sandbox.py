@@ -134,7 +134,8 @@ async def _answered(hass, conversation_id, agent_id, actions, cap):
     (the next model call starts there). A turn that still waits once nothing more can happen before cap gets GAP_SECONDS
     real seconds, then it's one that wasn't finished."""
     subscribe, events = resolve("chat_log_subscribe"), resolve("chat_log_events")
-    loop, log, added, running = hass.loop, hass.data[SANDBOX_KEY].actions, [], set()  # running: the tool calls.
+    loop, sandbox, added, running = hass.loop, hass.data[SANDBOX_KEY], [], set()  # running: the tool calls.
+    sandbox.consulted = False
 
     def wait():
         window = loop.window = clock.Window(loop, cap)
@@ -143,7 +144,7 @@ async def _answered(hass, conversation_id, agent_id, actions, cap):
 
     @callback
     def ai_asked(_):  # Its entity's state says when.
-        loop.window = None
+        loop.window, sandbox.consulted = None, True
 
     def heard(chat, kind, data):
         if chat != conversation_id or kind != events.CONTENT_ADDED:
@@ -162,7 +163,7 @@ async def _answered(hass, conversation_id, agent_id, actions, cap):
         unsubscribe = [subscribe(hass, heard)]
     if is_ai(agent_id):
         unsubscribe.append(async_track_state_change_event(hass, agent_id, ai_asked))
-    log.asked(None, actions)
+    sandbox.actions.asked(None, actions)
     wait()
     try:
         async with asyncio.timeout(None) as limit:
@@ -172,7 +173,7 @@ async def _answered(hass, conversation_id, agent_id, actions, cap):
             raise
         raise CaseError("The assistant didn't finish this turn") from None
     finally:
-        log.settled(None)
+        sandbox.actions.settled(None)
         loop.window = None
         for stop in unsubscribe:
             stop()
@@ -207,6 +208,7 @@ class Sandbox:
         self.machinery = set()  # The voice assistant's own entities (digest.machinery).
         self.words = None  # What the voice assistant's stand-in speech engine hears (standin.EAR), in the turn it's at.
         self.asked = False  # The AI asked something in a test's kept turns, or since (carry): the next turn is its.
+        self.consulted = False  # Whether the AI was asked in the turn it's at (_answered).
         self.cut = set()  # The improver's own AI Tasks (settings.own_models).
         self.recorded = {}  # What the recording answered and failed (replay.recorded): answers to the same calls.
         self.failures = {}  # (entity_id, turn's at) -> {action that failed on it then: its error} (recorded's failed).
@@ -911,8 +913,8 @@ async def run_turn(hass, text, conversation_id, context, language, agent_id, dev
 async def _heard(hass, text, voice, added, **said):
     """Words said to a voice assistant (voice: its settings), by Home Assistant's public way in for voice devices, from
     speech to answer, the speech engine a stand-in that hears the words (standin.EAR): the answer's response. A run that
-    ended in an error has none. Where its AI wasn't asked (the turn's window is still open: _answered), the error Home
-    Assistant left in the chat log (added) is its own answer, though logged as its AI's."""
+    ended in an error has none. Where its AI wasn't asked (Sandbox.consulted), the error Home Assistant left in the chat
+    log (added) is its own answer, though logged as its AI's."""
     from homeassistant.components import assist_pipeline, stt
     ran = {}
     hass.data[SANDBOX_KEY].words = text
@@ -930,7 +932,7 @@ async def _heard(hass, text, voice, added, **said):
         stt_stream=silence(), audio_settings=assist_pipeline.AudioSettings(is_vad_enabled=False),
         end_stage=assist_pipeline.PipelineStage.INTENT, **said)
     if error := ran.get(assist_pipeline.PipelineEventType.ERROR):
-        if not added or hass.loop.window is None:
+        if not added or hass.data[SANDBOX_KEY].consulted:
             raise HomeAssistantError((added[-1].get("content") if added else None) or error["message"])
         added[-1]["agent_id"] = HOME_ASSISTANT
         return {"response_type": "error"}

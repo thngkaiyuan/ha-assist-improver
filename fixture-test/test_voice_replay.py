@@ -112,6 +112,7 @@ async def talk(turns, *, typed=False, voice=VOICE, home=None, setup=None, until=
             turn = await sandbox.run(text if typed else said, words, number, *asked)
             speech = turn["reply"].get("speech", {}).get("plain", {}).get("speech")
             found.append(SimpleNamespace(by=turn["by"], says=speech, lamps=await sandbox.run(lamps), turn=turn,
+                                         asked_its_ai=sandbox.consulted,
                                          response={k: turn["reply"].get(k) for k in ("response_type", "data")}))
         return found, ai.asked, sandbox
     finally:
@@ -140,6 +141,7 @@ async def test_words_said_to_the_voice_assistant_get_what_home_assistants_own_te
     own = conversation.HOME_ASSISTANT_AGENT if prefer_local else "conversation.stand_in"
     assert [t.by for t in said] == [own, "conversation.stand_in", own, "sentence_trigger", own, "conversation.stand_in",
                                     "conversation.stand_in", own, "conversation.stand_in"]
+    assert [t.asked_its_ai for t in said] == [t.by == "conversation.stand_in" for t in said]
     if prefer_local:  # The device's room, the study; then its satellite's own, the hall.
         assert said[1].lamps == ("on", "on") and said[2].lamps == ("off", "on") and said[4].lamps == ("off", "on")
     assert said[3].says == f"Sleep well from {SATELLITE}."
