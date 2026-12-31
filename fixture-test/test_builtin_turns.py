@@ -102,7 +102,8 @@ async def test_a_turn_that_called_nothing_keeps_no_request(home):
 
 
 @pytest.mark.asyncio
-async def test_each_turn_keeps_the_voice_assistant_it_ran_through(home, monkeypatch):
+@pytest.mark.parametrize("changed", ["pipeline_debug", "pipeline_events"])
+async def test_each_turn_keeps_the_voice_assistant_it_ran_through(home, monkeypatch, changed):
     """A conversation picked up through another voice assistant keeps each turn's own, whole. With Home Assistant's log
     of its runs changed, a turn keeps none, it's reported, and all else is kept."""
     runs, first = home.hass.data[KEY_ASSIST_PIPELINE], assist_pipeline.async_get_pipeline(home.hass)
@@ -112,11 +113,11 @@ async def test_each_turn_keeps_the_voice_assistant_it_ran_through(home, monkeypa
     await home.said("turn off the desk lamp", pipeline_id=second.id)
     turns = await home.turns()
     assert [t["pipeline"] for t in turns] == [first.to_json(), second.to_json()]
-    _gone(monkeypatch, "pipeline_debug")
+    _gone(monkeypatch, changed)
     await home.said("turn on the hall lamp")
     turn = (await home.turns())[-1]
     assert "heard_by" not in turn and "pipeline" not in turn and log(turn) == turning("on", "light.hall_lamp")
-    assert "pipeline_debug" in home.hass.data[touchpoints.BROKEN]
+    assert set(home.hass.data[touchpoints.BROKEN]) == {changed}
 
 
 @pytest.mark.asyncio

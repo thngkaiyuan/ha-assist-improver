@@ -3,6 +3,7 @@ Home Assistant, none is imported where the integration loads, the integration se
 break is never silent: logged once, shown as its feature's Repairs notice, which goes once the feature works again."""
 
 import ast
+from enum import StrEnum
 import importlib
 import logging
 from pathlib import Path
@@ -63,11 +64,22 @@ def test_a_touchpoint_home_assistant_removed_fails_the_check_naming_it_and_where
     assert f"{name}, used in {point.used_in}: {point.path} is missing" in unresolved()
 
 
-def test_a_parameter_home_assistant_dropped_fails_the_check_too(monkeypatch):
+def test_a_parameter_a_key_or_an_event_home_assistant_renamed_fails_the_check_too(monkeypatch):
+    from homeassistant.components import assist_pipeline
+    from homeassistant.components.assist_pipeline.default_pipeline import _DefaultPipelineProcessor
     from homeassistant.components.intent.timers import TimerManager
     monkeypatch.setattr(TimerManager, "start_timer", lambda self, device_id: None)
-    assert ("timer_start, used in sandbox.py: homeassistant.components.intent.timers:TimerManager.start_timer has no "
-            "conversation_command, conversation_agent_id") in unresolved()
+    monkeypatch.setattr(_DefaultPipelineProcessor, "recognize_intent", lambda self, conversation_id: {
+        "conversation_id": conversation_id, "device": None, "satellite_id": None, "language": "en"})
+    monkeypatch.setattr(assist_pipeline, "PipelineEventType", StrEnum("PipelineEventType", {
+        "INTENT_START": "intent-started", "INTENT_END": "intent-end", "RUN_END": "run-end"}))
+    assert [failure.partition(" has no ")[::2] for failure in unresolved()] == [
+        ("pipeline_events, used in recorder.py: homeassistant.components.assist_pipeline:PipelineEventType",
+         "intent-start"),
+        ("pipeline_intent_start, used in recorder.py: homeassistant.components.assist_pipeline.default_pipeline:"
+         "_DefaultPipelineProcessor.recognize_intent", "device_id"),
+        ("timer_start, used in sandbox.py: homeassistant.components.intent.timers:TimerManager.start_timer",
+         "conversation_command, conversation_agent_id")]
 
 
 def test_no_home_assistant_name_beyond_its_public_api_is_imported():

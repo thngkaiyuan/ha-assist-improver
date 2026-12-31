@@ -171,7 +171,8 @@ def _heard(hass, conversation_id):
         return {}
     # No public API names a conversation's pipeline run: assist_pipeline's own debug log of runs, read only here.
     with touchpoints.guarded(hass, "pipeline_debug"):
-        touchpoints.get(hass, "pipeline_runs")
+        for name in ("pipeline_runs", "pipeline_events"):
+            touchpoints.get(hass, name)
         for pipeline_id, runs in hass.data[touchpoints.get(hass, "pipeline_debug")].pipeline_debug.items():
             for run in runs.values():
                 step = next((e for e in reversed(run.events) if e.type in ("intent-start", "intent-end", "run-end")), None)

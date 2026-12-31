@@ -30,7 +30,7 @@ class Touchpoint(NamedTuple):
     path: str  # module:attribute
     feature: str  # Whose Repairs notice names it (FEATURES).
     used_in: str
-    needs: tuple[str, ...] = ()  # Its parameters, attributes, keys or enum values the improver relies on.
+    needs: tuple[str, ...] = ()  # Its parameters, attributes, keys (those of the data it gives) or enum values used.
 
 
 FEATURES = ("recording", "replays", "ai_models", "changes", "usage", "ha_tools")
@@ -53,6 +53,11 @@ TOUCHPOINTS = {
                                  "recording", "recorder.py"),
     "pipeline_runs": Touchpoint("homeassistant.components.assist_pipeline.runtime:PipelineData", "recording",
                                 "recorder.py", ("pipeline_debug",)),
+    "pipeline_events": Touchpoint("homeassistant.components.assist_pipeline:PipelineEventType", "recording",
+                                  "recorder.py", ("intent-start", "intent-end", "run-end")),
+    "pipeline_intent_start": Touchpoint(
+        "homeassistant.components.assist_pipeline.default_pipeline:_DefaultPipelineProcessor.recognize_intent",
+        "recording", "recorder.py", ("conversation_id", "device_id", "satellite_id", "language")),
     # Another integration's entities (scripts, automations, template entities), through its own entity platforms:
     # each core caller asks only for its own.
     "entity_platforms": Touchpoint("homeassistant.helpers.entity_platform:async_get_platforms", "recording",
@@ -95,6 +100,8 @@ TOUCHPOINTS = {
                               "sandbox.py", ("device_id", "conversation_command", "conversation_agent_id")),
     "timer_device": Touchpoint("homeassistant.components.intent.timers:TimerManager.is_timer_device", "replays",
                                "sandbox.py", ("device_id",)),
+    # What the sandbox's speech engine overrides to have no state.
+    "entity_state": Touchpoint("homeassistant.helpers.entity:Entity._async_write_ha_state", "replays", "standin.py"),
     # The person speaking, as the sandbox's stand-in for Home Assistant's accounts reports them.
     "auth_user": Touchpoint("homeassistant.auth.models:User", "replays", "replay.py, sandbox.py",
                             ("name", "is_admin", "groups", "permissions")),
@@ -167,7 +174,7 @@ def resolve(name):
 
 def _has(found, part):
     """Whether found still has part: a key, an enum value, an attribute (a dataclass field, one a class's __init__
-    sets, or one it declares), or a parameter."""
+    sets, or one it declares), a string a function gives as a key, or a parameter."""
     if isinstance(found, dict):
         return part in found
     if isinstance(found, type) and issubclass(found, Enum):
@@ -178,6 +185,8 @@ def _has(found, part):
             getattr(vars(k).get("__init__"), "__code__", None) for k in found.__mro__) if code is not None):
         return True
     if isinstance(found, type) and any(part in get_annotations(k, format=Format.STRING) for k in found.__mro__):
+        return True
+    if part in getattr(getattr(found, "__code__", None), "co_consts", ()):
         return True
     try:  # Annotations as written: evaluating them could fail on names imported only for type checking.
         return part in inspect.signature(found, annotation_format=Format.STRING).parameters
