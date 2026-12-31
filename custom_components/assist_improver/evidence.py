@@ -35,8 +35,7 @@ from homeassistant.helpers import llm
 
 from . import clock, happened, targets
 from .analyzer import done, reached
-from .cases import (HOME_ASSISTANT, NOT_AI, CaseError, calls_in, digest, is_ai, recording_turns, replayable_turns,
-                    user_of)
+from .cases import HOME_ASSISTANT, NOT_AI, CaseError, calls_in, is_ai, recording_turns, replayable_turns, user_of
 from .changes import RESOLVING, changed, setup_from_changes
 from .exploration import SessionView
 from .failures import contained
@@ -206,7 +205,7 @@ class Evidence:
 
     def __init__(self, sessions, today):
         self.sessions, self.today = sessions, today
-        self._replays = {}  # (Session, its setup's digest, None without a change) -> its replay_calls.
+        self._replays = {}  # (Session, its setup as written, None without a change) -> its replay_calls.
 
     def setup(self, hypothesis):
         """A hypothesis's changes as a sandbox runs them, on today's setup and the instructions now of the assistant of
@@ -379,7 +378,7 @@ class Evidence:
         ({session: how many it stands for}, sessions.alike's): signals for the roles to weigh, not regressions in
         themselves."""
         gate = asyncio.Semaphore(CONCURRENT)  # Recordings loaded at once; the workers' own limit is worker.job's.
-        change = digest(setup)
+        change = json.dumps(setup)  # In its order too: Home Assistant goes by that of an automation's variables.
 
         async def one(session):
             async with gate:

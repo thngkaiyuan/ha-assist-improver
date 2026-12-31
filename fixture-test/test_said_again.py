@@ -379,3 +379,18 @@ async def test_a_changes_check_says_the_households_other_requests_again(home, pr
     assert [(s["turn"], s.get("said") or s["tool"], short(s["before"]), short(s["after"]))
             for s in found["resolving_differently"]] == check.signals
     assert (found["sessions_checked"], found["skipped"], provider.asked) == (check.checked, [], [])
+
+
+@pytest.mark.asyncio
+async def test_a_draft_with_only_its_variables_put_in_order_is_checked_anew(home, provider):  # noqa: F811
+    """Home Assistant sets an automation's variables one after another, so one that uses a later one finds nothing."""
+    record = await had(home, provider, ([], [COSY]))
+    sessions = Sessions([{"recording_id": record["id"], "extra_turns": [], "goals": []}], [SessionView(record)])
+    sessions.today = await replay.setup_now(home.hass)
+    facts, answers = evidence.Evidence(sessions, sessions.today), []
+    room, line = ("room", "The study"), ("line", "{{ room }} is cosy.")
+    for variables in ([line, room], [room, line]):
+        mood = {**listens("Mood", COSY[0], says("{{ line }}")), "variables": dict(variables)}
+        [differs] = (await facts.check({"changes": [sentence(mood)]}))["resolution_signals"]["resolving_differently"]
+        answers.append(differs["after"]["says"])
+    assert answers == ["is cosy.", "The study is cosy."]
