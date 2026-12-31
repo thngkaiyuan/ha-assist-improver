@@ -234,12 +234,10 @@ def _moved(attributes, change):
 def reached(view, goal, until_turn=None):
     """Whether Assist's own changes reached a state or sequence goal; None for facts.
 
-    Only changes from the goal's turn up to (not including) until_turn count. A state goal is judged as Assist left
-    the device: reached when Assist's last change to what it asks for left the device in its target State (targets.py:
-    its state, and each setting it asks for, in any of its representations, numbers, a number's state too, within
-    tolerance), or, where Assist changed none of it, when the device was already there as the turn began. What anyone
-    else did after neither undoes it nor reaches it. A sequence goal is reached when Assist's changes pass through its
-    states in order.
+    Only changes from the goal's turn up to (not including) until_turn count. A state goal is reached when the device
+    ends in its target State (targets.py: its state, and each setting it asks for, in any of its representations,
+    numbers, a number's state too, within tolerance) because of Assist, or was already there and nobody moved it; a
+    sequence goal when Assist's changes pass through its states in order.
     """
     if goal["kind"] in ("fact", "ask", "action") or not goal.get("entity_id"):
         return None
@@ -261,16 +259,15 @@ def reached(view, goal, until_turn=None):
             states = states[1:]
         visited = iter(c["new"] for c in window if c["by"] in ASSISTANT)
         return bool(states) and all(any(s == v for v in visited) for s in states)
-    shown = targets.shown(view.source, entity)
-    there = lambda: (targets.same_state(domain, wanted_state, state, shown)  # noqa: E731
-                     and targets.holds(domain, wanted, attributes, shown))
-    met = there()
+    by_assistant = None  # None: unchanged in the window.
     for change in window:
         moved = change["new"] != state or bool(watched & set(change.get("attributes_changed") or {}))
-        state, attributes = change["new"], _moved(attributes, change)
-        if moved and change["by"] in ASSISTANT:  # A reading, or a setting it doesn't ask for, isn't one.
-            met = there()
-    return met
+        attributes = _moved(attributes, change)
+        if moved:  # Updates to what the goal doesn't ask for (readings, another setting) neither reach nor undo it.
+            state, by_assistant = change["new"], change["by"] in ASSISTANT
+    shown = targets.shown(view.source, entity)
+    return (targets.same_state(domain, wanted_state, state, shown) and targets.holds(domain, wanted, attributes, shown)
+            and by_assistant is not False)
 
 
 def home_couldnt(view, goal, goals):

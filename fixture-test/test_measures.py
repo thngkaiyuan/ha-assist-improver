@@ -136,26 +136,6 @@ def test_a_part_is_judged_to_the_next_request_for_its_device_as_its_root_is():
             assert list(late["goals"].values()) == ["unmet", "unmet", "met", "met"]
 
 
-def test_a_state_goal_is_as_assists_last_change_to_what_it_asks_for_left_the_device():
-    """DETAILS P9.10.1: a later change of Assist's to something else on the device neither brings in what someone did
-    to it meanwhile nor makes theirs its own; one to what the goal asks for judges the device as it then stood."""
-    def moved(entity, *steps):
-        home = view({entity: "off"}, *((entity, old, new, 1, by) for old, new, by, _ in steps))
-        for change, (*_, attributes) in zip(home.changes[entity], steps):
-            change["attributes_changed"] = attributes
-        return home
-    tint, dim = {"color_temp_kelvin": [2000, 4000]}, {"brightness": [255, 128], "brightness_pct": [100, 50]}
-    on, off = ("off", "on", "assistant", {}), ("on", "off", "a person", {})
-    goal, half = state(1, LAMP, "on"), state(1, LAMP, "on", attributes={"brightness_pct": 50})
-    for wanted, steps, met in ((goal, [on, off], "met"), (goal, [on, off, ("off", "off", "assistant", tint)], "met"),
-                               (goal, [("off", "on", "a person", {}), ("on", "on", "assistant", tint)], "unmet"),
-                               (half, [("off", "on", "a person", {}), ("on", "on", "assistant", dim)], "met"),
-                               (half, [on, ("on", "on", "a person", dim)], "unmet"),
-                               (half, [on, ("on", "on", "assistant", dim), off], "met")):
-        assert measures.judge(measures.goals_of({"turns": 1, "goals": [wanted]}), moved(LAMP, *steps),
-                              [1])["goals"] == {"1:0": met}, steps
-
-
 def test_a_wrap_up_is_met_once_its_root_was_met_with_nothing_else_of_the_roots_open_and_a_set_aside_one_is_neither():
     wrap = {"turn": 3, "summary": "Filed it", "kind": "wrap-up", "serves": 1}
     goals = measures.goals_of({"turns": 3, "goals": [state(1, LAMP, "on"), state(2, FAN, "off", serves=1), wrap]})
@@ -273,11 +253,10 @@ def test_a_replay_without_the_change_went_as_it_went_only_with_the_same_goals_tu
 
 def test_two_replays_compare_each_device_asked_for_at_once_so_one_traded_for_another_is_worse():
     """DETAILS P6.1.2: of two devices asked for at once, one more met is a gain and one lost for another is worse,
-    whichever the analysis names first; a replay that put back what Assist did, by someone, went as one that didn't."""
+    whichever the analysis names first."""
     dark = {LAMP: "off", FAN: "off"}
     lamp, fan, neither, both = (view(dark, *((e, "off", "on", 1) for e in lit)) for lit in ((LAMP,), (FAN,), (),
                                                                                             (LAMP, FAN)))
-    undone = view(dark, (LAMP, "off", "on", 1), (FAN, "off", "on", 1), (FAN, "on", "off", 1, "a person"))
     for named in ((LAMP, FAN), (FAN, LAMP)):
         goals = at_once(1, *((e, "on") for e in named))
         judged = lambda home: measures.judge(goals, home, [1])  # noqa: E731
@@ -287,7 +266,6 @@ def test_two_replays_compare_each_device_asked_for_at_once_so_one_traded_for_ano
         for one in (lamp, fan):
             assert measures.easier(judged(one), judged(neither)) and measures.easier(judged(both), judged(one))
             assert "didn't end as they did" in measures.went_as_it_went(judged(one), judged(neither))
-        assert measures.went_as_it_went(judged(both), judged(undone)) is None
 
 
 def test_a_change_helps_the_roots_it_meets_or_speeds_up_and_the_one_whose_side_effect_it_removes():
@@ -338,10 +316,9 @@ def test_a_replays_view_holds_its_own_changes_and_brightness_and_what_people_did
 
 
 def test_a_replays_view_holds_what_others_moved_between_turns_on_a_device_assist_changed_as_its_sandbox_did():
-    """Assist turned the lamp on, someone turned it off before turn 2, and turn 2 asked for it again (a goal of its own,
-    as the first was reached): the replay's sandbox puts the lamp off before turn 2 too (simulation.moved_by_others), so
-    its view has it off there, and a replay that misses it then leaves that goal unmet, not met by a lamp that stayed
-    on only in the view."""
+    """Assist turned the lamp on, someone turned it off before turn 2, and turn 2 asked again (a step): the replay's
+    sandbox puts the lamp off before turn 2 too (simulation.moved_by_others), so its view has it off there, and the
+    step is unmet as in the conversation, not met by a lamp that stayed on only in the view."""
     turns = recorded_turns({LAMP: "off"}, {LAMP: "off"})
     recorded = view({LAMP: "off"}, (LAMP, "off", "on", 1), (LAMP, "on", "off", 1, "person"), (LAMP, "off", "on", 2))
     recorded.log = [({"entity_id": LAMP, "at": made["at"], "old": {"state": made["old"]},
@@ -351,10 +328,8 @@ def test_a_replays_view_holds_what_others_moved_between_turns_on_a_device_assist
     home = measures.replay_view(turns, recorded, went(turns, (LAMP, "off", "on"), (LAMP, "off", "on")))
     assert [(c["during_turn"], c["new"], c["by"]) for c in home.changes[LAMP]] == [
         (1, "on", "assistant"), (1, "off", "someone else, between turns"), (2, "on", "assistant")]
-    goals = measures.goals_of({"turns": 2, "goals": [state(1, LAMP, "on"), state(2, LAMP, "on")]})
-    assert measures.judge(goals, home, [1, 2], {})["goals"] == {"1:0": "met", "2:1": "met"}
-    missed = measures.replay_view(turns, recorded, [*went(turns, (LAMP, "off", "on")), {"turn": 2, "changes": []}])
-    assert measures.judge(goals, missed, [1, 2], {})["goals"] == {"1:0": "met", "2:1": "unmet"}
+    goals = measures.goals_of({"turns": 2, "goals": [state(1, LAMP, "on"), step(2, 1)]})
+    assert measures.judge(goals, home, [1, 2], {})["goals"] == {"1:0": "met", "2:1": "unmet"}
 
 
 def test_a_replays_view_dates_each_change_by_the_turn_it_came_in_said_or_passed():

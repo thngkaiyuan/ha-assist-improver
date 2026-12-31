@@ -680,7 +680,7 @@ async def test_what_a_request_does_late_is_its_own_whenever_it_comes(
 @pytest.mark.parametrize("gap, automations, steps, changes, asked, met", [
     (100, automated({"delay": 60}, act("switch.turn_off", FAN), trigger={**OFF, "entity_id": MOTION}), None,
      [(90, MOTION, "off", None), (90.1, "automation.a", "on", "else", {"last_triggered": "2026-03-01T06:01:40+00:00"}),
-      (107, FAN, "on", "2"), (150.1, FAN, "off", "else")], (FAN, "on"), "met"),
+      (107, FAN, "on", "2"), (150.1, FAN, "off", "else")], (FAN, "on"), "unmet"),
     (300, [], None, [(50, TARGET, "on", None), (307, TARGET, "off", "2")], (TARGET, "off"), "met"),
     (300, [], [{"delay": 60}, act("text.set_value", "text.sign", value="{{ now().isoformat() }}")],
      [(2.1, "script.slow", "on", ""), (62, "text.sign", "2026-03-01T06:01:12+00:00", ""),
@@ -688,7 +688,7 @@ async def test_what_a_request_does_late_is_its_own_whenever_it_comes(
     (300, automated(act("switch.turn_on", PUMP)), None, [(62, FAN, "on", "a")], (FAN, "on"), None),
     (100, automated({"delay": 120}, act("switch.turn_off", FAN), trigger=OFF), None,
      [(2.1, "automation.a", "on", "a", {"current": 1}), (107, FAN, "on", "2"),
-      (122, "automation.a", "on", None, {"current": 0}), (130, FAN, "off", None)], (FAN, "on"), "met"),
+      (122, "automation.a", "on", None, {"current": 0}), (130, FAN, "off", None)], (FAN, "on"), "unmet"),
     (300, automated(act("media_player.media_pause", TV), trigger={**OFF, "entity_id": SATELLITE, "to": "listening"}),
      None, [(304, TV, "paused", "2a"), (307, FAN, "on", "2")], (FAN, "on"), "met"),
     (300, [], None, [(304, PUMP, "on", "2"), (307, FAN, "on", "2")], (FAN, "on"), "met"),
@@ -702,14 +702,12 @@ async def test_what_a_request_does_late_is_its_own_whenever_it_comes(
 async def test_a_change_that_does_nothing_is_never_better(hass, monkeypatch, effect_guards, gap, automations, steps,
                                                           changes, asked, met):
     """Assist switches the relay off, and in turn 2 is asked for something more (asked), met by the conversation's end
-    or not, and for the gate, which it misses, so a test of a change starts there. With an unrelated switch exposed it
-    goes as it does without, whoever set off what goes on meanwhile (DETAILS P6.2), and whatever came of turn 2's
-    request before its words (P6.6.1): the same goals met, and what was asked for ending the same, whoever moved it
-    last. A home that no longer comes to it (None) isn't tested."""
+    or not. With an unrelated switch exposed it goes as it does without, whoever set off what goes on meanwhile
+    (DETAILS P6.2), and whatever came of turn 2's request before its words (P6.6.1). A home that no longer comes to it
+    (None) isn't tested."""
     record = conversation(timedelta(seconds=gap))
     for entity_id, state in ((FAN, "off"), (PUMP, "off"), (MOTION, "on"), ("script.slow", "off"),
-                             ("automation.a", "on"), ("text.sign", "-"), (PORCH, "off"), (TV, "playing"),
-                             ("switch.gate", "off")):
+                             ("automation.a", "on"), ("text.sign", "-"), (PORCH, "off"), (TV, "playing")):
         device(record, entity_id, state)
     for turn in at_home(record, *changes)["turns"]:
         turn["source"]["exposure"][PORCH] = False
@@ -729,9 +727,7 @@ async def test_a_change_that_does_nothing_is_never_better(hass, monkeypatch, eff
     goals = measures.goals_of({"turns": 2, "goals": [
         {"turn": 1, "summary": "Relay off", "kind": "state", "entity_id": TARGET, "state": "off"},
         {"turn": 2, "summary": "And this", "kind": "state", "entity_id": entity_id, "state": state,
-         "serves": 1 if asked == (TARGET, "off") else None},
-        {"turn": 2, "summary": "The gate too", "kind": "state", "entity_id": "switch.gate", "state": "on",
-         "serves": 1 if asked == (TARGET, "off") else 2}]})
+         "serves": 1 if asked == (TARGET, "off") else None}]})
     nothing = {"title": "Nothing", "changes": [{"kind": "registry", "entity_id": PORCH, "expose": True}]}
     if met is None:
         with pytest.raises(simulate.Untestable, match="Tried 3 times without the change"):
@@ -740,10 +736,7 @@ async def test_a_change_that_does_nothing_is_never_better(hass, monkeypatch, eff
         test = await run(hass, runtime, goals, nothing)
         assert not test["validated"] and test["after"]["goals"]["2:1"] == met
         without, with_it = ((*(test[k][same] for same in ("goals", "turns_per_root_goal")),
-                             [s["entity_id"] for s in test[k]["side_effects_left"]],
-                             [c["new"] for step in runtime.replays.items[test[k]["plan"]]["steps"]
-                              for c in step["changes"] if c["entity_id"] == entity_id][-1:])
-                            for k in ("before", "after"))
+                             [s["entity_id"] for s in test[k]["side_effects_left"]]) for k in ("before", "after"))
         assert with_it == without
     assert effect_guards == []
 

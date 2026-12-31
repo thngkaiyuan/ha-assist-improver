@@ -1410,10 +1410,8 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
 - **P9.10 Met, unmet, can't be told.** Whether a goal was met (P2.3.3) is mostly deterministic: the home's start
   state plus the actions Assist ran give its end state. Code derives it, not a model. (Kai, 2026-10-23: '"reached" is
   deterministic from house's start state + actions run on drivers = house's end state')
-  - **P9.10.1** Only Assist's own changes count toward a goal met: a change the user made by hand doesn't. A device's
-    state is judged as Assist's last change to what the goal asks for left it, or, where Assist changed none of it, as
-    it stood when the turn began: what anyone or anything else does to it later doesn't undo the goal, as it doesn't
-    clear a side effect (P9.12.5). (LABELS.md; MILESTONE-4.md)
+  - **P9.10.1** Only Assist's own changes count toward a goal met: a change the user made by hand doesn't.
+    (LABELS.md; MILESTONE-4.md)
   - **P9.10.2** A goal can't be told when the evidence can't show it (the fan case). (Kai, 2026-10-23: "it plausible
     that the state is indeterminate")
   - **P9.10.3** A conversation's session expiring shows neither what the user wanted, nor whether it was met, nor how

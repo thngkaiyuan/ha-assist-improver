@@ -512,35 +512,6 @@ def test_each_device_missed_says_whether_the_home_could_do_it_whichever_the_anal
                                                                        HOME_COULDNT["unavailable"])
 
 
-def test_what_someone_else_does_to_a_device_after_assist_did_its_part_leaves_the_goal_met():
-    """DETAILS P9.10.1: Assist switched both off, and one is switched back on minutes later, the conversation still
-    recorded: at the plug, by someone signed in, or by an automation Assist's change set off. It's done, as its replay,
-    which has no such change, finds it: no trouble, the goal's own device or its part. Someone switching one off instead
-    of Assist never counts, nor does Assist's own work once Assist undoes it; one already off when asked was done then,
-    whoever moves it later."""
-    did = [("Off", "Fixture relay", [RELAY]), ("Off", "Fixture fridge", [FRIDGE])]
-    signed_in = {"id": "in-the-app", "parent_id": None, "user_id": "fixture-user"}
-    automation = {"id": "automation-run", "parent_id": "putback1-context-1", "user_id": None}
-    for back in (RELAY, FRIDGE):
-        for context in (NO_ONE, signed_in, automation):
-            record = put_back(home("putback1", [(BOTH_OFF, did, "Done.")]), back, "on", context)
-            assert view_of(record).changes[back][-1]["by"] not in analyzer.ASSISTANT
-            analysis = asked_for_both(record)
-            assert [g["reached"] for g in analysis["goals"]] == [True, True] and friction_by_goal(analysis) == {}
-
-    porch = {"turn": 1, "summary": "Porch off", "kind": "state", "entity_id": "switch.porch", "state": "off"}
-    for start, changes, reached in (("on", [(200, "off", NO_ONE)], False), ("on", [(200, "off", signed_in)], False),
-                                    ("off", [(200, "on", NO_ONE)], True), ("off", [], True), ("on", [], False),
-                                    ("on", [(3, "off", "assistant"), (4, "on", "assistant")], False),
-                                    ("off", [(3, "on", "assistant"), (200, "off", signed_in)], False),
-                                    ("on", [(3, "off", "assistant"), (200, "on", NO_ONE), (300, "off", NO_ONE)], True)):
-        record = with_device(home("moved001", [(BOTH_OFF, did, "Done.")]), "switch.porch", start, *changes)
-        for goals in ((porch, RELAY_OFF), (RELAY_OFF, porch)):
-            analysis = asked_for_both(record, *goals)
-            assert [g["reached"] for g in analysis["goals"] if g["entity_id"] == "switch.porch"] == [reached], changes
-            assert missed(analysis) == ({} if reached else {"Porch off": None})
-
-
 def test_the_proposer_and_the_reviewer_are_told_every_kind_of_friction_a_goal_left_unmet_among_them():
     """The proposer hears as many kinds of friction as there are (FRICTION_KINDS), and both roles hear of a goal
     left unmet as their input shows it: a goal started with reached false, why or home_couldnt; a kind unmet."""
