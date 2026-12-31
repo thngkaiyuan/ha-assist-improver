@@ -40,11 +40,18 @@ class Turn(TypedDict, total=False):
     # The home (snapshot.py): at and states; the first turn's, the whole moment too (registries, config, exposure,
     # scripts, automations, scenes, to-do items, household knowledge).
     source: dict
-    prepared: dict  # api_id, api_prompt, tools, provider_config (its subentry's data whole), context.
+    # api_id, api_prompt, tools, provider_config (its subentry's data whole), context, extra_system_prompt (what the
+    # request's own device or action told the AI besides).
+    prepared: dict
+    # What heard it, where it came through a voice assistant: device_id, satellite_id (both None: the app or a browser),
+    # language.
+    heard_by: dict
     pipeline: dict  # The voice assistant it ran through, as Home Assistant keeps it (Pipeline.to_json), where known.
     preparations: list[dict]  # The chat log as each answer was prepared.
     context_limitations: list[str]  # What the turn's record lacks when the assistant had no LLM API.
-    actions: list[ActionCall]  # The action calls under its request, in the order Home Assistant announced them.
+    # The action calls under its request, in the order Home Assistant announced them. The request is the first one's
+    # context, whoever answered (each automation's, where a sentence runs several); none called, none kept.
+    actions: list[ActionCall]
 
 
 class Recording(TypedDict, total=False):
@@ -57,7 +64,6 @@ class Recording(TypedDict, total=False):
     core_version: str
     integration_version: str
     status: str  # As in its summary.
-    pipeline_id: str  # The voice assistant it ran through, where its voice device or HA's pipeline runs showed it.
     events: list[dict]  # The chat log's events: at, type, data.
     turns: list[Turn]
     state_changes: list[dict]  # at, entity_id, old, new: every one while active, labelled by readers (digest.kept).
@@ -302,7 +308,6 @@ class ReplayEntry(TypedDict, total=False):
     # cancelled.
     error: dict | None  # type, message, and the turn it stopped at once it was saying its turns (DETAILS P6.6.5).
     notes: list[str]
-    usage: dict | None
     said: list[int]
     steps: list[dict]  # Each turn said (a test's before its branch: its baseline's): turn, input, reply, output,
     # changes (simulation.told), external_calls, a baseline's home after it (sandbox.moved), ...
@@ -465,13 +470,6 @@ class Checked(TypedDict):  # Triage → Analyze: the quick check found it needs 
     smooth: bool
 
 
-class CantImprove(TypedDict, total=False):  # The question when Home Assistant answered a turn itself (DETAILS P9.9.9).
-    turn: int  # The first turn it answered, not the AI.
-    quote: str  # What the household said there.
-    agent_id: str | None  # The AI the conversation was with, where it answered a turn.
-    pipeline_id: str | None  # The voice assistant it ran through, where the recording kept it.
-
-
 class Analysed(TypedDict):  # Analyze → Propose: the goals it carries.
     conversation: str
     round: int
@@ -493,7 +491,7 @@ class Written(TypedDict):  # Write up → Your review: what waits there for the 
 class Asked(TypedDict):  # Analyze or Propose → Your review: a question for the household; the round pauses there.
     conversation: str
     round: int
-    question: str | CantImprove
+    question: str
 
 
 class Answered(TypedDict):  # Your review → the stage that asked: the household's answer; the round goes on.

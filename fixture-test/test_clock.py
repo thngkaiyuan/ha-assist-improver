@@ -204,7 +204,7 @@ async def test_recorded_calls_replay_without_waiting_for_a_script_still_waiting(
         turn["source"]["exposure"]["script.slow"] = True
     scripts = {"slow": {"alias": "Slow", "sequence": [{"delay": {"minutes": 15}}, *porch()]}}
     found = await replay_calls(record, recorded_today(record, scripts=scripts, automations=[]))
-    assert [(turn, tool, result.get("acted_on")) for turn, tool, _, result in found] == [
+    assert [(turn, what["tool"], result.get("acted_on")) for turn, what, result in found if "tool" in what] == [
         (1, "script__slow", None), (3, "intent__HassTurnOn", ["script.slow"]),
         (4, "intent__HassTurnOff", [TARGET]), (4, "intent__HassTurnOn", [TARGET])]
     assert not any("error" in result for *_, result in found), found

@@ -166,16 +166,13 @@ async def _today(recorder, recording_ids, pinned=None):
     return out
 
 
-def _user(turn):
-    return (((turn.get("prepared") or {}).get("context") or {}).get("context") or {}).get("user_id")
-
-
 def _knowledge(recording):
     """The household knowledge as each turn rendered it for the person speaking."""
+    from custom_components.assist_improver.cases import asked
     from custom_components.assist_improver.household import as_text, render
     for turn in recording.get("turns") or []:
         knowledge = (turn.get("source") or {}).get("household")
-        render(knowledge, _user(turn))
+        render(knowledge, asked(turn)["context"]["user_id"])
         as_text(knowledge)
 
 

@@ -12,13 +12,13 @@ it.
 
 The sandbox runs on one clock (clock.py, DETAILS P6.2.5): seeded as the home at a recorded turn's moment, it starts
 then, and moves on to each later turn's recorded time before that turn (advance), timers due on the way firing at
-their times. Inside a turn the clock runs at real speed, but while the turn's tool calls run and its result settles
-(windows, snapshot), waits pass at once: a script's delay, a timed automation due before the next recorded turn.
+their times. Inside a turn the clock runs at real speed, but while it waits on Home Assistant (_answered) and its result
+settles (snapshot), waits pass at once: a script's delay, a timed automation due before the next recorded turn.
 """
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import ExitStack, asynccontextmanager, contextmanager, suppress
 from datetime import datetime
 import functools
 import json
@@ -31,13 +31,14 @@ from types import SimpleNamespace
 from homeassistant.const import EVENT_CALL_SERVICE, Platform
 from homeassistant.core import SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
 from . import clock, standin
-from .cases import CaseError
+from .cases import HOME_ASSISTANT, CaseError, _result, answered, asked, is_ai
 from .const import DOMAIN
-from .digest import kept
+from .digest import kept, requests_of
 from .happened import named
 from .recorder import Actions, change_record
 from .serialization import plain
@@ -51,14 +52,19 @@ THREAD_NAME = "assist-improver-sandbox"
 EXECUTOR_WORKERS = 64  # Threads for Home Assistant's blocking jobs, as its own loop has.
 TEARDOWN_TIMEOUT = 5  # Seconds the tasks left when a sandbox ends get to finish cancelling, as Home Assistant gives them.
 SANDBOX_LOG_LIMIT = 200
-# Real seconds the gap before a recorded turn may take (advance), or a script or call that code checks
-# (evidence._finished): well inside a worker call's limit, and far more than their waits need while they pass at once
-# (an automation's whole week of runs every 30 s takes about 9).
+# Real seconds the gap before a recorded turn may take (advance), a turn that still waits when the next one came
+# (_answered), or a script or call that code checks (evidence._finished): well inside a worker call's limit, and far
+# more than their waits need while they pass at once (an automation's whole week of runs every 30 s takes about 9).
 GAP_SECONDS = 30
 # Integrations a sandbox sets up for real (DETAILS P11.8), besides homeassistant, intent and llm (start), the storage
-# and YAML helpers the home has (setup_now's), the domains of the stand-ins' entities, and the improver for its
-# Assist tools (seed's filing); each with what Home Assistant sets up with it, its manifest's dependencies.
-CORE = ("conversation", "assist_pipeline", "sun", "script", "automation", "scene")
+# and YAML helpers the home has (setup_now's), the entity domains (PLATFORMS, and the stand-ins' own), and the improver
+# for its Assist tools (seed's filing); each with what Home Assistant sets up with it, its manifest's dependencies. The
+# Shopping List only where the home has it: Home Assistant's, with commands of its own.
+CORE = ("conversation", "assist_pipeline", "sun", "script", "automation", "scene", "shopping_list")
+# The entity domains Home Assistant sets up in any home, whatever devices it has, so its own commands know of each: all
+# but a calendar's and a to-do list's, which come with a device (its bootstrap's DEFAULT_INTEGRATIONS). An image
+# processor has no stand-in (standin.standable): its action is one beyond the home (_outside).
+PLATFORMS = sorted({p.value for p in Platform} - {"calendar", "todo", "image_processing"})
 # Never set up in a sandbox, whatever the home or Assist's tools name, or what depends on it (_closed): the
 # Supervisor's integration, whose services act on the host, the cloud, the network and discovery, and the recorder
 # (DETAILS P11.8, P11.8.3).
@@ -119,38 +125,57 @@ async def advance(hass, at):
             hass.loop.clock.move_to(moment)
 
 
-@contextmanager
-def _tool_windows(hass, conversation_id, cap):
-    """In a sandbox's loop, while a turn runs: a window (clock.Window, never past cap) from each assistant message
-    with tool calls Home Assistant runs being added to the conversation's chat log (its stream has ended) until the
-    last of their results is (the next model call starts there)."""
+@asynccontextmanager
+async def _answered(hass, conversation_id, agent_id, actions, cap):
+    """In a sandbox's loop, while a turn is answered: what it adds to the conversation's chat log after the person's
+    words, a call it makes in a context of its own going in its call log (actions) too. Its waits pass at once
+    (clock.Window), never past cap, while they're Home Assistant's: until its AI (agent_id) is asked, if ever; then from
+    each of the AI's messages with tool calls Home Assistant runs (its stream has ended) until the last of their results
+    (the next model call starts there). A turn that still waits once nothing more can happen before cap gets GAP_SECONDS
+    real seconds, then it's one that wasn't finished."""
     subscribe, events = resolve("chat_log_subscribe"), resolve("chat_log_events")
-    open_ = {}  # "window" and the "calls" whose results it waits for, while one is open.
+    loop, sandbox, added, running = hass.loop, hass.data[SANDBOX_KEY], [], set()  # running: the tool calls.
+    sandbox.consulted = False
 
-    def close():
-        if open_:
-            open_.pop("window").__exit__()
-            open_.clear()
+    def wait():
+        window = loop.window = clock.Window(loop, cap)
+        window.settled.add_done_callback(lambda _: loop.call_later(
+            GAP_SECONDS, lambda: loop.window is window and limit.reschedule(loop.time())))
+
+    @callback
+    def ai_asked(_):  # Its entity's state says when.
+        loop.window, sandbox.consulted = None, True
 
     def heard(chat, kind, data):
         if chat != conversation_id or kind != events.CONTENT_ADDED:
             return
         content = plain(data.get("content") or {})
-        if content.get("role") == "assistant":
-            if calls := {c["id"] for c in content.get("tool_calls") or [] if not c.get("external")}:
-                close()
-                open_.update(window=clock.Window(hass.loop, cap).__enter__(), calls=calls)
-        elif content.get("role") == "tool_result" and open_:
-            open_["calls"].discard(content.get("tool_call_id"))
-            if not open_["calls"]:
-                close()
+        if content.get("role") != "user":
+            added.append(content)
+        if calls := {c["id"] for c in content.get("tool_calls") or [] if not c.get("external")}:
+            running.update(calls)
+            wait()
+        elif content.get("tool_call_id") in running:
+            running.remove(content["tool_call_id"])
+            if not running:
+                loop.window = None
     with relied_on("chat_log_subscribe"):
-        unsubscribe = subscribe(hass, heard)
+        unsubscribe = [subscribe(hass, heard)]
+    unsubscribe.append(async_track_state_change_event(hass, [agent_id] if is_ai(agent_id) else [], ai_asked))
+    sandbox.actions.asked(None, actions)
+    wait()
     try:
-        yield
+        async with asyncio.timeout(None) as limit:
+            yield added
+    except TimeoutError:
+        if not limit.expired():  # The provider's own.
+            raise
+        raise CaseError("The assistant didn't finish this turn") from None
     finally:
-        unsubscribe()
-        close()
+        sandbox.actions.settled(None)
+        loop.window = None
+        for stop in unsubscribe:
+            stop()
 
 
 STATS = {"started": 0, "start_seconds": 0.0, "slowest_start": 0.0, "assistants": 0, "assistant_seconds": 0.0,
@@ -179,7 +204,10 @@ class Sandbox:
         # under an id of its own, as at home (run_turn).
         self.conversations = {}
         self.moving = set()  # Devices the recording shows reporting their movement (simulation.reports_movement).
-        self.machinery = set()  # The voice assistant's own entities, as today's pipeline has them (digest.machinery).
+        self.machinery = set()  # The voice assistant's own entities (digest.machinery).
+        self.words = None  # What the voice assistant's stand-in speech engine hears (standin.EAR), in the turn it's at.
+        self.asked = False  # The AI asked something in a test's kept turns, or since (carry): the next turn is its.
+        self.consulted = False  # Whether the AI was asked in the turn it's at (_answered).
         self.cut = set()  # The improver's own AI Tasks (settings.own_models).
         self.recorded = {}  # What the recording answered and failed (replay.recorded): answers to the same calls.
         self.failures = {}  # (entity_id, turn's at) -> {action that failed on it then: its error} (recorded's failed).
@@ -323,8 +351,9 @@ def _units(config):
 
 def setup_of(today):
     """What a sandbox sets up of today's setup (replay.setup_now's, with replay.today's assistant) beyond the home:
-    its config entries, storage and YAML helpers and actions, and the assistant's own entry (load_assistant's)."""
-    return {**{k: today.get(k) or {} for k in ("entries", "helpers", "services")},
+    its config entries, storage and YAML helpers, custom sentences and actions, and the assistant's own entry
+    (load_assistant's)."""
+    return {**{k: today.get(k) or {} for k in ("entries", "helpers", "sentences", "services")},
             "assistant": ((today.get("assistant") or {}).get("entry") or {}).get("entry_id")}
 
 
@@ -366,8 +395,9 @@ def _store(folder, home, setup, groups):
     """Today's registries in Home Assistant's own storage form, for it to load whole (a stand-in's entity under the
     stand-in integration, its unique ID its integration's and its own: two integrations may share one; no entry until
     its stand-in's adds it, so moving its device to the stand-in doesn't remove it); the states
-    Home Assistant's own integrations restore (a helper's value, an automation on or off, when a script last ran); and
-    the helpers' own storage, as today's but for a counter's and a timer's restore (_as_left)."""
+    Home Assistant's own integrations restore (a helper's value, an automation on or off, when a script last ran);
+    the helpers' own storage, as today's but for a counter's and a timer's restore (_as_left); and the home's custom
+    sentence files."""
     import attr
     from homeassistant.helpers import (area_registry as ar, device_registry as dr, entity_registry as er,
                                        floor_registry as fr, label_registry as lr, restore_state)
@@ -423,6 +453,10 @@ def _store(folder, home, setup, groups):
         if (store := helper.get("storage")) is not None:
             items = [_as_left(domain, i) for i in store["data"]["items"]]
             (storage / domain).write_text(json.dumps({**store, "data": {**store["data"], "items": items}}))
+    for name, text in (setup.get("sentences") or {}).items():
+        path = folder / "custom_sentences" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
 
 
 def _known(home, domains):
@@ -439,22 +473,20 @@ def _as_left(domain, settings):
 
 
 def seed_options(today, turn):
-    """What today's setup (replay.setup_now's) says the sandbox needs for a recorded request: the entity domains
-    Assist's tools come from (a light's intents), the request's device when it runs timers, and whether Assist can file
-    the conversation."""
+    """What today's setup (replay.setup_now's) says the sandbox needs for a recorded request: the request's device when
+    it runs timers, and whether Assist can file the conversation."""
     from .llm import FileImprovement
-    names, device = today["tools"], turn["prepared"]["context"].get("device_id")
-    return {"integrations": sorted({n.split("__", 1)[0] for n in names if "__" in n} & {p.value for p in Platform}),
-            "timer_device": device if device and device in today["timers"] else None,
-            "filing": FileImprovement.name in names}
+    device = asked(turn)["device_id"]
+    return {"timer_device": device if device and device in today["timers"] else None,
+            "filing": FileImprovement.name in today["tools"]}
 
 
-async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=False, scripts=None,
-               automations=None, exposure_changes=None, moving=(), machinery=(), cut=(), recorded=None):
+async def seed(hass, *, person=None, timer_device=None, filing=False, scripts=None, automations=None,
+               exposure_changes=None, moving=(), machinery=(), cut=(), recorded=None):
     """Make the sandbox the home it was started as (Sandbox.start: snapshot.at_moment's, today's setup at a recorded
     moment): Home Assistant's own integrations set up for real (CORE, the home's scenes, storage and YAML helpers, the
-    entity domains Assist's tools come from), a stand-in entry per config entry with devices (standin.py), every other
-    state as it was; calls beyond the home stood in (outside); then its scripts and automations, which create their own
+    entity domains any home has), a stand-in entry per config entry with devices (standin.py), every other state as it
+    was; calls beyond the home stood in (outside); then its scripts and automations, which create their own
     entities. A change comes as the home it makes (changes.changed); exposure_changes ({entity_id: exposed}), what it
     shows or hides, must name what Home Assistant loads. moving: the devices that report their movement
     (simulation.reports_movement); machinery: the voice assistant's own entities (digest.machinery), and cut: the
@@ -464,6 +496,7 @@ async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=
     from homeassistant.components.intent import async_register_timer_handler
     from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
     from homeassistant.core import CoreState
+    from .llm import REPLAYED_FILING
     expose = resolve("sandbox_exposure")  # No public API exposes an entity, nor runs HA without starting it.
     resolve("running_state")
     sandbox = hass.data[SANDBOX_KEY]
@@ -476,24 +509,30 @@ async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=
     sandbox.moving, sandbox.machinery, sandbox.cut = set(moving), set(machinery), set(cut)
     sandbox.recorded = recorded or {}
     sandbox.failures = {(f["entity_id"], _moment(f["at"])): f["errors"] for f in sandbox.recorded.get("failed") or []}
-    if filing:
-        from .llm import REPLAYED_FILING
-        hass.data[REPLAYED_FILING] = True
-        if not await set_up(hass, DOMAIN):  # Assist asks the platforms of set-up integrations.
-            raise RuntimeError("The sandbox could not set up the improver")
     for entry_id, entry in (setup.get("entries") or {}).items():  # A core integration's own entry (the sun's).
         if entry["domain"] in CORE and not entry.get("disabled_by"):
             await set_up(hass, entry["domain"], by=lambda: hass.config_entries.async_add(_entry(entry_id, entry)))
+    for entity_id in filter(hass.states.get, source.get("todo") or {}):  # The Shopping List's, the only one here yet.
+        call, had = functools.partial(hass.services.async_call, blocking=True), source["todo"][entity_id]["items"]
+        for item in had:
+            await call("shopping_list", "add_item", {"name": item["summary"]})
+        made = await call("todo", "get_items", {"entity_id": entity_id}, return_response=True)
+        for item, was in zip(made[entity_id]["items"], had):
+            if was["status"] == "completed":
+                await call("todo", "update_item", {"entity_id": entity_id, "item": item["uid"], "status": "completed"})
     platforms = {p.value for p in Platform}
     # The home's own scenes and helpers come before the stand-ins: Home Assistant sets an integration up once, so one a
     # stand-in's entity brought in would never get the home's. And before _outside, which would take their actions.
-    wanted = [d for d in ("conversation", "assist_pipeline", "sun", "scene", *(setup.get("helpers") or {}),
-                          *integrations) if d not in hass.config.components]
+    # The improver after conversation, which it depends on: Assist asks what's set up for its tools.
+    helpers = setup.get("helpers") or {}
+    wanted = [d for d in dict.fromkeys(("conversation", "sun", "scene", *helpers, *PLATFORMS, "assist_pipeline",
+                                        *([DOMAIN] if filing else ()))) if d not in hass.config.components]
+    hass.data[REPLAYED_FILING] = filing
     for domain in wanted:
-        yaml = ((setup.get("helpers") or {}).get(domain) or {}).get("yaml") or {}
+        yaml = helpers.get(domain, {}).get("yaml", {})
         conf = {"scene": source.get("scenes")} if domain == "scene" else {
             key: {i: _as_left(domain, settings) for i, settings in items.items()} for key, items in yaml.items()}
-        if not await set_up(hass, domain, conf):
+        if not await set_up(hass, domain, conf) and domain not in PLATFORMS:  # Home Assistant goes on without those.
             raise RuntimeError(f"The sandbox could not set up {domain}")
     # Set as it was too: one with a value of its own to start at (initial) started there.
     await _reproduce(hass, _known(source, [d for d in wanted if d.startswith("input_")]))
@@ -514,6 +553,7 @@ async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=
                 await hass.services.async_call("scene", "create", {"scene_id": name, "entities": as_is}, blocking=True)
             else:
                 found.setdefault(domain, []).append(entity_id)
+    sandbox.groups[standin.EAR] = {"title": "Recorded words", "registered": [], "entities": {"stt": [standin.EAR]}}
     for group, found in sandbox.groups.items():
         made = await set_up(
             hass, standin.STANDIN, platforms=found["entities"], by=lambda: hass.config_entries.flow.async_init(
@@ -828,51 +868,77 @@ async def system_prompt(hass, llm_context, api_id, prompt):
 MARKED = ("changes", "commands", "outside", "unsimulated")  # A turn's own lists (run_turn).
 
 
-async def run_turn(hass, text, conversation_id, context, language, agent_id, device_id=None, watch=(), until=None):
-    """One Assist turn as Home Assistant runs it at home, on the household's assistant loaded here (load_assistant),
-    at the recorded turn's time: HA opens the chat session and log as its pipeline does, the assistant renders its
-    prompt, builds its tools, asks its model and runs each tool call here, at once, as it comes, waits inside them
-    passing at once (_tool_windows), never past until (the next recorded turn's time, ISO; None: none). Its answer:
-    what the turn added to the chat log after the person's words (each as HA gives it), the provider's usage as the
-    assistant traces it, the watched entities' attributes after, the turn's call log (each action it set off, a
-    script's own among them, as recorded at home: recorder.Actions), and once everything the turn set off has run or
-    until came (snapshot), the home's changes, commands and calls beyond it (outside), and what of it wasn't simulated
-    (unemulated), the turn's own; and what caused the changes so far (caused: simulation.causes)."""
+async def run_turn(hass, text, conversation_id, context, language, agent_id, device_id=None, satellite_id=None,
+                   extra_system_prompt=None, voice=None, watch=(), until=None):
+    """One turn, said as at home at the recorded turn's time, in its context (its id made here, where the recording
+    names none): to the voice assistant that heard it (voice: its settings today, replay.voice_of), Home Assistant
+    deciding who answers (_heard); where none did, or its AI had just asked something, to the household's assistant
+    loaded here, or Home Assistant's own (agent_id). Its waits pass at once (_answered), never past until (the next
+    recorded turn's time, ISO; None: none). Its answer: what it added to the chat log after the person's words (each as
+    HA gives it), who answered and the calls its provider ran (as cases.recording_turns has them; an AI's error is the
+    machinery's: raised), the watched entities' attributes after, its call log (each action it set off, a script's own
+    among them: recorder.Actions), and once everything it set off has run or until came (snapshot), the home's changes,
+    commands and calls beyond it (outside), what of it wasn't simulated (unemulated), and what caused the changes so far
+    (caused: simulation.causes)."""
     from homeassistant.components import conversation
     from homeassistant.core import Context
     from homeassistant.helpers import chat_session
-    sandbox, usage = hass.data[SANDBOX_KEY], []
-    marks = {k: len(getattr(sandbox, k)) for k in MARKED}
-    sandbox.requests[context["id"]] = ""  # Nothing here has its context before its words.
-    sandbox.actions.watch(None, context["id"], actions := [])  # Until what the turn set off has run (snapshot).
+    sandbox = hass.data[SANDBOX_KEY]
+    marks, request = {k: len(getattr(sandbox, k)) for k in MARKED}, Context(**context)
+    came = {"at": dt_util.utcnow().isoformat()}
+    sandbox.actions.watch(None, request.id, actions := [])  # As a recording keeps them (DETAILS P8.2.10).
     with chat_session.async_get_chat_session(  # Its owner: whoever says the turn (async_converse).
-            hass, sandbox.conversations.get(conversation_id, conversation_id), context=None) as session, \
-            conversation.async_get_chat_log(hass, session) as chat_log, \
-            _tool_windows(hass, session.conversation_id, _epoch(until)):
+            hass, sandbox.conversations.get(conversation_id, conversation_id), context=None) as session:
         sandbox.conversations[conversation_id] = session.conversation_id
-        start = len(chat_log.content)
-        resolve("chat_log_trace")  # What a provider reports of a turn reaches only the chat log's trace.
-        traced = chat_log.async_trace
-
-        def trace(agent_details):  # As the assistant reports it, provider-neutral (absent: unknown, never zero).
-            if isinstance(agent_details.get("stats"), dict):
-                usage.append(plain(agent_details["stats"]))
-            traced(agent_details)
-        with relied_on("chat_log_trace"):
-            chat_log.async_trace = trace
-        result = await conversation.async_converse(
-            hass, text, session.conversation_id, Context(**context), language=language, agent_id=agent_id,
-            device_id=device_id)
-        added = chat_log.content[start:]
-        if added and added[0].role == "user":
-            added = added[1:]
+        said = {"conversation_id": session.conversation_id, "context": request, "device_id": device_id,
+                "satellite_id": satellite_id}
+        async with _answered(hass, session.conversation_id, agent_id, actions, _epoch(until)) as added:
+            if voice and not sandbox.asked:
+                reply = await _heard(hass, text, {**voice, "conversation_engine": agent_id}, added, **said,
+                                     conversation_extra_system_prompt=extra_system_prompt)
+            else:
+                result = await conversation.async_converse(hass, text, language=language, agent_id=agent_id, **said,
+                                                           extra_system_prompt=extra_system_prompt)
+                reply, sandbox.asked = result.response.as_dict(), result.continue_conversation
+    who = answered(added, added[-1] if added else {})
+    if reply["response_type"] == "error" and is_ai(who["answered_by"]):  # HA's own commands' is their answer.
+        raise HomeAssistantError(((reply.get("speech") or {}).get("plain") or {}).get("speech") or "error")
     found = await snapshot(hass, watch, until)
-    return {"content": plain([c.as_dict() for c in added]), "reply": plain(result.response.as_dict()),
-            "usage": usage, "attributes": plain(found["attributes"]),
+    sandbox.requests = requests_of({"source": came, "prepared": {"context": {"context": request.as_dict()}},
+                                    "actions": actions}) | sandbox.requests  # As requests() takes a recording's.
+    return {"content": added, **who, "attributes": plain(found["attributes"]), "actions": list(actions),
             **{k: plain(found[k][marks[k]:]) for k in marks if k != "unsimulated"},
-            "actions": [{k: v for k, v in a.items() if k != "context"} for a in actions],  # Its ids differ each run.
             "caused": causes(sandbox.changes, sandbox.requests),  # What moved between turns can act in a later one.
             "unemulated": found["unsimulated"][marks["unsimulated"]:]}
+
+
+async def _heard(hass, text, voice, added, **said):
+    """Words said to a voice assistant (voice: its settings), by Home Assistant's public way in for voice devices, from
+    speech to answer, the speech engine a stand-in that hears the words (standin.EAR): the answer's response, a run's
+    error too. Where its AI wasn't asked (Sandbox.consulted), the error Home Assistant left in the chat log (added) is
+    its own answer, though logged as its AI's."""
+    from homeassistant.components import assist_pipeline, stt
+    ran = {}
+    hass.data[SANDBOX_KEY].words = text
+    ours = assist_pipeline.async_get_pipeline(hass)  # The sandbox's one, set up as the one that heard the words.
+    await assist_pipeline.async_update_pipeline(hass, ours, stt_engine=standin.EAR, **voice)
+
+    async def silence():
+        yield b""
+    await assist_pipeline.async_pipeline_from_audio_stream(
+        hass, event_callback=lambda event: ran.update({event.type: event.data}), pipeline_id=ours.id,
+        stt_metadata=stt.SpeechMetadata(
+            language=voice["stt_language"], format=stt.AudioFormats.WAV, codec=stt.AudioCodecs.PCM,
+            bit_rate=stt.AudioBitRates.BITRATE_16, sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+            channel=stt.AudioChannels.CHANNEL_MONO),
+        stt_stream=silence(), audio_settings=assist_pipeline.AudioSettings(is_vad_enabled=False),
+        end_stage=assist_pipeline.PipelineStage.INTENT, **said)
+    if error := ran.get(assist_pipeline.PipelineEventType.ERROR):
+        if added and not hass.data[SANDBOX_KEY].consulted:
+            added[-1]["agent_id"] = HOME_ASSISTANT
+        return {"response_type": "error", "speech": {"plain": {
+            "speech": (added[-1].get("content") if added else None) or error["message"]}}}
+    return ran[assist_pipeline.PipelineEventType.INTENT_END]["intent_output"]["response"]
 
 
 def home_now(hass):
@@ -903,7 +969,8 @@ async def carry(hass, conversation_id, llm_context, steps):
     conversation, as Home Assistant keeps a conversation's history, through its public conversation API: each turn's
     words, then the baseline's replies, tool calls and their results, which no tool runs again. steps: the
     baseline's, each {input, output: what Assist added, as run_turn gives it}. The assistant builds its own prompt and
-    tools at the branch turn, as at a conversation's first."""
+    tools at the branch turn, as at a conversation's first. A last reply that asks something has Home Assistant send
+    the next turn to the AI, whatever would answer it otherwise (run_turn)."""
     from homeassistant.components import conversation
     from homeassistant.helpers import chat_session, llm
     sandbox, context = hass.data[SANDBOX_KEY], llm_context
@@ -935,12 +1002,13 @@ async def carry(hass, conversation_id, llm_context, steps):
                         agent_id=item["agent_id"], tool_call_id=item["tool_call_id"], tool_name=item["tool_name"],
                         result=results[item["tool_call_id"]]))
         await chat_log.async_provide_llm_data(context)  # No API: the assistant's own comes at the branch turn.
+        sandbox.asked = chat_log.continue_conversation
 
 
 def _tool_result(item):
-    """A tool result as HA's chat log gives it (tool_result: before 2026.10), as Home Assistant's ToolResult."""
+    """A tool result as HA's chat log gives it, as Home Assistant's ToolResult."""
     from homeassistant.helpers import llm
-    found = item["result"] if "result" in item else {"data": item.get("tool_result")}
+    found = _result(item)
     return llm.ToolResult(data=found.get("data"), error=bool(found.get("error")))
 
 

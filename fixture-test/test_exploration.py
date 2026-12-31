@@ -15,6 +15,7 @@ from test_milestone1 import recording_hass  # noqa: F401
 from custom_components.assist_improver import analyzer
 from custom_components.assist_improver.exploration import SessionAPI, SessionView
 from custom_components.assist_improver.reflective import run_role
+from custom_components.assist_improver.sessions import brief
 
 
 def test_overview_starts_with_turn_one_rooms_and_tools():
@@ -49,7 +50,12 @@ def test_the_overview_lists_each_tool_call_with_its_result_and_the_devices_touch
     record["turns"][0]["actions"] = [{"action": SCRIPT, "data": {}}, {  # The script's own action, and its call.
         "action": "tts.speak", "data": {"entity_id": ["tts.fixture_engine"], "media_player_entity_id": "media_player.x",
                                         "message": "Dinner"}, "under": 0}]
-    assert SessionView(record).devices_touched() == {TARGET, SCRIPT, "tts.fixture_engine", "media_player.x"}
+    motion = {"entity_id": "binary_sensor.hall_motion", "at": record["state_changes"][0]["at"],
+              "old": {"state": "off"}, "new": {"state": "on"}}  # The home's own, meanwhile.
+    seen = SessionView({**record, "state_changes": [*record["state_changes"], motion]})
+    assert seen.devices_called() == {TARGET, SCRIPT, "tts.fixture_engine", "media_player.x"}
+    assert seen.devices_touched() == {*seen.devices_called(), "binary_sensor.hall_motion"}
+    assert brief(seen, record["id"])["called"] == sorted(seen.devices_called())
 
 
 def test_turns_carry_their_own_state_changes():
@@ -305,7 +311,8 @@ def test_internal_recorder_notes_stay_out_of_the_overview():
 
 
 def test_locally_handled_turns_are_read_for_analysis_but_not_replay():
-    """HA can handle a request itself and delete the conversation before the recorder sees it again."""
+    """HA can handle a request itself and delete the conversation before the recorder sees it again. One from before
+    its call log was kept can't be replayed, and says so."""
     from custom_components.assist_improver.cases import CaseError, recording_turns
     record = make_recording()
     content = record["chat_log"]["content"]
@@ -313,11 +320,14 @@ def test_locally_handled_turns_are_read_for_analysis_but_not_replay():
                         + [{"type": "content_added", "data": {"content": m}} for m in content[1:]])
     record["chat_log"] = {**record["chat_log"], "content": content[:1]}  # The stale final copy.
     for turn in record["turns"]:
-        turn.pop("preparations", None), turn.pop("prepared", None)
+        turn.pop("preparations", None), turn.pop("prepared", None), turn.pop("actions", None)
+    for event in record["events"][1:]:
+        if event["data"]["content"]["role"] == "assistant":
+            event["data"]["content"]["agent_id"] = "conversation.home_assistant"
     turns = recording_turns(record, replay=False)
-    assert len(turns) == len(record["turns"]) and all(t["handled_locally"] for t in turns)
-    assert SessionView(record).read_turn(1)["handled_by"].startswith("Home Assistant itself")
-    with pytest.raises(CaseError):
+    assert len(turns) == len(record["turns"]) and all(t["answered_by"] == "conversation.home_assistant" for t in turns)
+    assert SessionView(record).read_turn(1)["answered_by"] == "Home Assistant itself, not the AI"
+    with pytest.raises(CaseError, match="What was done at turn 1 wasn't kept then"):
         recording_turns(record)
 
 

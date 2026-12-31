@@ -176,7 +176,7 @@ async def test_a_goal_or_session_ha_cant_check_is_said_so_and_the_other_facts_co
         if setup is not None and recording is record:
             raise RuntimeError("the worker stopped")
         if recording is not record:  # One the sandbox says it can't replay: skipped with why, no problem.
-            raise CaseError("Cannot backfill missing historical identity")
+            raise CaseError("This conversation was compacted")
         return []
     monkeypatch.setattr(evidence, "replay_calls", replay_calls)
     other = SimpleNamespace(recording={**record})
@@ -185,8 +185,8 @@ async def test_a_goal_or_session_ha_cant_check_is_said_so_and_the_other_facts_co
         return other if session == "otherone" else view
     sessions.load = load_either
     with collecting(problems):
-        signals = await found.resolution_signals(setup, ["syntheti", "otherone"])
-    assert signals["skipped"] == ["otherone: Cannot backfill missing historical identity",
+        signals = await found.resolution_signals(setup, {"syntheti": 1, "otherone": 1})
+    assert signals["skipped"] == ["otherone: This conversation was compacted",
                                   "syntheti: replay: RuntimeError: the worker stopped"]
     assert signals["sessions_checked"] == 0
     assert {(p["item"], p["error"].split(":")[0]) for p in problems} == {

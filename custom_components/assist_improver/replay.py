@@ -11,18 +11,20 @@ sandbox runs in a replay worker of its own (worker.py); the real instance only d
 (simulate.Trial).
 """
 
+from contextlib import suppress
 from copy import deepcopy
+from pathlib import Path
 
+from homeassistant.components.assist_pipeline import async_get_pipelines
 from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, llm
 
-from .cases import CaseError
+from .cases import HOME_ASSISTANT, CaseError, asked, is_ai, user_of
 from .changes import changed
 from .const import DOMAIN
 from .digest import machinery
 from .household import render
-from .recorder import _pipeline, _pipeline_record
 from .reflective import role_marker
 from .sandbox import seed_options, setup_of
 from .serialization import plain
@@ -34,6 +36,7 @@ from .touchpoints import Broken, get, guarded, relied_on, report
 from .trace import span
 from .worker import Refused, RemoteSandbox, WorkerError, context_data
 
+SENTENCES = {"conversation", "intent_script"}  # What teaches Home Assistant's own commands more of them in YAML.
 GONE = "The assistant this conversation used is no longer set up, so it can't be replayed."
 
 
@@ -64,7 +67,7 @@ class SandboxHome:
     async def start(self):
         if self.sandbox is not None:
             return
-        user_id = _user_id(self.first_turn)
+        user_id = user_of(self.recording)
         source = self.source
         person = await _person(self.hass, user_id, source.get("states") or {})
         self.sandbox = await RemoteSandbox.start(self.hass, source.get("time_zone") or self.hass.config.time_zone,
@@ -75,7 +78,7 @@ class SandboxHome:
                     "seed", person=person, options=seed_options(self.today, self.first_turn),
                     scripts=source.get("scripts") or {}, automations=source.get("automations") or [],
                     exposure_changes=self.change.get("exposure"), moving=reports_movement(self.recording),
-                    machinery=sorted(machinery(self.recording, _pipeline_now(self.hass, self.recording))),
+                    machinery=sorted(machinery(self.recording)),
                     cut=sorted(own_models(self.hass)), recorded=recorded(self.recording, self.today["tools"]))
         except Exception as err:
             await self.stop()
@@ -86,7 +89,7 @@ class SandboxHome:
         if (knowledge := self.knowledge()) is not None:
             await self.sandbox.call("household", knowledge=knowledge)
             lines = render(knowledge, user_id)
-            # Never a test without the lines it's meant to read: the sandbox's fault.
+            # Never a test without the lines its AI is meant to read: the sandbox's fault.
             if lines and lines not in ((await self.assist(self.first_turn))["api_prompt"] or ""):
                 raise WorkerError("Assist didn't read the household knowledge in the sandbox")
 
@@ -94,13 +97,11 @@ class SandboxHome:
         """Assist's system prompt, its own part (api_prompt) and its tools, as Home Assistant builds them in the sandbox
         for this recorded request, with the assistant's instructions now (or a change's)."""
         await self.start()
-        ctx = turn["prepared"]["context"]
-        context = llm.LLMContext(**{**ctx, "context": Context(**(ctx.get("context") or {}))})
         template = self.change.get("prompt")
         if template is None:
-            template = self.today["assistant"]["entry"]["subentries"][0]["data"].get("prompt")
-        return await self.sandbox.call("prompt", context=context_data(context), api_id=llm.LLM_API_ASSIST,
-                                       template=template)
+            template = self.today["provider"].get("options", {}).get("prompt")
+        return await self.sandbox.call("prompt", context=context_data(llm_context(turn)),
+                                       api_id=llm.LLM_API_ASSIST, template=template)
 
     async def observe(self, source, moves):
         return await self.sandbox.call("observe", source=source, moves=moves)
@@ -111,9 +112,12 @@ class SandboxHome:
 
     async def load_assistant(self):
         """The household's assistant in the sandbox, from its own config entry as it's set up now, a change's
-        instructions in place of its own and only the LLM APIs it keeps: its entity id there."""
+        instructions in place of its own and only the LLM APIs it keeps: its entity id there. With no AI (today),
+        Home Assistant's own agent."""
         from homeassistant.loader import IntegrationNotFound, async_get_integration
         await self.start()
+        if self.today["assistant"] is None:
+            return HOME_ASSISTANT
         found = deepcopy(self.today["assistant"])
         subentry = found["entry"]["subentries"][0]
         if self.change.get("prompt") is not None:
@@ -130,29 +134,38 @@ class SandboxHome:
         return (await self.sandbox.call("assistant", **found))["agent"]
 
     async def turn(self, turn, agent_id, conversation_id):
-        """One recorded turn said to the household's assistant in the sandbox (sandbox.run_turn), in the context it
-        was recorded in: its words, identity, language and device; its clock never past the next recorded moment
-        (horizon)."""
-        ctx = turn["prepared"]["context"]
-        identity = ctx.get("context") or {}
-        return await self.sandbox.call(
-            "turn", text=turn["messages"][0]["content"], conversation_id=conversation_id,
-            context={k: identity.get(k) for k in ("id", "user_id", "parent_id")}, language=ctx.get("language") or "en",
-            agent_id=agent_id, device_id=ctx.get("device_id"), watch=self.watch,
-            until=horizon(self.recording, turn["number"]))
+        """One recorded turn, said in the sandbox (as_said), its AI the one loaded here (agent_id)."""
+        return await self.sandbox.call("turn", conversation_id=conversation_id, agent_id=agent_id, watch=self.watch,
+                                       **as_said(self.recording, turn, self.today))
 
     async def carry(self, steps):
         """A test's turns before its branch, its baseline's steps, in the replay's chat log as its own history
         (sandbox.carry)."""
-        ctx = self.first_turn["prepared"]["context"]
-        context = llm.LLMContext(**{**ctx, "context": Context(**(ctx.get("context") or {}))})
-        await self.sandbox.call("carry", conversation_id=self.id, context=context_data(context),
+        await self.sandbox.call("carry", conversation_id=self.id, context=context_data(llm_context(self.first_turn)),
                                 steps=[{"input": s["input"], "output": s["output"]} for s in steps])
 
     async def stop(self):
         if self.sandbox is not None:
             sandbox, self.sandbox = self.sandbox, None
             await sandbox.stop()
+
+
+def as_said(recording, turn, today):
+    """How a recorded turn's words are said again (sandbox.run_turn), as they were asked (cases.asked): to the voice
+    assistant it ran through (voice_now), by the conversation's user (Home Assistant lets no other go on with it), the
+    clock never past the next recorded moment (horizon)."""
+    said = asked(turn)
+    said["context"]["user_id"] = user_of(recording)
+    return {**said, "text": turn["messages"][0]["content"], "voice": voice_now(today, turn),
+            "until": horizon(recording, turn["number"])}
+
+
+def llm_context(turn):
+    """The context Home Assistant gives an AI a recorded turn's prompt and tools in: as recorded, where one was asked."""
+    said = asked(turn)
+    return llm.LLMContext(**{"platform": DOMAIN, "assistant": "conversation",
+                             **((turn.get("prepared") or {}).get("context") or {}), "language": said["language"],
+                             "device_id": said["device_id"], "context": Context(**said["context"])})
 
 
 def horizon(recording, number):
@@ -178,16 +191,10 @@ def as_moved(source, moved):
     return {**source, "states": states}
 
 
-def _user_id(turn):
-    return ((turn["prepared"].get("context") or {}).get("context") or {}).get("user_id")
-
-
 async def speaker(hass, recording):
     """The person who spoke in a recording, as their user record has them today (_person); None for none."""
-    turns = recording.get("turns") or []
-    if not turns or "prepared" not in turns[0]:
-        return None
-    return await _person(hass, _user_id(turns[0]), (turns[0].get("source") or {}).get("states") or {})
+    first = next(iter(recording.get("turns") or []), {})
+    return await _person(hass, user_of(recording), (first.get("source") or {}).get("states") or {})
 
 
 async def _person(hass, user_id, entities):
@@ -207,29 +214,40 @@ async def _person(hass, user_id, entities):
         raise
 
 
-def _pipeline_now(hass, recording):
-    """The voice assistant (Assist pipeline) a conversation ran through, as it's set up today (a replay's setup is
-    today's): the one it was recorded running through, else its device's, else Home Assistant's preferred one; None
-    when there's none."""
-    from homeassistant.components.assist_pipeline import PipelineNotFound, async_get_pipeline
-    if "assist_pipeline" not in hass.config.components:
-        return None
-    turns = recording.get("turns") or []
-    device = ((turns[0].get("prepared") or {}).get("context") or {}).get("device_id") if turns else None
-    found = recording.get("pipeline_id") or _pipeline(hass, device)
-    try:
-        return _pipeline_record(hass, found or async_get_pipeline(hass).id)
-    except (KeyError, PipelineNotFound):
-        return None
+def voice_of(pipeline):
+    """What of a voice assistant's settings (Assist pipeline, as Home Assistant keeps it) says who answers what it
+    hears, and in what language, as assist_pipeline.async_update_pipeline takes them: its AI (or Home Assistant's own
+    agent), whether Home Assistant tries first, and its languages, its speech's what Home Assistant hears a request in
+    when the conversation's is any ("*")."""
+    return {**{k: pipeline[k] for k in ("conversation_engine", "language", "conversation_language",
+                                        "prefer_local_intents")},
+            "stt_language": pipeline["stt_language"] or pipeline["tts_language"] or pipeline["language"]}
+
+
+def voice_now(today, turn):
+    """The voice assistant a recorded turn ran through (voice_of), as it's set up today, or as recorded for one that's
+    gone; None where no voice assistant heard it."""
+    ran = turn.get("pipeline")
+    return ran and ((today.get("voices") or {}).get(ran["id"]) or voice_of(ran))
+
+
+def _sentences(folder):
+    """The home's custom sentence files, as they are, by path: what's wrong with one Home Assistant says, in a sandbox
+    as at home."""
+    found = {}
+    for path in sorted(folder.rglob("*.yaml")):
+        with suppress(OSError):
+            found[str(path.relative_to(folder))] = path.read_text(encoding="utf-8", errors="replace")
+    return found
 
 
 async def setup_now(hass):
     """Today's setup, as a replay and code's checks seed a sandbox with it (DETAILS P6.2.4): the household's Home
     Assistant as the recorder reads a home (snapshot.py); the tools Home Assistant's Assist has there, as the household's
-    own conversations get them (an improver role's never file); the devices that run timers; and what a sandbox sets up
-    beyond the home (sandbox.setup_of): each config entry (its integration, title and whether it's disabled), each
-    storage or YAML helper the home has (an integration of Home Assistant's helper type with no config flow: a toggle,
-    a timer), with its storage and its configuration.yaml part, and every action, by whether it answers."""
+    own conversations get them (an improver role's never file); the devices that run timers; its voice assistants; and
+    what a sandbox sets up beyond the home (sandbox.setup_of): each config entry (its integration, title and whether
+    it's disabled), each storage or YAML helper the home has (_helpers), its custom sentence files, and every action, by
+    whether it answers."""
     from homeassistant.components.intent import async_device_supports_timers
     from homeassistant.helpers import device_registry as dr
     read = taken(hass)
@@ -246,7 +264,10 @@ async def setup_now(hass):
     services = {domain: {service: hass.services.supports_response(domain, service).value for service in found}
                 for domain, found in hass.services.async_services().items()}
     return {"home": await hass.async_add_executor_job(_home, read), "tools": tools, "timers": timers,
-            "entries": plain(entries), "helpers": await _helpers(hass, read), "services": services}
+            "entries": plain(entries), "helpers": await _helpers(hass, read), "services": services,
+            "sentences": await hass.async_add_executor_job(_sentences, Path(hass.config.path("custom_sentences"))),
+            "voices": {p.id: voice_of(p.to_json()) for p in async_get_pipelines(hass)}
+            if "assist_pipeline" in hass.config.components else {}}
 
 
 def _home(read):
@@ -258,41 +279,55 @@ def _home(read):
 
 
 async def _helpers(hass, read):
-    """The home's storage and YAML helpers (setup_now): {domain: {storage: its store as Home Assistant keeps it, yaml:
-    its part of configuration.yaml}}."""
+    """The home's storage and YAML helpers (setup_now): each integration of Home Assistant's helper type with no config
+    flow it has (a toggle, a timer), and what its own commands are configured with, SENTENCES: {domain: {storage: its
+    store as Home Assistant keeps it, yaml: {domain: its section of configuration.yaml, {} where there's no valid one,
+    as Home Assistant sets it up then}}}."""
     import json
-    from pathlib import Path
     from homeassistant import config as conf_util
     from homeassistant.loader import async_get_loaded_integration
     used = {s.entity_id.split(".", 1)[0] for s in read["states"]} | {e.domain for e in read.get("entries") or ()}
     found, folder = {}, None
     with guarded(hass, "storage_folder"):  # Without it, helpers are set up with no store: none of their items.
         folder = get(hass, "storage_folder")
-    for domain in sorted(used & hass.config.components):
+    for domain in sorted((used | SENTENCES) & hass.config.components):
         integration = async_get_loaded_integration(hass, domain)
-        if integration.integration_type == "helper" and not integration.config_flow:
+        if domain in SENTENCES or integration.integration_type == "helper" and not integration.config_flow:
             path = Path(hass.config.path(folder, domain)) if folder else None
             found[domain] = {"storage": await hass.async_add_executor_job(
                 lambda p=path: json.loads(p.read_text()) if p and p.is_file() else None)}
     if found:
         try:
             yaml = await conf_util.async_hass_config_yaml(hass)
-        except (HomeAssistantError, OSError):  # No configuration.yaml to read: none.
+        except Exception:  # noqa: BLE001 - whatever a broken file raises is as no file.
             yaml = {}
         for domain, helper in found.items():
-            helper["yaml"] = plain({domain: yaml[domain]}) if yaml.get(domain) is not None else None
+            valid = (await conf_util.async_process_component_config(
+                hass, yaml, async_get_loaded_integration(hass, domain))).config
+            helper["yaml"] = plain({domain: yaml.get(domain, {}) if valid else {}})
     return found
 
 
-async def today(hass, agent_id):
-    """Today's setup for replaying a conversation of this assistant (setup_now), with the assistant as it's set up now
-    (assistant: assistant_of's) and as a plan keeps it (provider). CaseError when it's no longer set up."""
+def ai_of(today, turns):
+    """The AI a conversation (its turns: cases.recording_turns) is said to again: the one that answered it, else the
+    first its voice assistants have now, which a change may have answer; None where there's none."""
+    voices = [v for t in turns if (v := voice_now(today, t))]
+    return next(filter(is_ai, [t["answered_by"] for t in turns] + [v["conversation_engine"] for v in voices]), None)
+
+
+async def today(hass, turns):
+    """Today's setup for replaying a conversation (setup_now; turns: cases.recording_turns), with the AI it's said to
+    (ai_of) as it's set up now (assistant: assistant_of's) and as a plan keeps it (provider): neither where there's
+    none. CaseError when it's no longer set up."""
+    found = await setup_now(hass)
+    if (agent_id := ai_of(found, turns)) is None:
+        return {**found, "assistant": None, "provider": {}}
     assistant = assistant_of(hass, agent_id)
     subentry = assistant["entry"]["subentries"][0]
-    provider = {"config_entry_id": assistant["entry"]["entry_id"], "subentry_id": subentry["subentry_id"],
-                "title": subentry.get("title"),
+    provider = {"domain": assistant["entry"]["domain"], "config_entry_id": assistant["entry"]["entry_id"],
+                "subentry_id": subentry["subentry_id"], "title": subentry.get("title"),
                 "options": plain(subentry["data"])}  # Every setting (DETAILS P8.2.3); the credentials are entry.data's.
-    return {**await setup_now(hass), "assistant": assistant, "provider": provider}
+    return {**found, "assistant": assistant, "provider": provider}
 
 
 def custom_providers(hass):

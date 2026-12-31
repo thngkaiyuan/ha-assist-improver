@@ -12,6 +12,7 @@ from recordings import TARGET, make_recording, recorded_today
 from kit import variant
 from custom_components.assist_improver import evidence, hypotheses, sessions as session_set, triage
 from custom_components.assist_improver.analyzer import to_analysis
+from custom_components.assist_improver.cases import CaseError
 from custom_components.assist_improver.exploration import SessionView
 from custom_components.assist_improver.hypotheses.goals import HOME_COULDNT
 
@@ -82,6 +83,40 @@ def test_a_draft_comes_with_the_sessions_it_would_apply_to_without_friction_firs
     assert applies["count"] == 2 and all(r["touches"] == "its devices" for r in applies["sessions"])
 
 
+def test_a_change_applies_to_what_its_devices_heard_and_what_is_asked_of_the_rooms_and_floors_it_names():
+    """A device with each of its entities: its lamp, its satellite."""
+    s = household(("talkaaaa1", "Say it.", False))
+    [talk], source = s.briefs.values(), s.household.source
+    source["devices"] = {"post": {"name": "Post"}}
+    source["entities"] = {e: {"name": e, "device_id": "post"} for e in ("light.post", "assist_satellite.post")}
+    source["areas"] = {"den": {"name": "Den", "floor_id": "top"}}
+    source["floors"] = {"top": {"name": "Upstairs"}}
+    moved = {"kind": "registry", "device_id": "post", "area_id": "den"}
+    for of_it, touches in (({"heard_by": ["post"]}, "its devices"), ({"entities": ["light.post"]}, "its devices"),
+                           ({"heard_by": ["assist_satellite.post"]}, "its devices"), ({"words": ["den"]}, "their areas"),
+                           ({"words": ["upstairs"]}, "their areas"), ({"words": ["attic"]}, None),
+                           ({"requests": ["Turn off the lights in the den"]}, "their areas")):
+        s.briefs["talkaaaa"] = {**talk, "heard_by": [], "entities": [], "words": [], **of_it}
+        found = s.where_it_applies_to({"changes": [moved]})["sessions"]
+        assert [r["touches"] for r in found] == ([touches] if touches else []), of_it
+    record = make_recording()  # What heard a session: the device, and its satellite, each request names.
+    record["turns"][1]["heard_by"] = {"device_id": "post", "satellite_id": "assist_satellite.post"}
+    assert session_set.brief(SessionView(record), "talkaaaa1")["heard_by"] == ["assist_satellite.post", "fixture-phone"]
+
+
+@pytest.mark.parametrize("name, request_, found", [
+    ("Den", "Water the garden", False), ("Den", "Turn off the lights in the den", True), ("Den", "Den lights off", True),
+    ("Den", "Close the den's blinds", True), ("Küche", "Küchenlicht an", True), ("Bad", "Schlafbad heizen", False),
+    ("Éden", "Bonjour à l'éden", True), ("寝室", "今すぐ寝室の電気を消して", True), ("거실", "우리거실 불 꺼", True)])
+def test_a_name_or_an_area_is_found_where_a_word_starts(name, request_, found):
+    """A Latin letter right before it rules it out, and nothing else does: some scripts write no spaces."""
+    b = {"entities": [], "heard_by": [], "words": [], "requests": [request_], "live_context": False, "domains": []}
+    for kind in ("names", "areas"):
+        fp = {"devices": set(), "names": set(), "areas": set(), "exposure": False, kind: {"attic", name.casefold()}}
+        for said in (b, {**b, "requests": [], "words": ["upstairs", request_.casefold()]}):
+            assert session_set.applies(said, fp) == (f"their {kind}" if found else None), kind
+
+
 @pytest.mark.asyncio
 async def test_regression_replays_only_the_sessions_a_change_could_affect(monkeypatch):
     s = household(("roughaa01", FIRST, True), ("smoothaa1", "Relay off.", False), ("elsewhra1", "Kitchen on.", False))
@@ -101,6 +136,52 @@ async def test_regression_replays_only_the_sessions_a_change_could_affect(monkey
         {"goals": [], "changes": [{"kind": "registry", "entity_id": TARGET, "aliases": ["garage button"]}]})
     assert sorted(set(replayed)) == ["roughaa01", "smoothaa1"]  # Not the kitchen session: nothing it did can change.
     assert checks["resolution_signals"]["not_replayed"]["count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_the_same_request_said_every_evening_is_checked_and_listed_once(monkeypatch):
+    """The newest stands for them; one said elsewhere, or whose calls said something else or were at another device,
+    is another. What the home did meanwhile (a sensor of the hall's, one evening) makes none."""
+    s = household(*[(f"evening{n}", FIRST, False) for n in range(6)])
+    for n, b in enumerate(sorted(s.briefs)):
+        s.briefs[b] |= {"started": f"2026-03-0{9 - n}T20:00:00+00:00"}
+    s.briefs["evening1"]["entities"].append("binary_sensor.hall_motion")
+    s.briefs["evening3"]["heard_by"] = ["hall-speaker"]
+    s.briefs["evening4"]["domains"] = ["fan"]
+    s.briefs["evening5"]["called"] = ["media_player.hall"]
+    replayed = []
+
+    async def replay_calls(recording, today, setup=None):
+        replayed.append(recording["id"])
+        return [(1, {"said": FIRST}, {"answered_by": "with" if setup else "without"})]
+    monkeypatch.setattr(evidence, "replay_calls", replay_calls)
+    found = await evidence.Evidence(s, recorded_today(make_recording())).check(
+        {"goals": [], "changes": [{"kind": "registry", "entity_id": TARGET, "area_id": "fixture_area"}]})
+    signals = found["resolution_signals"]
+    assert sorted(set(replayed)) == ["evening0", "evening3", "evening4", "evening5"]
+    assert signals["sessions_checked"] == 6
+    assert {(r["session"], r["conversations"]) for r in signals["resolving_differently"]} == {
+        ("evening0", 3), ("evening3", 1), ("evening4", 1), ("evening5", 1)}
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_is_said_again_once_without_a_change_and_once_with_each(monkeypatch):
+    """A draft checked, then its reviewer's check of the same changes, then another draft: only what differs is said.
+    One that couldn't be said is tried again."""
+    s, said = household(("talkaaaa1", FIRST, False)), []
+
+    async def replay_calls(recording, today, setup=None):
+        said.append((setup or {}).get("registry", {}).get("entities", {}).get(TARGET))
+        if len(said) == 2:  # The first with a change.
+            raise CaseError("Not this time.")
+        return [(1, {"said": FIRST}, {"answered_by": "with" if setup else "without"})]
+    monkeypatch.setattr(evidence, "replay_calls", replay_calls)
+    facts = evidence.Evidence(s, recorded_today(make_recording()))
+    hall, porch = ({"kind": "registry", "entity_id": TARGET, "area_id": area} for area in ("hall", "porch"))
+    checks = [(await facts.check({"goals": [], "changes": [change]}))["resolution_signals"]
+              for change in (hall, hall, hall, porch)]
+    assert [c["count"] for c in checks] == [0, 1, 1, 1] and checks[1] == checks[2]
+    assert said == [None, {"area_id": "hall"}, {"area_id": "hall"}, {"area_id": "porch"}]
 
 
 @pytest.mark.asyncio

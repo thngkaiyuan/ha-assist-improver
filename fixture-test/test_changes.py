@@ -229,10 +229,11 @@ async def test_a_replay_reads_the_household_lines_exactly_when_assist_reads_them
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("no_ai", [{}, {"assistant": None, "provider": {}}])
 async def test_a_replay_whose_assist_misses_the_household_lines_stops_never_tested_without_them(
-        hass, effect_guards, monkeypatch):
+        hass, effect_guards, monkeypatch, no_ai):
     """The sandbox's fault, not the conversation's: it stops as a failure of the machinery, which says nothing about
-    the idea (simulate.TRANSIENT)."""
+    the idea (simulate.TRANSIENT). In a home with no AI too, whose Assist has the lines for one."""
     from custom_components.assist_improver import household
     from custom_components.assist_improver.worker import WorkerError
     async def serve(hass, knowledge):  # The improver isn't set up: Assist never asks it.
@@ -240,7 +241,8 @@ async def test_a_replay_whose_assist_misses_the_household_lines_stops_never_test
     monkeypatch.setattr(household, "serve", serve)
     record = make_recording()
     turn = recording_turns(record)[0]
-    home = SandboxHome(hass, record, turn, "fixture-missed", recorded_today(record, scripts=SCRIPTS, automations=[]),
+    today = {**recorded_today(record, scripts=SCRIPTS, automations=[]), **no_ai}
+    home = SandboxHome(hass, record, turn, "fixture-missed", today,
                        change={"household": {"everyone": ["Press relays off then on."], "people": {}}})
     try:
         with pytest.raises(WorkerError, match="household knowledge"):

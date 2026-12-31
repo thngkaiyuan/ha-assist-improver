@@ -397,11 +397,9 @@ class Server:
                                                     openapi_version="3.1.0")} for t in api.tools]
         return {"prompt": prompt, "api_prompt": api.api_prompt, "tools": tools}
 
-    async def op_home_turn(self, text, conversation_id, context, language, agent_id, device_id=None, watch=(),
-                           until=None):
-        """One Assist turn, the household's assistant answering here (sandbox.run_turn), never past until."""
-        return await self.sandbox.run(lambda hass: sandbox.run_turn(
-            hass, text, conversation_id, context, language, agent_id, device_id, watch, until))
+    async def op_home_turn(self, **turn):
+        """One turn, answered here (sandbox.run_turn)."""
+        return await self.sandbox.run(lambda hass: sandbox.run_turn(hass, **turn))
 
     async def op_home_carry(self, conversation_id, context, steps):
         """A test's turns before its branch, its baseline's, in the replay's chat log (sandbox.carry)."""

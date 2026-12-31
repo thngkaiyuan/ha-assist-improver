@@ -1164,6 +1164,10 @@ def test_the_editor_writes_plainly_or_is_told_what_to_fix():
             "changes": [{"kind": "registry", "entity_id": "script.press", "expose": True}], "test": tested("Open it")}
     shown = editor.payload(item, {"script.press": "Press garage"})
     assert shown["changes"] == ["Expose “Press garage” to Assist"] and shown["tested"][0]["result"] == "1 turn(s) instead of 3"
+    renamed = editor.payload({**item, "changes": [{"kind": "registry", "entity_id": "light.main", "name": "Main lights"}]},
+                             {"light.main": "Kitchen lights"})
+    assert renamed["changes"] == ["Rename “Kitchen lights” to “Main lights”"]  # The new name is what they'll say.
+    assert "renames something, say its new name" in editor.INSTRUCTIONS
 
 
 @pytest.mark.asyncio
@@ -1283,8 +1287,9 @@ def test_the_editor_is_never_told_a_turn_count_that_didnt_change():
 @pytest.mark.parametrize("named", [("Lamp", "Fan"), ("Fan", "Lamp")], ids=["lamp first", "fan first"])
 def test_a_test_names_what_it_fixed_of_devices_asked_for_at_once_whichever_the_analysis_names_first(home, named):
     """The lamp and the fan asked on at once, the first one named the root goal. The review's row, its chip and count,
-    and the editor's result say what's newly on, not what was on already; the goal is met once neither is missed; and
-    one the home couldn't turn on says so beside the other. With nothing newly on, the goal is itself."""
+    and the editor's goal and result say all that's newly on, once, and not what was on already; the goal is met, and
+    counts as one, once neither is missed; and one the home couldn't turn on says so beside the other. With nothing
+    newly on, the goal is itself."""
     from custom_components.assist_improver import editor, panel
     from custom_components.assist_improver.improvements import row
     for name in ("Lamp", "Fan", "Pump"):
@@ -1305,14 +1310,17 @@ def test_a_test_names_what_it_fixed_of_devices_asked_for_at_once_whichever_the_a
         review, told = panel.review(item, ([], [], []), hass=home.hass), row(test)
         assert told["summary"] == "; ".join(g["goal"] for g in told["goals"])
         assert told["newly_met"] == ([told["summary"]] if review["enabled"] else [])
-        [tested_on] = review["tests"]
-        return (tested_on["summary"], tested_on["result"],
-                editor.payload(item, editor.entity_names(home.hass, item))["tested"][0]["result"], review["enabled"])
+        [tested_on], [edited] = review["tests"], editor.payload(item, editor.entity_names(home.hass, item))["tested"]
+        assert edited["goal"] == told["summary"]
+        return tested_on["summary"], tested_on["result"], edited["result"], review["enabled"]
     met = (["goal now met"], "goal now met (it went unmet before)", 1)
     first = f"{named[0]} on"
     assert shown({"Lamp"}, {"Lamp", "Fan"}) == ("Fan on", *met)  # The lamp was on already.
     assert shown({named[0]}, {"Lamp", "Fan", "Pump"}, (*named, "Pump")) == (f"{named[1]} on; Pump on", *met)
-    assert shown((), {"Lamp", "Fan"}) == (first, *met)
+    assert shown((), {"Lamp", "Fan"}) == (f"{first}; {named[1]} on", *met)
+    assert shown((), {"Lamp", "Fan"}, (*named, "Pump")) == (
+        f"{first}; {named[1]} on", ["improved"],
+        f"part of the goal now met: {first}; part of the goal now met: {named[1]} on; still not done: Pump on", 0)
     assert shown((), {"Fan"}) == (
         "Fan on", ["improved"], "part of the goal now met: Fan on; still not done: Lamp on", 0)
     assert shown((), {"Lamp"}, down="Fan") == (
@@ -1368,7 +1376,7 @@ def test_a_change_to_a_device_or_a_room_is_named_as_home_assistant_names_it_and_
     text = lambda change: panel._change_text(change, "Assist", hass)  # noqa: E731
     assert text(moved) == "Move “Front light” to “Study”"
     dr.async_get(hass).async_update_device(home.device, name_by_user="Hall lamp")
-    assert text({**moved, "name_by_user": "Den lamp"}) == "Rename “Hall lamp” “Den lamp”; Move “Hall lamp” to “Study”"
+    assert text({**moved, "name_by_user": "Den lamp"}) == "Rename “Hall lamp” to “Den lamp”; Move “Hall lamp” to “Study”"
     assert text({**moved, "area_id": None}) == "Move “Hall lamp” to no area"
     entity = {"kind": "registry", "entity_id": "light.front", "area_id": home.study}
     assert text(entity) == "Move light.front to “Study”"  # The editor names it (entity_names).

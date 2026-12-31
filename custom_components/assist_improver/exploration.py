@@ -92,7 +92,6 @@ class SessionView:
         self.replies = [max((m["created"] for m in t["messages"][1:] if m.get("role") == "assistant"), default=None)
                         for t in turns]
         self.sources = [t["source"] for t in turns]
-        self.heard_by = [((t.get("prepared") or {}).get("context") or {}).get("device_id") for t in turns]
         # The assistant's configuration as of this session (its instructions template among it), where recorded.
         self.assistant = next(((t["prepared"].get("provider_config") or [None])[0] for t in turns
                                if t.get("prepared") and t["prepared"].get("provider_config")), None)
@@ -168,35 +167,30 @@ class SessionView:
         tools."""
         return {"recording_id": self.digest["recording_id"], "home": self.digest["home"],
                 "time_zone": self.digest["time_zone"], "conversation": self.conversation(), **self.areas(),
-                "heard_by": self._heard_by(),
                 "assist_tools": [t["name"] for t in self.digest["capabilities"]["assist_tools"]],
                 "limitations": [n for n in self.digest["limitations"] if not n.startswith(INTERNAL_NOTES)]}
 
-    def _heard_by(self):
-        """The device each request came through (a phone, a speaker), where the recording names one."""
-        names = []
-        for device_id in self.heard_by:
-            device = self.source.get("devices", {}).get(device_id or "") or {}
-            names.append(device.get("name_by_user") or device.get("name") or device_id)
-        return sorted({n for n in names if n})
-
     def conversation(self):
-        """What the user and the assistant said in each turn, and each of Assist's tool calls with Home Assistant's
-        result, clipped (read_turn has them at length, with the turn's state changes)."""
-        return [{"turn": t["turn"], "at": t["at"], "user_says": t["user_says"],
+        """What the user and the assistant said in each turn, what heard it, who answered it, what failed at home in it,
+        and each of Assist's tool calls with Home Assistant's result, clipped (read_turn has them at length, with the
+        turn's state changes)."""
+        said = ("turn", "at", "heard_by", "user_says", "answered_by", "failed_at_home")
+        return [{**{k: t[k] for k in said if k in t},
                  "assistant_says": " ".join(s["assistant_says"] for s in t["assistant"] if s.get("assistant_says")),
                  **({"assist_called": [{"call": c["tool"], "args": c["args"], "result": _clip(_text(c["result"]), 200)}
                                        for c in calls]} if (calls := self.calls.get(t["turn"])) else {})}
                 for t in self.digest["turns"]]
 
-    def devices_touched(self):
-        """The devices this session touched: those its calls were at (happened.touched: its tool calls' results and
-        its call log), and those that changed."""
+    def devices_called(self):
+        """The devices this session's calls were at (happened.touched: its tool calls' results and its call log)."""
         homes = self.sources or [self.source]
-        found = set().union(*(happened.touched(calls, self.actions.get(n), homes[min(n, len(homes)) - 1])
-                              for n, calls in self.calls.items()))
-        return found | {c["entity_id"] for t in self.digest["turns"]
-                        for c in self.read_turn(t["turn"])["state_changes_during_turn"]}
+        return set().union(*(happened.touched(calls, self.actions.get(n), homes[min(n, len(homes)) - 1])
+                             for n, calls in self.calls.items()))
+
+    def devices_touched(self):
+        """The devices this session touched: those its calls were at, and those that changed."""
+        return self.devices_called() | {c["entity_id"] for t in self.digest["turns"]
+                                        for c in self.read_turn(t["turn"])["state_changes_during_turn"]}
 
     def read_turn(self, turn):
         found = next((t for t in self.digest["turns"] if t["turn"] == turn), None)
@@ -361,13 +355,12 @@ class SessionView:
         tools it called, and the voice assistant (pipeline) the requests ran through."""
         prepared = next((t["prepared"] for t in self.turns if t.get("prepared")), None) or {}
         configs = prepared.get("provider_config") or []
-        hosted = {c["tool_name"] for t in self.turns for m in t["messages"] if m.get("role") == "assistant"
-                  for c in m.get("tool_calls") or [] if c.get("external")}
         return filled({"assistant": configs[0].get("title") if len(configs) == 1 else None,
                        "options": configs[0].get("options") if len(configs) == 1 else None,
-                       "tools": prepared.get("tools"), "hosted_tools_called": sorted(hosted),
-                       "pipeline": next((t["pipeline"] for t in self.recording.get("turns") or [] if t.get("pipeline")),
-                                        None)})
+                       "tools": prepared.get("tools"),
+                       "hosted_tools_called": sorted({s["calls"] for t in self.digest["turns"] for s in t["assistant"]
+                                                      if s.get("provider_hosted")}),
+                       "pipeline": next((t["pipeline"] for t in self.turns if t["pipeline"]), None)})
 
     def read_definition(self, entity_id):
         """A script's, automation's or scene's definition, as Home Assistant held it when this view's home was read
@@ -473,9 +466,9 @@ class Submit(RoleTool):
 class ReadTurn(RoleTool):
     name = "read_turn"
     description = ("Read turns of the session: what the user said, what the assistant said and every tool it called "
-                   "with the result, and the state changes during the turn, each with who made it (the assistant or "
-                   "not) and any attributes that changed, readings last (read_readings sifts them all). Give one "
-                   "turn, or several as a list.")
+                   "with the result, what failed at home, whatever the assistant was told of it, and the state changes "
+                   "during the turn, each with who made it (the assistant or not) and any attributes that changed, "
+                   "readings last (read_readings sifts them all). Give one turn, or several as a list.")
     parameters = probatio.Schema({probatio.Optional("turn"): int, probatio.Optional("turns"): [int]})
 
     def run(self, turn=None, turns=None):

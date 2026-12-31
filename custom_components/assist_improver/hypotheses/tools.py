@@ -125,8 +125,8 @@ class SubmitReview(Submit):
 class ReadSessionTurn(RoleTool):
     name = "read_session_turn"
     description = ("Read turns of one session: what the user and the assistant said, every tool the assistant "
-                   "called with the result, and the state changes during the turn. Give the session and one turn "
-                   "or several.")
+                   "called with the result, what failed at home, and the state changes during the turn. Give the "
+                   "session and one turn or several.")
     parameters = probatio.Schema({probatio.Required("session"): str, probatio.Optional("turn"): int,
                                   probatio.Optional("turns"): [int]})
 
@@ -379,7 +379,7 @@ class AskReviewer(StampTool):
             async with span("evidence.check"):
                 checks = await self.sessions.evidence.check(hypothesis, hass)
         related = self.sessions.related([(g["session"], g["goal_turn"]) for g in hypothesis.get("goals", [])],
-                                        self.sessions.devices_of(hypothesis.get("changes", [])))
+                                        self.sessions.footprint(hypothesis.get("changes"))["devices"])
         applies = self.sessions.where_it_applies_to(hypothesis)
         draft = contracts.check({**args, **({"checks": checks} if checks else {}),  # What the reviewer reads.
                                  **({"related_improvements": related} if related else {}),
@@ -431,9 +431,10 @@ class CheckHypothesis(RoleTool):
                    "together if none reaches it alone), showing whether it does what the goal wants (its devices' "
                    "states and settings, a sequence, an announcement or a command), including what the user chose for "
                    "settings left open; new aliases and names are matched by Home "
-                   "Assistant's own name matching. resolution_signals: the recorded tool calls of every session the "
-                   "change could affect (its calls touch the change's devices, their names or areas) are replayed with "
-                   "it, listing those that now resolve differently: signals to weigh, not proof of a regression. "
+                   "Assistant's own name matching. resolution_signals: the requests and the AI's tool calls of "
+                   "every session the change could affect (one its devices heard, or that touches them, their names "
+                   "or areas; any, for a sentence trigger) are replayed with it, listing those someone else now "
+                   "answers or that now resolve differently: signals to weigh, not proof of a regression. "
                    "Instruction lines (preference, assistant) don't change how Home Assistant resolves devices; their "
                    "effect shows only when the conversation is replayed with the model, later. instructions: each "
                    "assistant's instructions as an assistant change edits them, rendered by Home Assistant for its "
@@ -453,11 +454,11 @@ class ReadAssistantInstructions(RoleTool):
     description = ("Read the assistants' own instructions (each assistant's template, which Home Assistant renders "
                    "for every request) and the household knowledge (the lines every assistant reads: for everyone, "
                    "and for each person). Give a session to see which assistant it used, the exact instructions it "
-                   "ran with and that assistant's current ones; give an assistant to read its current ones; give "
-                   "neither for every assistant. Each lists the recommended facts its instructions lack, its other "
-                   "settings now, and the tools Assist had (with their parameters) and its provider's hosted tools, "
-                   "as a session recorded them. Preference changes add lines to the household knowledge; an assistant "
-                   "change edits one assistant's instructions.")
+                   "ran with, that assistant's current ones and its voice assistant's settings (pipeline); give an "
+                   "assistant to read its current ones; give neither for every assistant. Each lists the recommended"
+                   " facts its instructions lack, its other settings now, and the tools Assist had (with their "
+                   "parameters) and its provider's hosted tools, as a session recorded them. Preference changes add "
+                   "lines to the household knowledge; an assistant change edits one assistant's instructions.")
     parameters = probatio.Schema({probatio.Optional("session"): str, probatio.Optional("assistant"): str})
 
     def __init__(self, sessions):
@@ -479,7 +480,8 @@ class ReadAssistantInstructions(RoleTool):
             if view is None:
                 return {"error": f"There is no session {session!r}; list_sessions shows them."}
             if record is None:
-                return {"error": f"Session {session} doesn't show which assistant it used."}
+                return {"note": f"Session {session} shows no assistant's instructions: no AI answered it, or its "
+                                "recording doesn't say which.", "as_recorded": view.assistant_setup()}
             ran = (ran_with(view.recording) or {}).get("template")
             return {**self.sessions.instructions_of(record, (session[:8], ran, view.assistant_setup())),
                     "household_knowledge": household}

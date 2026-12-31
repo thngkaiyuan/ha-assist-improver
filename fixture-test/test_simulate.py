@@ -20,7 +20,7 @@ from recordings import (PROFILE, REPLAY_ENTITIES, SCRIPT, TARGET, at_home, befor
 from test_ai_roles import ANALYSIS
 from test_milestone1 import fake_entry
 from custom_components.assist_improver import measures, simulate
-from custom_components.assist_improver.cases import CaseError, recording_turns, replay_readiness, started_from
+from custom_components.assist_improver.cases import CaseError, recording_turns, started_from
 from custom_components.assist_improver.exploration import SessionView
 from custom_components.assist_improver.simulation import moved_by_others, setting_off
 
@@ -248,30 +248,23 @@ async def test_a_baseline_whose_three_tries_dont_go_as_it_went_is_not_reproducib
     assert raised.value.conversation and raised.value.unreproduced and not client.blocks and effect_guards == []
 
 
-@pytest.mark.parametrize("why", ["seed", "identity"])
 @pytest.mark.asyncio
-async def test_a_baseline_whose_replay_cant_start_stops_at_once_with_no_second_try(hass, monkeypatch, effect_guards,
-                                                                                    why):
-    """A replay that can't start (its sandbox can't be set up as the home, or a turn it would say lacks who said it)
-    would fail every try alike: the first stops the baseline, before any model call (P6.6.5)."""
+async def test_a_baseline_whose_replay_cant_start_stops_at_once_with_no_second_try(hass, monkeypatch, effect_guards):
+    """A replay that can't start (its sandbox can't be set up as the home) would fail every try alike: the first stops
+    the baseline, before any model call (P6.6.5)."""
     from custom_components.assist_improver.worker import RemoteSandbox
     record = recording()
     _, client, runtime = await setup(hass, monkeypatch, record)
-    if why == "seed":
-        real = RemoteSandbox.call
+    real = RemoteSandbox.call
 
-        async def seed_fails(self, op, **args):
-            if op == "seed":
-                raise CaseError("a device can't be set up")
-            return await real(self, op, **args)
-        monkeypatch.setattr(RemoteSandbox, "call", seed_fails)
-    else:
-        del record["turns"][1]["prepared"]["context"]["context"]["parent_id"]  # Turn 2's, not the first's.
+    async def seed_fails(self, op, **args):
+        if op == "seed":
+            raise CaseError("a device can't be set up")
+        return await real(self, op, **args)
+    monkeypatch.setattr(RemoteSandbox, "call", seed_fails)
     with pytest.raises(simulate.Untestable) as raised:
         await run(hass, runtime)
-    assert str(raised.value) == {
-        "seed": "The sandbox could not be set up as the household's home: a device can't be set up",
-        "identity": "Cannot backfill missing historical identity"}[why]
+    assert str(raised.value) == "The sandbox could not be set up as the household's home: a device can't be set up"
     [only] = tries(runtime)
     assert only["status"] == "unsupported" and "turn" not in only["error"]
     assert raised.value.conversation and client.requests == [] and effect_guards == []
@@ -1133,8 +1126,8 @@ async def test_a_replay_runs_with_the_rights_the_person_speaking_has_today(hass,
 @pytest.mark.asyncio
 async def test_simulates_replay_tokens_are_not_the_proposers(hass, monkeypatch, effect_guards):
     """A test runs inside the proposer's call (its tool), on Home Assistant's real AI Task path: the tokens the
-    household's assistant spends in Simulate's replays are the replays' usage, not the proposer's. The proposer's call
-    reports only its own model's usage (none, for this scripted one), while each replay reports its own."""
+    household's assistant spends in Simulate's replays aren't the proposer's usage, whose call reports only its own
+    model's (none, for this scripted one)."""
     import probatio
     from homeassistant.helpers import llm
     from ha_task import serve, use
@@ -1163,9 +1156,7 @@ async def test_simulates_replay_tokens_are_not_the_proposers(hass, monkeypatch, 
                               payload={}, structure=None, llm_api=SessionAPI(hass, tools=[TestIt()]),
                               allow_paid_inference=True)
     assert proposed["status"] == "completed" and tested["validated"], proposed["error"]
-    replays = [runtime.replays.get(tested[kind]["plan"]) for kind in ("before", "after")]
-    assert all((replay.get("usage") or {}).get("events") for replay in replays)
-    assert proposed["usage"]["events"] == []
+    assert client.requests and proposed["usage"]["events"] == []
 
 
 @pytest.mark.asyncio
@@ -1638,10 +1629,8 @@ def test_a_recording_made_in_sandbox_mode_cant_be_replayed():
     assert raised.value.conversation and not raised.value.unreproduced
 
 
-def test_readiness_reads_every_turn_and_the_before_plan_doesnt_depend_on_the_goals():
+def test_the_before_plan_reads_every_turn_and_doesnt_depend_on_the_goals():
     record = recording()
-    readiness = replay_readiness(record)
-    assert readiness["model_baseline_ready"], readiness
     today = recorded_today(record)
     plan = simulate.before_plan(record, today)
     assert plan["user_inputs"] == [t["user"]["content"] for t in record["turns"]]

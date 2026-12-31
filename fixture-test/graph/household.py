@@ -63,13 +63,13 @@ UNSPOKEN = "unspoken"        # a message asked for on the kitchen speaker; Assis
 UNSPOKEN_EVERYWHERE = "unspoken everywhere"  # UNSPOKEN on every speaker; a fix is a script that takes the message
 UNSPOKEN_ASKED_AGAIN = "unspoken, asked again"  # UNSPOKEN_EVERYWHERE asked in reported speech, then "it didn't
                              # work"; a fix speaking other words on every speaker meets it at once
-ANSWERED_LOCALLY = "answered locally"  # a goal missed in a turn Home Assistant answered itself, not the AI
-ANSWERED_LOCALLY_FINE = "answered locally, fine"  # the same, but the goal met: nothing to improve
-ANSWERED_LOCALLY_COVERED = "answered locally, covered"  # ANSWERED_LOCALLY, its trouble covered by UNMET's improvement
-ANSWERED_BY_AN_AUTOMATION = "answered by an automation"  # a goal missed in a turn a sentence trigger answered
+ANSWERED_BY_AN_AUTOMATION = "answered by an automation"  # a goal missed in a turn a sentence trigger answered,
+                             # recorded before its call log was kept, so it can't be replayed
 UNREACHABLE_AND_REPAIR = "unreachable and repair"  # the porch light is unavailable, so its goal is unmet whatever
                              # Assist does; Assist turns the fan on instead and is asked to turn it back off; a fix
                              # that leaves the fan alone saves that turn
+ANSWERED_ITSELF = "answered itself"  # a goal missed in a turn Home Assistant answered itself, its call log kept; a
+                             # fix is an automation that answers the words
 DIMMED = "dimmed"            # the lamp asked for at half brightness and turned on undimmed; a fix dims it to half
 UNPRESSED = "unpressed"      # a button (the chime) asked to be pressed, and Assist can't; a fix presses it
 CHIMED_UNASKED = "chimed unasked"  # UNMET, where the fix's script also presses the chime, unasked

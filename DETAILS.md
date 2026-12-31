@@ -476,10 +476,12 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   - **P6.2.1 Accuracy first.** A replay is the conversation as it would happen in the household's setup today
     (P6.2.4). (Kai, 2026-10-26: "Simulation accuracy comes first."; Kai, 2026-11-05: "The concept is to replay just
     the conversation, as it would happen in the user's HA setup today.")
-  - **P6.2.2 The household's own assistant.** A replay runs on the assistant that served the conversation, with its
-    settings as they are now, on a copy, with nothing for the household to configure. Assist's ordinary settings stay
-    untouched. If the assistant is gone, the conversation can't be replayed. (Kai, 2026-10-23: "the less we ask users
-    to configure, the better"; Kai, 2026-11-05; ROADMAP.md; MILESTONE-6.md)
+  - **P6.2.2 The household's own assistant.** A replay runs on the AI that answered the conversation, with its settings
+    as they are now, on a copy, with nothing for the household to configure; where Home Assistant answered it all
+    itself, on the AI its voice assistant has today (the first with one, where two heard it), so a test shows one that
+    answers with the change, or on none where it has none. Code's checks (P6.9) go by the same. Assist's ordinary
+    settings stay untouched. If the assistant is gone, or two AIs answered, the conversation can't be replayed. (Kai,
+    2026-10-23: "the less we ask users to configure, the better"; Kai, 2026-11-05; ROADMAP.md; MILESTONE-6.md)
   - **P6.2.3 Any provider.** Any model provider can replay, through the household's existing HA integration.
     Anthropic and OpenRouter are tested; another provider replays with a "not yet tested with this provider" label
     instead of being refused. (Kai, 2026-10-22; ROADMAP.md; MILESTONE-6.md; README.md)
@@ -487,10 +489,10 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     household's Home Assistant is now, read as the recorder reads a home: its version, its registries whole (areas,
     devices, entities with their names and aliases, disabled ones too), its location, units and language, what Assist
     can see, and its scripts and automations, which Home Assistant's own engines run. Only the moment is the
-    recording's: what was said (P6.5), the devices' states at the start and others' changes between turns (P6.2.8),
-    and the time (P6.2.5). A device that's gone is absent, one whose entity ID changed is the same device under its
-    new one, and a new one starts as it is now. (Kai, 2026-11-05: "replays should use the whole setup as it is today";
-    DESIGN.md)
+    recording's: what was said (P6.5), the devices' states and to-do lists' items at the start and others' changes
+    between turns (P6.2.8), and the time (P6.2.5). A device that's gone is absent, one whose entity ID changed is the
+    same device under its new one, and a new one starts as it is now. (Kai, 2026-11-05: "replays should use the whole
+    setup as it is today"; DESIGN.md)
   - **P6.2.5 One clock, the recorded time.** A replay's sandbox runs on one clock (P11.2). It starts at the
     conversation's first turn (a test's, at its branch turn) and only moves forward: before each turn, to that turn's
     recorded time, timers due on the way firing at their times (those still due once the gap has taken half a minute
@@ -507,11 +509,13 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     Assistant itself as a scene sets a state (a helper's value, an automation on or off); what a scene can't set (the
     sun, a script running) goes on as the sandbox runs it. A test makes those just before its first turn itself, so
     what they set off runs in it, but for a timer's: the home it starts from has that already. (MILESTONE-6.md)
-  - **P6.2.9 Delays settle at once.** A script's delay runs its course, as it would at home, but in no time: while a
-    turn's tool calls run and its result settles, the clock moves straight on to each next timer, never past the next
-    recorded turn's time (after the last turn, the conversation's end). Otherwise a replay runs at real speed. Code's
-    checks: P6.9.2. (Kai, 2026-10-23: "it's reproducing the actual behavior as a simulation should"; Kai, 2026-11-05:
-    "time travel")
+  - **P6.2.9 Delays settle at once.** A script's delay runs its course, as it would at home, but in no time: while
+    Home Assistant itself answers, a turn's tool calls run and its result settles, the clock moves straight on to each
+    next timer, never past the next recorded turn's time (after the last turn, the conversation's end). A turn still
+    waiting then gets half a minute more, then it's one that wasn't finished (P6.6.5). Otherwise a replay runs at real
+    speed. So a test doesn't show how long the person waits: Home Assistant answers for a sentence's automation only
+    once its actions have run, waits included, which the roles are told. Code's checks: P6.9.2. (Kai, 2026-10-23: "it's
+    reproducing the actual behavior as a simulation should"; Kai, 2026-11-05: "time travel")
   - **P6.2.10 No hindsight.** Later corrections, and outcomes reported afterwards, never enter the replayed
     assistant's starting context. (PRODUCT-SPEC.md, 2026-10-21; MILESTONE-2.md)
   - **P6.2.11** A replay keeps its own replies and the provider's own history between the recorded user turns,
@@ -523,8 +527,21 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     improver doesn't claim a remote call was prevented. (MILESTONE-2.md; INSTALL.md; README.md)
   - **P6.2.13** A command or call the sandbox doesn't simulate never falls back to a real device or service: it's
     reported "not simulated", a limit of the test, never a made-up success. (PRODUCT-SPEC.md, 2026-10-21; INSTALL.md)
-  - **P6.2.14** A recording without the request's identity (its user and context) can't be replayed. (INSTALL.md;
-    MILESTONE-6.md)
+  - **P6.2.14** A turn Home Assistant answered itself is said again as its AI's are, its answer an answer: a refusal, an
+    error (a command for a list the home doesn't have) or an automation's silence too. An AI's error is the machinery's
+    (P6.3.5). One recorded before its call log was kept (P8.2.10) can't be replayed, and says so.
+  - **P6.2.15 Said to the voice assistant, whole.** A turn that came through a voice assistant is said to it again: the
+    recorded words, device and satellite, by Home Assistant's own way in for voice devices, to the voice assistant as
+    it's set up today, its language too (as recorded, if it's gone), its AI the replay's (P6.2.2). Home Assistant
+    decides who answers: a sentence an automation listens for, its own commands where the voice assistant tries them
+    first, or the AI. So a test shows a change that has Home Assistant answer in the AI's place, or stop. A turn the
+    recording names no voice assistant for (an action's, an older recording's) is said to the replay's AI, or to Home
+    Assistant where it has none.
+    - **P6.2.15.1** After an AI's reply that asks something, the next turn goes to the AI, as at home, across a test's
+      branch too (P6.2).
+    - **P6.2.15.2** A test whose turns before the branch include any Home Assistant answered itself starts at the first
+      of those instead, or earlier where something was underway then (P6.2): what "it" is to its commands isn't in the
+      history a branch is given.
   - **P6.2.17** A condensed recording is never replayed or used to seed a sandbox. (fixture-test/SPEC.md, 2026-10-25)
   - **P6.2.18** A replay is never recorded as a household conversation, and never sets the improver off.
     (HANDOFF.md; FEASIBILITY.md)
@@ -606,10 +623,11 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
 - **P6.7 No resampling.** A test is never repeated in the hope of a better result; only a baseline gets its tries
   (P6.6.5). A different plan (a change in how replays are judged, or the baseline it branches from) is a different
   test. (DESIGN.md; INSTALL.md; MILESTONE-6.md; Kai, 2026-11-05)
-  - **P6.7.1** Each test plan carries the replay engine's version and a digest of the setup it runs on (P6.2.4),
-    leaving out the devices' states, when it was read and the names of what Assist can't see. A baseline settled under
-    an older plan or on another setup runs its tries again under the new one, keeping the old ones. The same plan is
-    never resampled, and a change already tried isn't run again under the same plan. (MILESTONE-6.md; Kai, 2026-11-05)
+  - **P6.7.1** Each test plan carries the replay engine's version and a digest of the setup it runs on (P6.2.4), the
+    home's voice assistants and its own sentences and intents (P11.8) included, leaving out the devices' states, when it
+    was read and the names of what Assist can't see. A baseline settled under an older plan or on another setup runs its
+    tries again under the new one, keeping the old ones. The same plan is never resampled, and a change already tried
+    isn't run again under the same plan. (MILESTONE-6.md; Kai, 2026-11-05)
 - **P6.8 What's tested.** Simulate replays a conversation only for a goal with trouble a fix can show it improves: one
   unmet, met with extra turns, with the household's feedback (P6.1.9), or with a side effect left (P6.1.10). A goal with
   none of these has nothing to fix, but is still re-judged in its conversation's replays. (fixture-test/SPEC.md;
@@ -626,13 +644,20 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     improvement has none (P2.4). (SPEC-CORE.md, 2026-10-25; FINDINGS.md #77; Kai, 2026-10-26)
 - **P6.9 Code's checks first.** Before any model replay, code runs each new, edited or newly exposed script alone in
   a sandbox of today's setup (P6.2.4) from the state its goal started in (together only if none reaches the goal
-  alone), matches new names the way Assist does, and replays every recorded conversation's tool calls with the change.
-  Calls that now resolve differently are signals to weigh, not proof of a regression. (Kai, 2026-10-23: "Sounds great,
-  please go ahead"; DESIGN.md; MILESTONE-6.md)
+  alone), matches new names the way Assist does, and replays the recorded conversations' requests and tool calls with the
+  change, no model asked: Home Assistant decides who answers, and a stand-in takes what goes to the AI. What someone
+  else now answers, or now resolves differently, is a signal to weigh, not proof of a regression. (Kai, 2026-10-23:
+  "Sounds great, please go ahead"; DESIGN.md; MILESTONE-6.md)
   - **P6.9.1** Archived conversations take part in these checks. (P3.3)
   - **P6.9.2** A script or call checked runs until it finishes, its waits passing at once (P6.2.9). One still running a
     day later, or after half a minute of real time (it waits for what never comes, or never stops acting), is stopped;
     the check says so, with what it did till then.
+  - **P6.9.3** The conversations replayed are those the change could affect: one of its devices heard them, or their
+    requests or calls touch its devices, their names, their areas or those it names (and the floors of these), or what
+    Assist can see; any, for a sentence trigger's change. A name or an area is found where a word starts ("Den" isn't in
+    "garden"). How many weren't, and why, is said. Those that went the same way (the same requests, heard by the same
+    device, their calls saying the same and at the same devices) are checked and listed once: the newest, with how many
+    it stands for.
 - **P6.10 Simulate → Write up.** Simulate hands Write up, per conversation, its test (each goal's state before and with
   the change, and each root goal's turns) and the improvements those tests build (id, title, status, changes, test).
   (SPEC-CORE.md, 2026-10-26, rewritten per conversation; P3.2)
@@ -767,7 +792,9 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   tools for breadth (prioritised, paged lists and filters) and depth (one item in full). There's no rule that they
   see every conversation, and no payload grows without bound. (Kai, 2026-10-24)
   - **P7.6.1** Upfront, the proposer gets the conversations with trouble, written as scripts with their goals and
-    sub-goals. Other conversations are there on demand. (Kai, 2026-10-23; MILESTONE-5.md)
+    sub-goals, each request with what heard it and the room that's in, or that it's in none, as the analyzer reads it
+    too. Other conversations are there on demand, and the voice assistant each ran through, with the language it's set
+    to hear. (Kai, 2026-10-23; MILESTONE-5.md)
   - **P7.6.2** Conversations triage set aside, or not analysed yet, stay within reach: they show where a rule would
     misfire on requests that already work. Skipping their deep analysis is fine. (Kai, 2026-10-24: "Reviewer should
     still have access to all the requests, regardless of whether or not they were deeply analyzed.")
@@ -863,9 +890,10 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     goal's devices are compared with the goal, including the user's choices for settings left open. New aliases and
     names are matched with Home Assistant's own name matching. (MILESTONE-6.md; Kai, 2026-10-23: "Sounds great, please
     go ahead with building those improvements.")
-  - **P7.7.6** Every conversation's recorded tool calls are replayed without and with the change, and every call
-    that now resolves differently is shown. They're signals to weigh, not regressions: a more general script replacing
-    an old flow is an expected difference. (MILESTONE-6.md; Kai, 2026-10-23)
+  - **P7.7.6** The recorded requests and tool calls of the conversations a change could affect (P6.9.3) are replayed
+    without and with it, and each that someone else now answers, or that now resolves differently, is shown. They're
+    signals to weigh, not regressions: a more general script replacing an old flow is an expected difference.
+    (MILESTONE-6.md; Kai, 2026-10-23)
   - **P7.7.7** A goal that an existing improvement already addresses is noted with that improvement and skipped, not
     made a new idea. Code checks the claim: it's refused when that improvement was applied before the conversation
     and the trouble still happened. A refused claim never settles a goal. (DESIGN.md; SPEC-CORE.md S3, 2026-10-26)
@@ -982,13 +1010,15 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
 - **P8.2** Each turn in the conversation records:
   - **P8.2.1** the user's words, Assist's replies, and Assist's tool calls paired with their results. (INSTALL.md;
     MILESTONE-1.md)
-  - **P8.2.2** what Assist was given: its prepared prompt as rendered, its tool definitions, and whether it read the
-    household knowledge. (INSTALL.md; fixture-test/SPEC.md)
-  - **P8.2.3** which assistant answered, unambiguously, with all its settings (its conversation subentry's data,
-    whole), and the voice assistant it answered in. (TEXT-REVIEW.md 2026-10-25; MILESTONE-1.md; fixture-test/SPEC.md;
-    Kai, 2026-11-05)
-  - **P8.2.4** who asked and from where, when Home Assistant provides it: the user, the request's context and parent
-    ids, and the requesting device with its name. (INSTALL.md; MILESTONE-1.md)
+  - **P8.2.2** what Assist was given: its prepared prompt as rendered, what the request told it besides (why a speaker
+    started the conversation, say), its tool definitions, and whether it read the household knowledge. (INSTALL.md;
+    fixture-test/SPEC.md)
+  - **P8.2.3** who answered, an AI or Home Assistant itself, the AI with all its settings (its conversation subentry's
+    data, whole), and the voice assistant each turn ran through. (TEXT-REVIEW.md 2026-10-25; MILESTONE-1.md;
+    fixture-test/SPEC.md; Kai, 2026-11-05)
+  - **P8.2.4** who asked and from where, whoever answered, when Home Assistant provides it: the user, the request's
+    context and parent ids, and the requesting device with its name, satellite and language (no device from the app or
+    a browser, which isn't the same as not known). (INSTALL.md; MILESTONE-1.md)
   - **P8.2.5** the moment, as Home Assistant has it, whole, taken before the first request and kept once per
     recording: every state, the entity, device, area, floor and label registries with every field, Home Assistant's
     configuration, exposure, the definitions of scripts, automations and scenes, to-do items and the household
@@ -1010,11 +1040,16 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     Home Assistant said it was done. A device whose own action failed (a template light's, a light group's) has the
     error too, beside the call inside it; a script has only one of its own (a template's), not its failing step's. An
     error raised before announcing any call (an unknown action, data its schema refused, a name that matches nothing)
-    goes on none. Not kept: the error of a call made in the task its turn is answered in, which may end in one for
-    reasons of its own (the provider dropped); of one made without waiting for it (turn_on, by Home Assistant's
+    goes on none, and nothing says it failed: a sentence's automation whose first step is such an action reads as one
+    that ran by itself. Whoever answers, a context the turn's own calls are made under before its answer is its
+    request too: each of a sentence's automations has its own, and so has a call whose tool passes none on (Home
+    Assistant's that sets a temperature). A turn that called nothing has none. Not kept: the error of a call made in the
+    task its turn is answered in (a built-in command's that sets a temperature), which may end in one for reasons of its
+    own (the provider dropped, speech failed); of one made without waiting for it (turn_on, by Home Assistant's
     humidifier tool); and of one whose caller deals with it (Home Assistant's call_action tool, which only tells the
-    AI). A call an action makes in the task handling it (an integration's own action calling another) is kept beside
-    that call, not inside it. (Kai, 2026-11-05)
+    AI). Nor is one of a sentence's automations that first calls anything after another's answer. A call an action makes
+    in the task handling it (an integration's own action calling another) is kept beside that call, not inside it.
+    (Kai, 2026-11-05)
 - **P8.3** Gaps are explicit.
   - **P8.3.1** A recording that started mid-conversation says so. (fixture-test/SPEC.md)
   - **P8.3.2** A reply that relied on the provider's own history, which Home Assistant doesn't record, is marked for
@@ -1243,7 +1278,9 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     (Kai, 2026-10-24)
   - **P9.1.4** It sees all the context Assist had, as the other AI roles do. Its tokens are cheap, and worth spending
     to save costlier ones later. (Kai, 2026-10-24: "these filter should basically have all the context that assist
-    has.. just like the other AI roles")
+    has.. just like the other AI roles") As they do, it sees what heard each request, and the room that's in (P7.6.1),
+    and what failed at home in each turn (P8.2.10), which Assist may never have been told: a sentence's automation says
+    "Done" with the lamp dead.
   - **P9.1.5** It's told what a later turn usually means: the user repeating, correcting, answering a question, or
     telling Assist how it behaved. (DESIGN.md; TEXT-REVIEW.md, 2026-10-25)
   - **P9.1.6** Complaints and feedback on how Assist behaved, and a note sent with a conversation, are trouble to it:
@@ -1399,14 +1436,6 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     its own (P5.12); that stage reads it with its question, not as a turn. (Kai, 2026-11-04)
   - **P9.9.8** A goal whose destination can't be established gets no tests: nothing is spent on fixing it until it
     is. (PRODUCT-SPEC.md, 2026-10-21; ROADMAP.md)
-  - **P9.9.9** A turn Home Assistant answered itself (its built-in commands, not the AI) can't be replayed, so no fix
-    for its conversation can be tested. When the analysis finds trouble in such a conversation, it waits in Your
-    review's queue as Can't improve, with no Propose and no test: its bubble quotes what the household said in the
-    first such turn and names the voice assistant whose Prefer handling commands locally setting let it happen. The
-    household archives it; sent in again, it would come back the same, since the recording keeps Home Assistant's
-    answer. One the analysis finds no trouble in ends as any other. (Kai, 2026-10-29: "Approved ur suggestions to
-    send those to your review, and ur new phrasing"; it still reaches the analyzer "if we can't determine
-    confidently that all goals were met")
 - **P9.10 Met, unmet, can't be told.** Whether a goal was met (P2.3.3) is mostly deterministic: the home's start
   state plus the actions Assist ran give its end state. Code derives it, not a model. (Kai, 2026-10-23: '"reached" is
   deterministic from house's start state + actions run on drivers = house's end state')
@@ -1644,7 +1673,8 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   request left as it was, fails the same way, with its recorded error (an integration's own action, P11.3, only where
   that same action did). This includes commands through Home Assistant's own intents. Gaps: a template asking by
   integration (`integration_entities('<domain>')`) finds nothing; a scene made with `scene.create` before the replay
-  starts, or before a test's branch, sets each device as it is then, since Home Assistant doesn't say what it sets.
+  starts, or before a test's branch, sets each device as it is then, since Home Assistant doesn't say what it sets; a
+  test from a branch on has each to-do list's items as the conversation started.
   (fixture-test/SPEC.md; ROADMAP.md)
 - **P11.5** Physical positions aren't simulated: a door's motion counts as done when its command succeeds. Only where
   the improvement involves a garage, door or gate cover, a valve, a lock or an alarm panel (by its domain and a cover's
@@ -1660,16 +1690,19 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   can show (a thermostat's target, not the room reaching it). Simulated success is never presented as proof of what a
   device physically did, and the write-up states these limits. (PRODUCT-SPEC.md, 2026-10-21; MILESTONE-2.md;
   FEASIBILITY.md; MILESTONE-7.md)
-- **P11.8 A replay's sandbox is isolated.** Each is a separate Home Assistant instance, started by Home Assistant's
-  own startup, with no device integrations and no web server. It sets up Home Assistant's core (Assist, scripts,
-  automations, scenes, the sun), the home's storage and YAML helpers, and the stand-ins (P11.4), with what they depend
-  on (their manifests' dependencies, as Home Assistant sets them up); never discovery, the cloud, the network, the
-  recorder or the Supervisor's, even when something depends on them: what the sandbox sets up is refused before its
+- **P11.8 A replay's sandbox is isolated.** Each is a separate Home Assistant instance, started by Home Assistant's own
+  startup, with no device integrations and no web server. It sets up Home Assistant's core (Assist, scripts,
+  automations, scenes, the sun), its Shopping List with its items where the home has it, the entity domains Home
+  Assistant sets up in any home, the home's storage and YAML helpers, its own sentences and intents (its custom sentence
+  files, and `conversation:` and `intent_script:` in its configuration.yaml; a part of that file Home Assistant can't
+  read or would refuse now counts as empty), and the stand-ins (P11.4), with what they depend on (their manifests'
+  dependencies, as Home Assistant sets them up); never discovery, the cloud, the network,
+  the recorder or the Supervisor's, even when something depends on them: what the sandbox sets up is refused before its
   setup runs, and what came in on its own (a platform an entry forwards to, an integration's own setup or a task it
   started) when that setup ends and when seeding or the assistant's loading settles. The real instance stays the one
   Home Assistant's helpers find. Sandbox log lines stay out of Home Assistant's log. Everyday Assist carries on
-  unaffected while replays run. (MILESTONE-6.md, 2026-10-23; FEASIBILITY.md; DESIGN.md; Kai, 2026-11-18: "lets
-  switch to a blocklist instead")
+  unaffected while replays run. (MILESTONE-6.md, 2026-10-23; FEASIBILITY.md; DESIGN.md; Kai, 2026-11-18: "lets switch to
+  a blocklist instead")
   - **P11.8.1** Each replay's sandbox runs in a fresh process of its own, gone with the replay, in a session of its
     own: a signal to its process group doesn't reach Home Assistant. (Kai, 2026-11-04: "trading a few seconds for much
     cleaner code definitely worth it")
@@ -1782,7 +1815,8 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     Home Assistant's own configuration; and what it did over a simulated week (P6.13), run before the write-up (a
     run's improvements' weeks side by side): how many runs and when first, each run and what it changed on demand.
     For a change to one you have, or one turned on or off, the runs the change adds and drops. A week that couldn't
-    run says so. (Kai, approving: "An automation's review says when it would run and
+    run says so. One that runs only when someone says its words shows them as they're said, and no week: nobody
+    speaks in it. (Kai, approving: "An automation's review says when it would run and
     what it would have done over a simulated week; for a change to one you have, the runs it adds and drops.")
   - **P12.2.25** A better setting for an assistant (its model, web search) is listed with the changes, named for you
     to change yourself: "Not applied or tested: change it yourself if you want it." An assistant change that also
@@ -2872,10 +2906,11 @@ words, those words are the requirement; elsewhere the behaviour lives in its own
   - **P17.21.3** A Before & after row's result chips: "goal now met" · "{a} → {b} turns" · "improved" · "side effect
     gone" / "side effects gone" · "follows your feedback", one chip each. After them, an amber "{n} still open" chip
     (how many Still open lines close its After), bubble "Something you pointed out still happened in a reply with this
-    change.", or the set-aside bubble when none did. The row names each goal the change helped by what's newly met of
-    it: the goal itself, or else its parts asked for at once ("Fan on", where the lamp was done already); the goal where
-    nothing is. Whatever was asked for at once that the home couldn't do either way (P9.10.6) is named too: "{goal}: the
-    home couldn't do it ({device} was unavailable)", or "({device} failed)" where its command failed at home.
+    change.", or the set-aside bubble when none did. The row names each goal the change helped by everything asked for at
+    once in it that's newly met, whichever the analysis names first ("Lamp on; Fan on", or "Fan on" where the lamp was
+    done already), and it's one goal in every count; where nothing is, by the goal alone. Whatever was asked for at once
+    that the home couldn't do either way (P9.10.6) is named too: "{goal}: the home couldn't do it ({device} was
+    unavailable)", or "({device} failed)" where its command failed at home.
     (TEXT-REVIEW.md, Kai approved 2026-10-25; Kai, 2026-10-26: "Approved"; Kai, 2026-10-29: words on judgement)
   - **P17.21.4** A test that made Assist wordier gets an amber "Says more" chip after its result, bubble "Assist's
     replies: about {after} words each, {before} before."; under the tests, "With this change, Assist's replies got

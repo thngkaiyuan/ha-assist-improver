@@ -5,7 +5,6 @@ the list shows it, and whether it can be sent in or picked come from its flow re
 from copy import deepcopy
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -599,10 +598,10 @@ async def test_one_whose_baseline_didnt_reproduce_stands_as_couldnt_reproduce_on
 async def test_a_round_no_idea_could_be_tested_in_keeps_whether_its_baseline_ran_and_didnt_reproduce(improver, why):
     """DETAILS P6.6.7: Propose keeps, on the round's record, why no idea can be tested on the conversation and whether
     that's because its baseline's tries ran and none went as it went (simulate.Untestable.unreproduced): here each
-    asks which relay before it acts. One whose replay can't start (a turn lacking who said it) never ran a try."""
+    asks which relay before it acts. One that can't be replayed (recorded in sandbox mode) never ran a try."""
     record = deepcopy(improver.friction)
     if why == "cant-start":
-        del record["turns"][1]["prepared"]["context"]["context"]["parent_id"]
+        record["practice"] = {"simulated_changes": [], "unsimulated_actions": []}
     await improver.arrives(record)
     improver.client.blocks = [[{"type": "text", "text": "Which relay?"}]] * 3  # Each of the baseline's tries.
     run = await improver.run()
@@ -668,30 +667,3 @@ async def test_a_picked_run_takes_what_was_picked_and_sends_in_one_from_your_hou
     assert [flow.place(rid)["stage"] for rid in ("new00001", "smooth01", "held0001", "nofix001")] == [
         "Triage", "Analyze", "Analyze", "Analyze"]
     assert flow.sent("nofix001")["again"] is True and flow.record("nofix001")["round"] == 2  # A new round.
-
-
-def test_a_conversation_home_assistant_answered_itself_names_the_voice_assistant_that_let_it(monkeypatch):
-    """DETAILS P9.9.9: the Can't improve chip quotes what the household said, cut short, and names the voice assistant
-    whose Prefer handling commands locally setting let Home Assistant answer: the one the recording kept; else the one
-    using its AI (any AI, when the recording names none) that answers first, if just one; else the AI's own name."""
-    from custom_components.assist_improver import household
-    from custom_components.assist_improver.conversations import cant_improve
-    voice = lambda pid, name, first: SimpleNamespace(id=pid, name=name, prefer_local_intents=first,  # noqa: E731
-                                                     conversation_engine="conversation.claude")
-    kept = {"p1": voice("p1", "Nova", True), "p2": voice("p2", "Kitchen", False), "p3": SimpleNamespace(
-        id="p3", name="Home Assistant", prefer_local_intents=True, conversation_engine="conversation.home_assistant")}
-    # Home Assistant's assistants, through assist_pipeline's own functions.
-    monkeypatch.setattr(household, "async_get_pipelines", lambda hass: list(kept.values()))
-    monkeypatch.setattr(household, "async_get_pipeline", lambda hass: kept["p3"])
-    states = {"conversation.claude": SimpleNamespace(name="Claude")}
-    hass = SimpleNamespace(data={}, states=SimpleNamespace(get=states.get))
-    said = {"turn": 2, "quote": "Turn on the porch light and the lamp in the living room, then close all the blinds",
-            "agent_id": "conversation.claude", "pipeline_id": None}
-    assert cant_improve(hass, said) == {"quote": "Turn on the porch light and the lamp in the living room…",
-                                        "assistant": "Nova"}
-    assert cant_improve(hass, {**said, "pipeline_id": "p2"})["assistant"] == "Kitchen"  # The one it ran through.
-    assert cant_improve(hass, {**said, "agent_id": None})["assistant"] == "Nova"  # The one AI's answers first.
-    kept["p2"].prefer_local_intents = True
-    assert cant_improve(hass, said)["assistant"] == "Claude"  # Two answer first: the AI's own name.
-    assert cant_improve(hass, {**said, "agent_id": None})["assistant"] == "Assist"
-    assert cant_improve(hass, {**said, "quote": "Lights off"})["quote"] == "Lights off"

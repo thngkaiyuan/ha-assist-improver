@@ -52,4 +52,4 @@ Keep both the component folder and its `.storage` files in a full HA configurati
 
 - Common ChatLog capture is tested with HA's actual Anthropic streaming adapter and scripted responses. No Anthropic account was contacted during validation.
 - HA does not emit every final-response event. The recorder observes active logs once per second to capture missing tails; it does not replace listeners or execute tools. If cleanup is not observed after 15 minutes without conversation activity, the capture is marked timed out and retained.
-- Interactions outside HA's common ChatLog are not covered. Missing identity/tool context and omitted provider-native history are explicit limitations. Arbitrary provider history, attachments and unsupported template/state fields are not yet replay-ready.
+- Interactions outside HA's common ChatLog are not covered. Missing tool context and omitted provider-native history are explicit limitations. Arbitrary provider history, attachments and unsupported template/state fields are not yet replay-ready.

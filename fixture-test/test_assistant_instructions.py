@@ -366,7 +366,8 @@ def test_a_conversation_whose_answering_assistant_wasnt_known_is_no_assistants()
     s = sessions_over(plain, either)
     assert s.briefs["eitheron"]["assistant_target"] is None and s.assistant_of("eitheron") is None
     assert {r["assistant"]: r["conversations"] for r in s.assistant_rows()} == {"Plain assistant": 1}
-    assert "error" in hypotheses.ReadAssistantInstructions(s).run(session="eitheron")
+    shown = hypotheses.ReadAssistantInstructions(s).run(session="eitheron")
+    assert set(shown) == {"note", "as_recorded"} and "assistant" not in shown["as_recorded"]
 
 
 # Simulated only on that assistant's conversations.

@@ -29,8 +29,7 @@ export const TEXT = {
                   sentNow: "Sent in. The improver is looking at it now.",
                   // Where each stands: the stage its flow record names, or its outcome (conversations.standing).
                   status: {waiting: "New", active: "Still going", sent: "Sent in", smooth: "Looked smooth", queued: "To analyze",
-                           fine: "No trouble found", unclear: "Question for you", cannot: "Can't improve",
-                           working: "Looking for a fix",
+                           fine: "No trouble found", unclear: "Question for you", working: "Looking for a fix",
                            writing: "Writing it up", review: "Up for review",
                            declined: "Declined", nofix: "No fix found", unreproducible: "Couldn't reproduce",
                            duplicate: "Already covered", improved: "Improved",
@@ -43,10 +42,6 @@ export const TEXT = {
                   // Couldn't reproduce: the baseline's tries ran and none went as the conversation went (P6.6.7).
                   unreproducibleTip: "The test couldn't make this trouble happen again, so no fix could be tested.",
                   fineTip: "Nothing went wrong, as far as it could tell. Send it in again with a note if something did.",
-                  // A conversation Home Assistant answered itself, not the AI (DETAILS P9.9.9): the chip's bubble.
-                  cannotTip: "Home Assistant's built-in commands answered “{quote}”, not your AI assistant, and " +
-                             "Assist Improver can only improve your AI assistant. To let it help with requests like " +
-                             "this, turn off Prefer handling commands locally in {assistant}'s settings.",
                   duplicateTip: "Another conversation's improvement covers it.", heldTip: "Held: {why}",
                   // The Status filter's button: everything, or what it shows (one status's name, or how many).
                   statusAll: "Status", statusSome: "Status: {n}",

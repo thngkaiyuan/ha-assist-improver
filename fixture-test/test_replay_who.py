@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from recordings import TARGET, before, replay
+from recordings import TARGET, before, heard, replay
 from test_clock import START, at, call, conversation, moved, relay_off, replayed
 from test_spec_what_counts_as_trouble import FRIDGE, NO_ONE, RELAY, home, with_device
 from test_simulate import KITCHEN, PORCH, hass, kitchen, pressed, recording, run, setup  # noqa: F401 - hass: a fixture.
@@ -417,12 +417,12 @@ async def test_a_replay_goes_as_it_went_though_assist_does_it_by_an_intent_that_
 
 @pytest.fixture
 def logged(monkeypatch):
-    """Each replayed turn's changes, as its sandbox logs them: as the recorder keeps the home's."""
+    """Each replayed turn's changes and calls, as its sandbox logs them: as the recorder keeps the home's."""
     found, ran = [], SandboxHome.turn
 
     async def turn(self, *args, **kwargs):
         result = await ran(self, *args, **kwargs)
-        found.append(deepcopy(result["changes"]))
+        found.append(deepcopy((result["changes"], result["actions"])))
         return result
     monkeypatch.setattr(SandboxHome, "turn", turn)
     return found
@@ -431,11 +431,11 @@ def logged(monkeypatch):
 def as_recorded(record, steps, logged):
     """A replay's turns as the recorder would have kept them, had they been the conversation."""
     went = deepcopy({**record, "turns": record["turns"][:len(steps)]})
-    went["state_changes"] = [c for changes in logged for c in changes]
+    went["state_changes"] = [c for changes, _ in logged for c in changes]
     went["chat_log"]["content"] = [went["chat_log"]["content"][0], *(
         m for turn, step in zip(went["turns"], steps) for m in (turn["user"], *step["output"]))]
-    for turn, step, later in zip(went["turns"], steps, [*went["turns"][1:], None]):
-        turn["actions"] = step["actions"]
+    for turn, step, (_, actions), later in zip(went["turns"], steps, logged, [*went["turns"][1:], None]):
+        turn["actions"] = actions
         for entity_id, state in (later or {"source": {"states": {}}})["source"]["states"].items():
             now = step["home"].get(entity_id) or {"attributes": {}, "removed": []}
             state.update(state=now.get("state", state["state"]), attributes={k: v for k, v in {
@@ -450,8 +450,9 @@ def turns_on(switch, *triggers, more=()):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("spoken", [False, True])  # To its AI (an action's turn); to the voice assistant.
 async def test_a_conversation_and_its_replay_with_the_same_events_tell_the_same_who(hass, monkeypatch, effect_guards,
-                                                                                    logged):
+                                                                                    logged, spoken):
     """Every kind of change in one turn: Assist switches a relay (which one automation follows, another that one, and a
     third in the next turn), opens a blind, turns a scene on, runs a script that waits ten minutes, and sets a
     temperature and adds to a list, whose intents may pass no context on; the thermostat's own device turns its fan on,
@@ -459,6 +460,8 @@ async def test_a_conversation_and_its_replay_with_the_same_events_tell_the_same_
     automation runs at its time and starts a timer, which ends. The replay tells who made each, and the same events
     recorded as a conversation are told the same."""
     record = conversation(timedelta(minutes=20), timedelta(minutes=40))
+    if spoken:
+        heard(record)
     for turn in record["turns"]:
         turn["prepared"]["context"]["context"]["user_id"] = None  # Said to a speaker: no one signed in.
         turn["actions"] = []  # It went another way at home.
@@ -522,7 +525,7 @@ async def test_a_conversation_and_its_replay_with_the_same_events_tell_the_same_
 async def test_a_conversation_replays_as_it_went_whichever_way_assist_did_it(hass, monkeypatch, effect_guards, logged):
     """Assist adds to a list and sets a temperature by intents that pass no context on, then by a script, in the
     conversation and in its replay alike: the replay goes as it went (DETAILS P6.6.1), and the judge reads the same of
-    both. One that also turns the heating off doesn't."""
+    both. One that also turns the heating off doesn't. The call an intent makes so is its turn's (P8.2.10)."""
     record = conversation(timedelta(minutes=20), timedelta(minutes=40))
     device(record, "todo.shopping", "0", supported_features=1)
     device(record, "climate.study", "heat", hvac_modes=["off", "heat"], min_temp=7, max_temp=35, temperature=18,
@@ -544,6 +547,7 @@ async def test_a_conversation_replays_as_it_went_whichever_way_assist_did_it(has
     assert [c["by"] for e in ("todo.shopping", "climate.study") for c in view.changes[e]] == [BY_ASSISTANT] * 4
     found, _ = await replayed(hass, monkeypatch, went, deepcopy(says), through=2, scripts=scripts)
     assert found["status"] == "reproduced", found["steps"]
+    assert [a["action"] for a in found["steps"][0]["actions"]] == ["climate.set_temperature"]
     for number, step in enumerate(found["steps"], 1):
         did = simulate._recorded_turn(view, number)[-1]["home_did"]["changed"]
         assert did == simulate._replayed_turn(step, turns)[-1]["home_did"]["changed"] and len(did) >= 2
@@ -653,15 +657,17 @@ def at_home(record, *changes, call_log=True):
         "a setting, set again after a wait", "waits for motion", "one that fails, for a minute",
         "a short wait, past the next words", "a wait, over after the next request did the opposite",
         "a scene", "put back by an automation gone since"])
-@pytest.mark.parametrize("call_log", [True, False], ids=["", "no call log"])
+@pytest.mark.parametrize("call_log, sentence", [(True, False), (False, False), (True, True)],
+                         ids=["", "no call log", "by a sentence's automation"])
 @pytest.mark.asyncio
 async def test_what_a_request_does_late_is_its_own_whenever_it_comes(
-        hass, monkeypatch, effect_guards, provider, gap, automations, steps, changes, said, call_log):
+        hass, monkeypatch, effect_guards, provider, gap, automations, steps, changes, said, call_log, sentence):
     """Assist switches the relay off, after running the household's script or scene in some, and that does more later:
     before the next words, after them, or after the last reply. The replay does the same, as that request's doing
     (DETAILS P6.6.1), and ends as the conversation did. So does a test of a change, which says turn 2, where the person
     wants the fan off again, only if it's on by then (said: its turns). A home that has since put back what the request
-    did at once (None) isn't reproduced."""
+    did at once (None) isn't reproduced. All the same where an automation of today's home listens for turn 1's words,
+    and does what Assist did (sentence)."""
     record = conversation(timedelta(seconds=gap))
     for entity_id, state in ((FAN, "off"), (PUMP, "off"), (MOTION, "on"), ("script.slow", "off")):
         device(record, entity_id, state)
@@ -672,9 +678,15 @@ async def test_what_a_request_does_late_is_its_own_whenever_it_comes(
         turn["source"]["entities"][EVENING] |= {"platform": "homeassistant", "unique_id": "evening"}
     at_home(record, *changes, call_log=call_log or None in (state for _, _, state, *_ in changes))
     names = {"script.slow": "Slow", EVENING: "Evening", TARGET: "Fixture relay"}
-    asks = {by: [call("intent__HassTurnOn", name=names[e])] for _, e, state, by, *_ in changes
-            if by == "2" or state and by == "" and e in names and e != TARGET}
-    says = [*relay_off(*asks.get("", [])), *([asks["2"]] if "2" in asks else []), [{"type": "text", "text": "Ok."}]]
+    asks = {by: e for _, e, state, by, *_ in changes if by == "2" or state and by == "" and e in names and e != TARGET}
+    on = {by: [call("intent__HassTurnOn", name=names[e])] for by, e in asks.items()}
+    says = [*relay_off(*on.get("", [])), *([on["2"]] if "2" in on else []), [{"type": "text", "text": "Ok."}]]
+    if sentence:
+        heard(record)
+        automations, says = [*automations, {"id": "said", "alias": "Said", "triggers": [
+            {"trigger": "conversation", "command": ["toggle the fixture relay"]}], "actions": [
+            *[act(f"{e.split('.')[0]}.turn_on", e) for by, e in asks.items() if not by],
+            act("switch.turn_off", TARGET)]}], says[2:]
     found, _ = await replayed(hass, monkeypatch, record, deepcopy(says), through=2, automations=automations,
                               scripts=steps and {"slow": {"alias": "Slow", "sequence": steps}})
     assert found["status"] == ("reproduced" if said else "not_reproducible"), found.get("error")
@@ -713,11 +725,14 @@ async def test_what_a_request_does_late_is_its_own_whenever_it_comes(
      None, [(304, TV, "paused", "2a"), (307, FAN, "on", "2")], (FAN, "on"), "met"),
     (300, [], None, [(304, PUMP, "on", "2"), (307, FAN, "on", "2")], (FAN, "on"), "met"),
     (300, [], None, [(307, TARGET, None, "run")], (TARGET, "on"), "unmet"),
+    (100, automated({"delay": 120}, act("switch.turn_on", PUMP), trigger=OFF), None,
+     [(107, TARGET, "on", "run"), (122, PUMP, "on", "a")], (TARGET, "on"), "met"),
 ], ids=["someone's automation, waiting as the next words come", "undone by someone, and asked again",
         "a late step that writes the time", "a late step gone since",
         "an automation, waiting as the next words come, and a fan slow to say it's off",
         "the TV paused as a satellite listens", "an automation's run that acts, then asks",
-        "one automation's run that asks both, the second failing"])
+        "one automation's run that asks both, the second failing",
+        "one automation's run that asks both, what the first set off waiting"])
 @pytest.mark.asyncio
 async def test_a_change_that_does_nothing_is_never_better(hass, monkeypatch, effect_guards, gap, automations, steps,
                                                           changes, asked, met):

@@ -3,6 +3,7 @@ Home Assistant, none is imported where the integration loads, the integration se
 break is never silent: logged once, shown as its feature's Repairs notice, which goes once the feature works again."""
 
 import ast
+from enum import StrEnum
 import importlib
 import logging
 from pathlib import Path
@@ -22,7 +23,7 @@ from recordings import REPLAY_ENTITIES, before
 from test_ai_roles import anthropic_entry, register_task
 from test_interception import TARGET, register_api
 from test_milestone1 import fake_entry, recording_hass, request  # noqa: F401 - recording_hass is a fixture.
-from test_simulate import pressed, recording, run, setup
+from test_simulate import recording, run, setup
 from custom_components.assist_improver import (ai_setup, async_setup_entry, async_unload_entry, recorder,
                                                simulate, touchpoints)
 from custom_components.assist_improver.const import DOMAIN
@@ -63,11 +64,17 @@ def test_a_touchpoint_home_assistant_removed_fails_the_check_naming_it_and_where
     assert f"{name}, used in {point.used_in}: {point.path} is missing" in unresolved()
 
 
-def test_a_parameter_home_assistant_dropped_fails_the_check_too(monkeypatch):
+def test_a_parameter_or_an_event_home_assistant_renamed_fails_the_check_too(monkeypatch):
+    from homeassistant.components import assist_pipeline
     from homeassistant.components.intent.timers import TimerManager
     monkeypatch.setattr(TimerManager, "start_timer", lambda self, device_id: None)
-    assert ("timer_start, used in sandbox.py: homeassistant.components.intent.timers:TimerManager.start_timer has no "
-            "conversation_command, conversation_agent_id") in unresolved()
+    monkeypatch.setattr(assist_pipeline, "PipelineEventType", StrEnum("PipelineEventType", {
+        "INTENT_START": "intent-started", "INTENT_END": "intent-end", "RUN_END": "run-end"}))
+    assert [failure.partition(" has no ")[::2] for failure in unresolved()] == [
+        ("pipeline_events, used in recorder.py: homeassistant.components.assist_pipeline:PipelineEventType",
+         "intent-start"),
+        ("timer_start, used in sandbox.py: homeassistant.components.intent.timers:TimerManager.start_timer",
+         "conversation_command, conversation_agent_id")]
 
 
 def test_no_home_assistant_name_beyond_its_public_api_is_imported():
@@ -176,18 +183,20 @@ def _ai(hass, answers):
 
 
 @pytest.mark.asyncio
-async def test_a_turn_recorded_without_what_its_ai_was_given_is_reported_until_one_is(recording_hass, monkeypatch,
-                                                                                       effect_guards, caplog):
-    """A replay needs what each turn's AI was given; should Home Assistant stop telling the recorder (no update
-    event, as for a turn it gave the last turn's prompt, nor a chat log that says it), the recording is kept and the
-    break reported, once."""
+@pytest.mark.parametrize("untold", ["the words", "what the AI was given"])
+async def test_a_turn_home_assistant_no_longer_tells_whole_is_reported_until_one_is_kept(
+        recording_hass, monkeypatch, effect_guards, caplog, untold):
+    """A replay needs each turn's words and what its AI was given; should Home Assistant stop telling the recorder of
+    either (no update event, nor a chat log that says it), the recording is kept and the break reported, once."""
     hass = recording_hass
     _, ask = _ai(hass, [f"Answer {n}." for n in range(3)])
     silent = [True]
-    hear, given = recorder.Recorder.on_chat, recorder._as_given
-    monkeypatch.setattr(recorder.Recorder, "on_chat", lambda self, conversation_id, kind, data: None if (
-        silent[0] and kind == "updated") else hear(self, conversation_id, kind, data))
-    monkeypatch.setattr(recorder, "_as_given", lambda chat_log: None if silent[0] else given(chat_log))
+    capture, given = recorder.Recorder.capture, recorder._as_given
+    monkeypatch.setattr(recorder.Recorder, "capture", lambda self, conversation, kind, data: None if silent[0] and (
+        kind == "updated" if untold != "the words" else (data.get("content") or {}).get("role") == "user")
+        else capture(self, conversation, kind, data))
+    if untold != "the words":
+        monkeypatch.setattr(recorder, "_as_given", lambda chat_log: None if silent[0] else given(chat_log))
     entry = fake_entry()
     await async_setup_entry(hass, entry)
     try:
@@ -206,16 +215,17 @@ async def test_a_turn_recorded_without_what_its_ai_was_given_is_reported_until_o
 
 
 @pytest.mark.asyncio
-async def test_a_turn_something_else_answered_after_the_ai_isnt_checked(recording_hass, effect_guards):
-    """A sentence trigger or Home Assistant's own intents answering a later turn of the AI's conversation: the AI was
-    given nothing for it, and nothing is reported."""
+async def test_a_turn_something_else_answered_after_the_ai_keeps_nothing_it_was_given(recording_hass, effect_guards):
+    """A sentence trigger, Home Assistant's own intents, or its error in the AI's name when it couldn't be set up
+    (2026.12) answering a later turn of the AI's conversation: the AI was given nothing for it, and nothing is
+    reported."""
     hass = recording_hass
     agent, ask = _ai(hass, ["First answer.", "Last answer."])
     entry = fake_entry()
     await async_setup_entry(hass, entry)
     try:
         conversation_id = await ask()
-        for answers in ("sentence_trigger", conversation.HOME_ASSISTANT_AGENT):  # As assist_pipeline adds them.
+        for answers in ("sentence_trigger", conversation.HOME_ASSISTANT_AGENT, agent.entity_id):  # As HA adds them.
             words = conversation.ConversationInput(
                 text="Good night", context=Context(user_id="fixture-user"), conversation_id=conversation_id,
                 device_id="fixture-phone", satellite_id=None, language="en", agent_id=agent.entity_id)
@@ -227,7 +237,7 @@ async def test_a_turn_something_else_answered_after_the_ai_isnt_checked(recordin
         assert _issues(hass) == [] and touchpoints.BROKEN not in hass.data
         await ask(conversation_id)
         [session] = entry.runtime_data.recorder.sessions.values()
-        assert ["prepared" in turn for turn in session["turns"]] == [True, False, False, True]
+        assert ["prepared" in turn for turn in session["turns"]] == [True, False, False, False, True]
     finally:
         await async_unload_entry(hass, entry)
 
@@ -286,9 +296,10 @@ async def replay_hass(hass):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["sandbox_exposure", "chat_log_trace"])  # As the home is seeded; as a turn runs.
-async def test_a_break_in_a_replays_worker_stops_it_as_the_machinerys_fault_never_a_verdict(replay_hass, monkeypatch,
-                                                                                            effect_guards, name):
+@pytest.mark.parametrize("name, issue", [  # As the home is seeded; as a turn runs.
+    ("sandbox_exposure", "update_replays"), ("chat_log_subscribe", "update_recording")])
+async def test_a_break_in_a_replays_worker_stops_it_as_the_machinerys_fault_never_a_verdict(
+        replay_hass, monkeypatch, effect_guards, name, issue):
     """The replay ends as cut off (tried again on a later run), never as unsupported or not reproducible, and the real
     instance shows the notice."""
     hass = replay_hass
@@ -298,29 +309,7 @@ async def test_a_break_in_a_replays_worker_stops_it_as_the_machinerys_fault_neve
         await run(hass, runtime)
     [kept] = runtime.replays.items.values()
     assert kept["status"] == "infrastructure_failure" and kept["error"]["type"] == "Broken"
-    assert client.requests == [] and _issues(hass) == ["update_replays"]
-
-
-@pytest.mark.asyncio
-async def test_a_provider_that_stops_reporting_a_replays_usage_shows_the_usage_notice_and_the_test_goes_on(
-        replay_hass, monkeypatch, effect_guards):
-    """A replay hears what the provider reports of each turn on the turn's chat log: a turn the model finished with
-    no usage, from a provider that reported it on its replays before (or on the replay's other turns), means it
-    stopped reporting it there. A provider that never reported it (Ollama, OpenRouter) is no break; one that reports
-    it again takes the notice away."""
-    from homeassistant.components.anthropic import entity
-    hass = replay_hass
-    record = recording()
-    _, client, runtime = await setup(hass, monkeypatch, record)
-    real, silent = entity.AnthropicDeltaStream.trace_usage, lambda stream, chat_log: None
-    for reports, issues in ((silent, []), (real, []), (silent, ["update_usage"]), (real, [])):
-        monkeypatch.setattr(entity.AnthropicDeltaStream, "trace_usage", reports)
-        runtime.replays.items = {f"earlier-{k}": v for k, v in runtime.replays.items.items()}  # Run again, kept.
-        client.blocks = before(record) + pressed(1, 4)
-        test = await run(hass, runtime)
-        assert test["validated"] and test["before"]["status"] == "reproduced" and _issues(hass) == issues
-        if issues:
-            assert hass.data[touchpoints.BROKEN]["provider_usage"] == "anthropic reported no usage for a replay's turn"
+    assert client.requests == [] and _issues(hass) == [issue]
 
 
 @pytest.mark.asyncio

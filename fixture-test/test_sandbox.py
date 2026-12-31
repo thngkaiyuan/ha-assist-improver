@@ -13,6 +13,7 @@ from homeassistant.helpers import llm
 from recordings import kept_home
 from custom_components.assist_improver import sandbox as sandbox_module
 from custom_components.assist_improver.sandbox import SANDBOX_KEY, Sandbox, observe, seed
+from custom_components.assist_improver.snapshot import at_moment
 
 PERSON = {"name": "Alex", "is_admin": True, "group_ids": ["system-admin"], "refused": []}  # As replay._person reads one.
 PLAYS, ANNOUNCES = 512, 1048576  # A media player's features: it plays media, and announcements.
@@ -104,9 +105,9 @@ async def test_scripts_and_automations_run_in_the_sandbox(hass, effect_guards):
 
 
 async def logged(hass, action, data=None):
-    """A call made under a request of its own, with the call log a sandbox keeps of a turn (sandbox.run_turn)."""
+    """A call made under a request of its own: its call log, as a sandbox keeps a turn's (sandbox.run_turn)."""
     context = Context()
-    hass.data[sandbox_module.SANDBOX_KEY].actions.watch(None, context.id, actions := [])
+    hass.data[SANDBOX_KEY].actions.watch(None, context.id, actions := [])
     await hass.services.async_call(*action.split("."), data or {}, blocking=True, context=context)
     await hass.async_block_till_done()
     return actions
@@ -219,8 +220,7 @@ SOURCE = {"time_zone": "America/Los_Angeles", "home_name": "Fixture Home",
 @pytest.mark.asyncio
 async def test_sandbox_is_seeded_as_the_recorded_home(hass, effect_guards):
     from custom_components.assist_improver.sandbox import system_prompt
-    sandbox = await started(kept_home(SOURCE), person=PERSON, integrations=["light"],
-                            timer_device="phone-recorded-id")
+    sandbox = await started(kept_home(SOURCE), person=PERSON, timer_device="phone-recorded-id")
     try:
         context = llm.LLMContext(platform="test", context=Context(user_id="alex"), language="en",
                                  assistant="conversation", device_id="phone-recorded-id")
@@ -284,7 +284,7 @@ async def test_a_replay_shows_assist_the_live_context_the_recorded_home_did(hass
     context = llm.LLMContext(**{**asked, "context": Context(**asked["context"])})
     live = llm.ToolInput(tool_name="homeassistant__GetLiveContext", tool_args={})
     seen = await (await llm.async_get_api(hass, "assist", context)).async_call_tool(live)
-    today = {**await setup_now(hass), "assistant": recorded_today(recording)["assistant"]}  # This home, as it is.
+    today = {**recorded_today(recording), **await setup_now(hass)}  # This home, as it is.
     replay = SandboxHome(hass, recording, turn, "live-context", today)
     try:
         await replay.assist(turn)
@@ -371,7 +371,7 @@ async def test_an_ha_error_from_the_sandbox_reads_on_any_thread(hass, effect_gua
 async def test_a_sandbox_installs_nothing_and_never_sets_up_the_supervisors_integration(hass, effect_guards,
                                                                                         monkeypatch):
     """The worker's Python is the real instance's: nothing is installed from a sandbox, from its start, so not while
-    it's seeded either (an integration Assist's tools come from could ask for its requirements). The Supervisor's
+    it's seeded either (an entity domain's integration could ask for its requirements). The Supervisor's
     integration, whose services act on the host, is never set up there, even when Assist's tools today name it
     (DETAILS P11.8.3)."""
     from homeassistant import setup
@@ -379,7 +379,7 @@ async def test_a_sandbox_installs_nothing_and_never_sets_up_the_supervisors_inte
     from custom_components.assist_improver.sandbox import seed_options
     record = make_recording()
     today = recorded_today(record)
-    today["tools"] += ["hassio__fixture_restore", "light__fixture_set"]
+    today["tools"] += ["hassio__fixture_restore"]
     options = seed_options(today, record["turns"][0])
     set_up, original = [], setup.async_setup_component
 
@@ -430,10 +430,10 @@ async def test_what_never_sets_up_in_a_sandbox_is_refused_before_its_setup_runs_
     up, so the network's own setup never runs in a sandbox."""
     custom_integration(monkeypatch, tmp_path, "fixture_finder", ["network"], "calculated")
     ran = never_runs(monkeypatch)
-    sandbox = await Sandbox.start("UTC", RELAY_AND_PORCH)
+    sandbox = await Sandbox.start("UTC", RELAY_AND_PORCH, {"helpers": {"fixture_finder": {}}})
     try:
         with pytest.raises(RuntimeError, match="network"):
-            await sandbox.run(lambda h: seed(h, integrations=["fixture_finder"]))
+            await sandbox.run(seed)
         assert ran == [] and not {"network", "fixture_finder"} & sandbox.hass.config.components
     finally:
         await sandbox.stop()
@@ -450,10 +450,10 @@ async def test_what_never_sets_up_in_a_sandbox_and_comes_in_by_an_integrations_o
                        'from homeassistant.setup import async_setup_component\n'
                        '    return await async_setup_component(hass, "network", {})')
     ran = never_runs(monkeypatch)
-    sandbox = await Sandbox.start("UTC", RELAY_AND_PORCH)
+    sandbox = await Sandbox.start("UTC", RELAY_AND_PORCH, {"helpers": {"fixture_scanner": {}}})
     try:
         with pytest.raises(RuntimeError, match="network"):
-            await sandbox.run(lambda h: seed(h, integrations=["fixture_scanner"]))
+            await sandbox.run(seed)
         assert ran == ["network"] and not sandbox.hass.config_entries.async_entries(STANDIN)
     finally:
         await sandbox.stop()
@@ -504,7 +504,7 @@ async def test_a_sandbox_sets_up_what_its_integrations_depend_on_whatever_that_r
     from homeassistant.loader import async_get_integration
     custom_integration(monkeypatch, tmp_path, "fixture_lamps", ["fixture_hub"], "calculated")
     custom_integration(monkeypatch, tmp_path, "fixture_hub", [], "local_push")
-    sandbox = await started(integrations=["fixture_lamps"])
+    sandbox = await started(setup={"helpers": {"fixture_lamps": {}}})
     try:
         pipeline = await sandbox.run(lambda h: async_get_integration(h, "assist_pipeline"))
         assert {"fixture_lamps", "fixture_hub", *pipeline.dependencies} <= sandbox.hass.config.components
@@ -553,12 +553,12 @@ async def test_a_sandbox_seeded_as_a_baselines_home_after_a_turn_is_that_home_it
 
     async def now(h):
         return home(h)
-    sandbox = await started(PORCH_HOME, "UTC", integrations=["light"], automations=PORCH_FOLLOWS)
+    sandbox = await started(PORCH_HOME, "UTC", automations=PORCH_FOLLOWS)
     try:
         after, baseline = await sandbox.run(turn)
     finally:
         await sandbox.stop()
-    sandbox = await started(as_moved(PORCH_HOME, after), "UTC", integrations=["light"], automations=PORCH_FOLLOWS)
+    sandbox = await started(as_moved(PORCH_HOME, after), "UTC", automations=PORCH_FOLLOWS)
     try:
         restored = await sandbox.run(now)
         porch = await sandbox.run(relay_on)
@@ -635,7 +635,7 @@ def left(yaml):
         items = {d: {i.pop("id"): i for i in found.values()} for d, found in items.items()}
         items["counter"]["cups"] = None
     return kept_home(seeded), {"helpers": {domain: {
-        "yaml": {domain: found} if yaml else None,
+        "yaml": {domain: found if yaml else {}},
         "storage": None if yaml else {"version": 1, "minor_version": 1, "key": domain, "data": {
             "items": [*found.values()]}}}
         for domain, found in items.items()}}
@@ -736,15 +736,14 @@ def every_domain():
 @pytest.mark.asyncio
 async def test_what_a_home_configures_itself_is_there_whatever_else_asks_for_its_integration(hass, effect_guards):
     """Home Assistant sets an integration up once, with the configuration it has then. Beside a stand-in of every entity
-    domain, with Assist's tools from each and the improver's own, every helper, automation, script and scene the home
-    configures is still there as it left it."""
-    from homeassistant.const import Platform
+    domain, with the improver's own tool, every helper, automation, script and scene the home configures is still there
+    as it left it."""
     from custom_components.assist_improver.sandbox import home_now
     seeded, setup = left(yaml=True)
     every = every_domain()
     seeded |= {k: {**seeded[k], **every[k]} for k in ("entities", "states")}
     sandbox = await started(seeded, "UTC", setup, scripts=seeded["scripts"], automations=seeded["automations"],
-                            integrations=sorted(Platform), filing=True)
+                            filing=True)
 
     async def now(h):
         return home_now(h)
@@ -757,13 +756,12 @@ async def test_what_a_home_configures_itself_is_there_whatever_else_asks_for_its
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("makers, integrations", [([], ["light"]), (["hue"], ["light"]), (["hue"], [])])
-async def test_a_homes_own_scenes_work_in_a_replay_whichever_integrations_have_scenes_too(
-        hass, effect_guards, makers, integrations):
+@pytest.mark.parametrize("makers", [[], ["hue"]])
+async def test_a_homes_own_scenes_work_in_a_replay_whichever_integrations_have_scenes_too(hass, effect_guards, makers):
     """The home's scenes, one made by a script (scene.create) before the conversation among them, are there beside each
     device integration's, a change's too, edited or new, and each does what it does at home when it's called: the
     home's sets its devices, an integration's is a command to it. So does a script that keeps how a light is in a scene
-    it makes again each time, then puts the light back. Nothing slow to set up (integrations) is needed for it."""
+    it makes again each time, then puts the light back."""
     from homeassistant.core import SupportsResponse
     from custom_components.assist_improver.changes import changed
     shown, theirs = {"supported_color_modes": ["onoff"]}, [f"scene.{maker}" for maker in makers]
@@ -792,7 +790,7 @@ async def test_a_homes_own_scenes_work_in_a_replay_whichever_integrations_have_s
     async def run(home, exposed, *calls):
         """The home's scenes, both lights after each call, the integrations' scenes commanded, and any call outside."""
         sandbox = await started(home, "UTC", {"services": services}, scripts=home["scripts"],
-                                integrations=integrations, exposure_changes=exposed)
+                                exposure_changes=exposed)
 
         async def each(h):
             found, lights = {e.entity_id for e in h.states.async_all("scene")}, []
@@ -1021,6 +1019,24 @@ async def test_devices_keep_their_ids_areas_and_names_and_two_integrations_shari
 
 
 @pytest.mark.asyncio
+async def test_a_home_is_seeded_without_an_entity_domain_that_doesnt_set_up(hass, effect_guards, monkeypatch):
+    """As Home Assistant starts without it, where no device of the home needs it."""
+    from homeassistant.components import siren
+
+    async def fails(hass, config):
+        return False
+    monkeypatch.setattr(siren, "async_setup", fails)
+    sandbox = await started(RELAY_AND_PORCH)
+    try:
+        assert "siren" not in sandbox.hass.config.components and {"valve", "switch"} <= sandbox.hass.config.components
+        await sandbox.run(lambda h: assist_tool(h, "intent__HassTurnOff", {"name": "Garage Relay"}))
+        assert sandbox.commands == [{"entity_id": "switch.relay", "service": "switch.turn_off", "data": {}}]
+    finally:
+        await sandbox.stop()
+    assert effect_guards == []
+
+
+@pytest.mark.asyncio
 async def test_a_stand_in_sets_up_after_another_sandbox_in_the_process_stopped(hass, effect_guards):
     """Sandboxes in one process (tests serve them inline) share the instance Home Assistant reports odd usage to: the
     last one started. A stand-in entry's setup gives it nothing to report, so it sets up once that sandbox is gone."""
@@ -1036,7 +1052,7 @@ async def test_a_stand_in_sets_up_after_another_sandbox_in_the_process_stopped(h
 
         async def entries(h):
             return [e.state for e in h.config_entries.async_entries(STANDIN)], h.states.get("switch.relay").state
-        assert await first.run(entries) == ([ConfigEntryState.LOADED], "on")
+        assert await first.run(entries) == ([ConfigEntryState.LOADED] * 2, "on")  # Zigbee's, and its speech engine's.
     finally:
         await first.stop()
     assert effect_guards == []
@@ -1045,9 +1061,9 @@ async def test_a_stand_in_sets_up_after_another_sandbox_in_the_process_stopped(h
 @pytest.mark.asyncio
 async def test_a_to_do_list_keeps_its_items_and_takes_each_change_and_a_media_player_answers_from_the_recording(
         hass, effect_guards):
-    """DETAILS P11.4: a to-do list's stand-in holds its recorded items and adds, renames, moves and removes them as
-    asked, its state the count left to do; a media player steps its volume as asked, and its search and browse
-    answer with what the recording's search found on it, else aren't simulated."""
+    """DETAILS P11.4: a to-do list's stand-in holds its recorded items, not today's, and adds, renames, moves and
+    removes them as asked, its state the count left to do; a media player steps its volume as asked, and its search and
+    browse answer with what the recording's search found on it, else aren't simulated."""
     from homeassistant.components.media_player import MediaPlayerEntityFeature as Feature
     shelf = {"title": "Album", "media_class": "album", "media_content_id": "album-1", "media_content_type": "album",
              "can_play": True, "can_expand": False}
@@ -1056,8 +1072,9 @@ async def test_a_to_do_list_keeps_its_items_and_takes_each_change_and_a_media_pl
                          Feature.VOLUME_STEP | Feature.VOLUME_SET | Feature.SEARCH_MEDIA | Feature.BROWSE_MEDIA)}),
                      "media_player.office": ("idle", {"supported_features": int(Feature.SEARCH_MEDIA)})})
     seeded["todo"] = {"todo.shopping": {"items": [{"uid": "milk", "summary": "Milk", "status": "needs_action"}]}}
-    sandbox = await started(seeded, "UTC", recorded={"media": [{"entity_ids": ["media_player.kitchen"],
-                                                                "media": shelf}]})
+    today = {**seeded, "todo": {"todo.shopping": {"items": []}}}
+    sandbox = await started(at_moment(today, seeded), "UTC", recorded={"media": [
+        {"entity_ids": ["media_player.kitchen"], "media": shelf}]})
     try:
         async def shop(h):
             call = h.services.async_call
@@ -1090,6 +1107,41 @@ async def test_a_to_do_list_keeps_its_items_and_takes_each_change_and_a_media_pl
     assert [r.media_content_id for r in found["media_player.kitchen"].result] == ["album-1"]
     assert browsed["media_player.kitchen"].media_content_id == "album-1"
     assert sandbox.unsimulated == ["media_player.search_media media_player.office"] and effect_guards == []
+
+
+@pytest.mark.asyncio
+async def test_the_shopping_list_is_home_assistants_own_with_what_was_on_it_then(hass, effect_guards):
+    """Home Assistant's Shopping List has commands of its own, which no stand-in has: the sandbox sets it up for real
+    (DETAILS P11.8), with the items it had as the conversation started, not today's, where what the conversation put
+    there may already be; in their order, the done ones done, one that shares its name with another too."""
+    from homeassistant.components import conversation
+    items = lambda *names: {"todo.list": {"items": [  # noqa: E731
+        {"uid": f"{n}", "summary": name.strip("-"), "status": "completed" if name[0] == "-" else "needs_action"}
+        for n, name in enumerate(names)]}}
+    today = kept_home({**home(**{"todo.list": ("2", {"friendly_name": "Shopping list"})}), "entities": {
+        "todo.list": {"platform": "shopping_list", "unique_id": "own", "config_entry_id": "own"}},
+        "todo": items("Milk", "Bread")})
+    then = {**today, "states": {"todo.list": {**today["states"]["todo.list"], "state": "1"}},
+            "todo": items("Milk", "-Milk", "-Eggs")}
+    sandbox = await started(at_moment(today, then), "UTC", {"entries": {
+        "own": {"domain": "shopping_list", "title": "Shopping list", "disabled_by": None}}})
+
+    async def shop(h):
+        async def listed():
+            found = await h.services.async_call("todo", "get_items", {"entity_id": "todo.list"}, blocking=True,
+                                                return_response=True)
+            return [(i["summary"], i["status"]) for i in found["todo.list"]["items"]], h.states.get("todo.list").state
+        was = await listed()
+        said = await conversation.async_converse(h, "add bread to the list", None, Context(), language="en",
+                                                 agent_id=conversation.HOME_ASSISTANT_AGENT)
+        return was, said.response.speech, await listed()
+    try:
+        (was, count), answered, (now, after) = await sandbox.run(shop)
+    finally:
+        await sandbox.stop()
+    assert was == [("Milk", "needs_action"), ("Milk", "completed"), ("Eggs", "completed")] and count == "1"
+    assert answered["plain"]["speech"] == "Added bread" and now == [*was, ("bread", "needs_action")] and after == "2"
+    assert sandbox.unsimulated == [] and effect_guards == []
 
 
 @pytest.mark.asyncio
@@ -1153,7 +1205,7 @@ async def test_others_move_on_a_helper_between_turns_goes_through_home_assistant
     seeded = home(**{"input_boolean.guest": ("off", {"friendly_name": "Guest", "editable": True})})
     setup = {"helpers": {"input_boolean": {"storage": {"version": 1, "minor_version": 1, "key": "input_boolean",
                                                        "data": {"items": [{"id": "guest", "name": "Guest"}]}},
-                                           "yaml": None}}}
+                                           "yaml": {"input_boolean": {}}}}}
     sandbox = await started({**seeded, "at": "2026-03-01T06:00:00+00:00"}, time_zone="UTC", setup=setup)
 
     async def toggled(h):
@@ -1210,7 +1262,7 @@ async def test_a_timer_others_moved_between_turns_finishes_in_the_replay_only_if
                 "triggers": [{**hall, "event_type": f"timer.{e}"} for e in events]}
     den = {"light.den": {"state": "on", "attributes": {}, "removed": []}}
     outside = {"action": "light.toggle", "target": {"entity_id": ["light.porch", "light.gate"]}}
-    sandbox = await started({**seeded, "at": "2026-03-01T06:00:00+00:00"}, "UTC", setup, integrations=["light"],
+    sandbox = await started({**seeded, "at": "2026-03-01T06:00:00+00:00"}, "UTC", setup,
                             automations=[
                                 when("off", ["finished"], [{"action": "light.turn_off", "target": {
                                     "entity_id": "light.hall"}}]),

@@ -23,9 +23,9 @@ from conftest import private, private_folder
 
 STORES = ("preflight", "storage")  # In the private folder.
 WRITE = os.environ.get("IMPROVER_REPLAY_BASELINE") == "write"
-# When it ran (to the microsecond: Home Assistant's own jitter, and the real speed inside a turn), what the stand-in
-# counted, and a camera's picture link (its token, renewed at random every 5 minutes), not what the replay did.
-DROPPED = {"at", "created", "usage", "last_triggered", "entity_picture"}
+# When it ran (to the microsecond: Home Assistant's own jitter, and the real speed inside a turn), and a camera's
+# picture link (its token, renewed at random every 5 minutes), not what the replay did.
+DROPPED = {"at", "created", "last_triggered", "entity_picture"}
 RUSAGE = ctypes.CDLL(None).proc_pid_rusage if sys.platform == "darwin" else None  # Read on macOS only.
 DID = {}  # {conversation: instructions its replay retired}, this run.
 COMPACTED = set()  # This run's conversations the daily tidy-up has compacted: they don't replay.
@@ -67,14 +67,14 @@ async def test_a_stored_conversation_replays_as_its_baseline_says(hass, monkeypa
     stores = private(*STORES, on_demand=request.config)
     from custom_components.assist_improver.cases import CaseError
     from custom_components.assist_improver.retention import unpack
-    from custom_components.assist_improver.simulate import Untestable, agent_of
+    from custom_components.assist_improver.simulate import Untestable, turns_of
     from test_simulate import replayed_as_it_went
     record = unpack(json.loads((stores / f"assist_improver.session_{conversation}").read_text())["data"])
     if record.get("compact"):
         COMPACTED.add(conversation)
     started = retired()
     try:
-        agent_of(record)  # What Simulate itself says can't replay, before the stand-in is set up.
+        turns_of(record)  # What Simulate itself says can't replay, before the stand-in is set up.
         for turn in record["turns"]:  # The stand-in reads the model as Anthropic's options name it.
             options = turn["prepared"]["provider_config"][0]["options"]
             options.setdefault("chat_model", options.get("model"))

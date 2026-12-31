@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from . import happened, targets
 from .cases import CaseError, calls_in
-from .digest import request_of
+from .digest import requests_of
 from .happened import at_home, for_others
 from .standin import MOVERS, TARGETS, UNDERWAY, attribute_of, trigger_only
 
@@ -86,8 +86,10 @@ def told(changes, turns, source, caused):
     again or settling, with nothing it set set back; on another, the device's own reaction (a fan's climate turning off
     with it). Anything else is someone's, a correction above all."""
     since = lambda c, at: (datetime.fromisoformat(c["at"]) - datetime.fromisoformat(at)).total_seconds()  # noqa: E731
+    # Whether the log names its requests: not a recording from before identity capture.
+    known = any(how == 0 for how, _ in caused.values())
     said = {n: SimpleNamespace(
-        request=request_of(t), inside=follow_ons(t), named=named(t),
+        inside=follow_ons(t), named=named(t),
         acted=set().union(*(happened.succeeded(c) for c in calls_in(t["messages"]))),
         replied=max((m["created"] for m in t["messages"] if m["role"] == "assistant"), default=None))
         for n, t in turns.items()}
@@ -99,7 +101,7 @@ def told(changes, turns, source, caused):
         device = ((source.get("entities") or {}).get(entity) or {}).get("device_id") or entity
         own, how = assisted.get(entity), 0
         if c["by"] is None:
-            c["by"], how = _who(c, turn, caused)
+            c["by"], how = _who(c, turn, caused, known)
             direct = own.how.get(c["during_turn"]) if own else None  # How directly Assist changed it this turn.
             if c["by"] == BY_ASSISTANT and entity in turn.inside:
                 c["by"] = BY_FOLLOW_ON
@@ -117,7 +119,7 @@ def told(changes, turns, source, caused):
     return changes
 
 
-def _who(change, turn, caused):
+def _who(change, turn, caused, known):
     """(who made a change, how indirectly that's told): Assist, whose request caused it (causes: 0 or 1); or 2, where
     nothing explains it but the turn's action saying it acted on the entity: Home Assistant's own set-temperature and
     to-do intents pass no context on, nor does a slow device, and a recording from before identity capture has none. A
@@ -125,9 +127,9 @@ def _who(change, turn, caused):
     context = change.pop("context")
     (how, since), person = caused.get(context.get("id"), (2, "")), context.get("user_id")
     how = None if change["at"] < since else how
-    # Before identity capture, what Assist did carried the person's too. Nothing Assist calls sets a reading.
+    # Before identity capture (not known), what Assist did carried the person's too. Nothing Assist calls sets a reading.
     if how in (0, 1) or how == 2 and change["entity_id"] in turn.acted and not (
-            person and turn.request or change.get("reading") and change["old"] != change["new"]):
+            person and known or change.get("reading") and change["old"] != change["new"]):
         return BY_ASSISTANT, how
     return BY_PERSON if person else NOBODY, 0
 
@@ -314,7 +316,7 @@ def failed_on(turn, changes):
     the recording's, or a replay's own actions and changes in it."""
     if not (failed := [a for a in turn.get("actions") or [] if at_home(a)]):
         return {}
-    caused = causes(changes, {request_of(turn): turn["source"]["at"]})
+    caused = causes(changes, requests_of(turn))
     spared = follow_ons(turn) | {c["entity_id"] for c in changes if its_own(c, caused)}
     out = {}
     for a in failed:
@@ -348,7 +350,7 @@ def assist_settings(view, turn):
                 set_to(entity, action.get("at", ""), {attribute_of(domain, k): v for k, v in data.items()
                                                       if targets.known(domain, k)})
     else:
-        caused = causes((c for c, _ in view.log), {request_of(turn): turn["source"]["at"]})
+        caused = causes((c for c, _ in view.log), requests_of(turn))
         for change in assist_changes(view.log, caused):
             settable = targets.settable(change["entity_id"].split(".", 1)[0])
             set_to(change["entity_id"], change["at"], {k: new for k, (_, new) in (

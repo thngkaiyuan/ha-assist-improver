@@ -40,18 +40,21 @@ _EXPOSE = ("homeassistant.components.homeassistant.exposed_entities:async_expose
            ("hass", "assistant", "entity_id", "should_expose"))
 TOUCHPOINTS = {
     # Recording: how the recorder hears Assist (and what its events carry: recorder.CARRIES), and what a recording
-    # keeps of the home. A replay's sandbox hears its turn's tool calls so (sandbox._tool_windows).
+    # keeps of the home. A replay's sandbox hears its turn's tool calls so (sandbox._answered).
     "chat_log_subscribe": Touchpoint(f"{_CHAT_LOG}:async_subscribe_chat_logs", "recording",
                                      "recorder.py, sandbox.py", ("hass", "callback_func")),
     "chat_log_events": Touchpoint(f"{_CHAT_LOG}:ChatLogEventType", "recording", "recorder.py, sandbox.py",
                                   ("created", "updated", "content_added", "deleted")),
     "current_chat_log": Touchpoint(f"{_CHAT_LOG}:current_chat_log", "recording", "recorder.py, llm.py", ("get",)),
     "chat_log": Touchpoint("homeassistant.components.conversation:ChatLog", "recording", "recorder.py, sandbox.py",
-                           ("conversation_id", "content", "llm_api", "llm_input_provided_index", "as_dict")),
+                           ("conversation_id", "content", "llm_api", "llm_input_provided_index", "extra_system_prompt",
+                            "as_dict")),
     "pipeline_debug": Touchpoint("homeassistant.components.assist_pipeline.pipeline:KEY_ASSIST_PIPELINE",
                                  "recording", "recorder.py"),
     "pipeline_runs": Touchpoint("homeassistant.components.assist_pipeline.runtime:PipelineData", "recording",
                                 "recorder.py", ("pipeline_debug",)),
+    "pipeline_events": Touchpoint("homeassistant.components.assist_pipeline:PipelineEventType", "recording",
+                                  "recorder.py", ("intent-start", "intent-end", "run-end")),
     # Another integration's entities (scripts, automations, template entities), through its own entity platforms:
     # each core caller asks only for its own.
     "entity_platforms": Touchpoint("homeassistant.helpers.entity_platform:async_get_platforms", "recording",
@@ -88,17 +91,17 @@ TOUCHPOINTS = {
                                   ("as_dict", "entity_registry_id")),
     "storage_folder": Touchpoint("homeassistant.helpers.storage:STORAGE_DIR", "replays", "replay.py, sandbox.py"),
     "sandbox_exposure": Touchpoint(_EXPOSE[0], "replays", "sandbox.py", _EXPOSE[1]),
-    # Replaced on the instance: HA's timer manager's start_timer, and each turn's chat log's async_trace.
+    # Replaced on the instance: HA's timer manager's start_timer.
     "timers": Touchpoint("homeassistant.components.intent.const:TIMER_DATA", "replays", "sandbox.py"),
     "timer_start": Touchpoint("homeassistant.components.intent.timers:TimerManager.start_timer", "replays",
                               "sandbox.py", ("device_id", "conversation_command", "conversation_agent_id")),
     "timer_device": Touchpoint("homeassistant.components.intent.timers:TimerManager.is_timer_device", "replays",
                                "sandbox.py", ("device_id",)),
+    # What the sandbox's speech engine overrides to have no state.
+    "entity_state": Touchpoint("homeassistant.helpers.entity:Entity._async_write_ha_state", "replays", "standin.py"),
     # The person speaking, as the sandbox's stand-in for Home Assistant's accounts reports them.
     "auth_user": Touchpoint("homeassistant.auth.models:User", "replays", "replay.py, sandbox.py",
                             ("name", "is_admin", "groups", "permissions")),
-    "chat_log_trace": Touchpoint("homeassistant.components.conversation:ChatLog.async_trace", "replays",
-                                 "sandbox.py", ("agent_details",)),
     # AI models: a provider's add-AI-Task flow keeping the settings the improver answers it with, by the names each
     # provider gives them (checked on each AI Task the improver sets up).
     "ai_task_flow": Touchpoint("homeassistant.config_entries:ConfigSubentryFlowManager", "ai_models", "ai_setup.py",
@@ -118,12 +121,9 @@ TOUCHPOINTS = {
                                 "changes.py"),
     "scene_schema": Touchpoint("homeassistant.components.homeassistant.scene:PLATFORM_SCHEMA", "changes",
                                "changes.py"),
-    # Usage: what a provider reports for the improver's own calls, and for a replay's turns on each turn's chat log
-    # (chat_log_trace): a provider whose replays reported it before and reports none now stopped reporting it there.
+    # Usage: what a provider reports for the improver's own calls.
     "conversation_trace": Touchpoint("homeassistant.components.conversation.trace:async_conversation_trace", "usage",
                                      "reflective.py"),
-    "provider_usage": Touchpoint("homeassistant.components.conversation:ChatLog.async_trace", "usage", "simulate.py",
-                                 ("agent_details",)),
     # Home Assistant's own tools for the proposer and reviewer: the improver's system user, which they run as (built-in
     # integrations make system users this way; it isn't documented for others).
     "system_users": Touchpoint("homeassistant.auth:AuthManager", "ha_tools", "service_user.py",
@@ -133,10 +133,8 @@ TOUCHPOINTS = {
     # And what marks one of Home Assistant's tools read-only (ha_tools.kept).
     "llm_tools": Touchpoint("homeassistant.helpers.llm:ToolAnnotations", "ha_tools", "ha_tools.py", ("read_only",)),
 }
-# Not listed, as nothing at run time can tell they broke: a voice device's Assistant select, found by its translation
-# key (recorder.PIPELINE_SELECT): a miss is still found in the voice assistant's own runs (recorder._pipeline_ran); and
-# the worker's custom_components (worker.BOOT), where Home Assistant's loader finds the improver and a household's
-# custom providers: a miss is a sandbox that can't set them up.
+# Not listed, as nothing at run time can tell it broke: the worker's custom_components (worker.BOOT), where Home
+# Assistant's loader finds the improver and a household's custom providers: a miss is a sandbox that can't set them up.
 BROKEN: HassKey[dict[str, str]] = HassKey(f"{DOMAIN}_broken")  # Touchpoint -> why, while it's broken.
 
 

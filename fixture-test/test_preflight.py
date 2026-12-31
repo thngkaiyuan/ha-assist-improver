@@ -119,12 +119,10 @@ async def test_the_preflight_runs_every_step_and_fails_on_what_would_break_a_sta
     assert not check.failed(found), found["conversations"]["filedone01"]
 
 
-def unknown_identity(record):
-    """Turns recorded without the request's identity: a replay can't be set up on it (CaseError), so it's never
-    tested (DETAILS P6.2.14)."""
-    for turn in record["turns"]:
-        turn["prepared"]["context"]["context"].pop("id", None)
-    return record
+def simulated(record):
+    """Recorded in sandbox mode, by an earlier version: a replay can't be set up on it (CaseError), so it's never
+    tested."""
+    return {**record, "practice": {"simulated_changes": [], "unsimulated_actions": []}}
 
 
 def replayed(folder, rid, version="2026.11.0"):
@@ -141,17 +139,17 @@ async def test_a_cant_on_a_step_the_conversation_went_through_before_fails_the_p
     never tested): on a step that went through before, it's a regression, not a skip."""
     check = preflight()
     broken = misaligned(variant(prepared_recording(), "misalign01", "Toggle the fixture relay again."))
-    anonymous = unknown_identity(variant(prepared_recording(), "anonymou01", "Toggle the fixture relay."))
+    practised = simulated(variant(prepared_recording(), "practised1", "Toggle the fixture relay."))
     folder = tmp_path / "copied"
     folder.mkdir()
-    stores(folder, [broken, anonymous], {})
+    stores(folder, [broken, practised], {})
     found = await check.check(hass, folder)
     assert found["conversations"]["misalign01"]["read"][0] == check.SKIPPED
-    assert found["conversations"]["anonymou01"]["replay setup"][0] == check.SKIPPED
+    assert found["conversations"]["practised1"]["replay setup"][0] == check.SKIPPED
     assert not check.failed(found)  # Nothing shows either went through before.
     went = check.went_through(found, {"gone000001": ["read"]})
     assert "misalign01" not in went and went["gone000001"] == ["read"]  # Only added to.
-    assert "replay setup" not in went["anonymou01"] and "read" in went["anonymou01"]
+    assert "replay setup" not in went["practised1"] and "read" in went["practised1"]
     # An earlier preflight read it: a "can't" now fails, naming the step and why.
     found = await check.check(hass, folder, earlier={"misalign01": ["read"]})
     kind, why = found["conversations"]["misalign01"]["read"]
@@ -162,12 +160,12 @@ async def test_a_cant_on_a_step_the_conversation_went_through_before_fails_the_p
     assert any(line.startswith("FAILED   misalign  read: can't now") for line in lines), lines
     # The stores show it: an analysis read it (its flow record), a replay without a change ran on the other. Once a
     # round ended it couldn't be read, its "can't" is a skip again: nothing an install does changes it.
-    stores(folder, [broken, anonymous], analysed("misalign01", {"recording_id": "misalign01", "goals": []}))
-    replayed(folder, "anonymou01")
+    stores(folder, [broken, practised], analysed("misalign01", {"recording_id": "misalign01", "goals": []}))
+    replayed(folder, "practised1")
     found = await check.check(hass, folder)
     assert found["conversations"]["misalign01"]["read"][0] == check.FAILED
-    assert found["conversations"]["anonymou01"]["replay setup"][0] == check.FAILED
-    stores(folder, [broken, anonymous], analysed("misalign01", {"recording_id": "misalign01", "goals": []},
+    assert found["conversations"]["practised1"]["replay setup"][0] == check.FAILED
+    stores(folder, [broken, practised], analysed("misalign01", {"recording_id": "misalign01", "goals": []},
                                                  outcome="couldn't be read"))
     found = await check.check(hass, folder)
     assert found["conversations"]["misalign01"]["read"][0] == check.SKIPPED
@@ -178,21 +176,21 @@ async def test_a_replay_that_ran_on_an_earlier_home_assistant_is_evidence_too(ha
     """A replay is the conversation said again on today's setup, whichever Home Assistant recorded it (DETAILS P6.2.4):
     a replay without a change that ran on an earlier version makes a "can't" now a regression too."""
     check = preflight()
-    anonymous = unknown_identity(variant(prepared_recording(), "anonymou01", "Toggle the fixture relay."))
+    practised = simulated(variant(prepared_recording(), "practised1", "Toggle the fixture relay."))
     folder = tmp_path / "storage"
     folder.mkdir()
-    stores(folder, [anonymous], {})
-    replayed(folder, "anonymou01", "2026.10.2")
+    stores(folder, [practised], {})
+    replayed(folder, "practised1", "2026.10.2")
     found = await check.check(hass, folder)
-    assert found["conversations"]["anonymou01"]["replay setup"][0] == check.FAILED and check.failed(found)
+    assert found["conversations"]["practised1"]["replay setup"][0] == check.FAILED and check.failed(found)
 
 
 def test_what_earlier_preflights_kept_is_read_back(tmp_path):
     check = preflight()
     went = tmp_path / "went-through.json"
     assert check.kept(went) == {"conversations": {}, "setup": None}  # None yet.
-    went.write_text(json.dumps({"setup": "goodgood01", "conversations": {"anonymou01": ["read"]}}))
-    assert check.kept(went) == {"conversations": {"anonymou01": ["read"]}, "setup": "goodgood01"}
+    went.write_text(json.dumps({"setup": "goodgood01", "conversations": {"practised1": ["read"]}}))
+    assert check.kept(went) == {"conversations": {"practised1": ["read"]}, "setup": "goodgood01"}
 
 
 @pytest.mark.asyncio
@@ -229,16 +227,16 @@ async def test_the_preflight_keeps_what_went_through(tmp_path, monkeypatch):
 
     async def checked(hass, folder, *, earlier=None, setup=None):
         seen.append((earlier, setup))
-        return {"conversations": {"anonymou01": {"read": (check.OK, ""), "replay setup": (check.SKIPPED, "why")}},
-                "window": {}, "improvements": {}, "setup": "anonymou01"}
+        return {"conversations": {"practised1": {"read": (check.OK, ""), "replay setup": (check.SKIPPED, "why")}},
+                "window": {}, "improvements": {}, "setup": "practised1"}
     monkeypatch.setattr(check, "check", checked)
     assert await check.run(folder) == 0
     assert seen == [({"gone000001": ["read"]}, None)]
-    assert json.loads(went.read_text()) == {"setup": "anonymou01",
-                                            "conversations": {"anonymou01": ["read"], "gone000001": ["read"]}}
+    assert json.loads(went.read_text()) == {"setup": "practised1",
+                                            "conversations": {"practised1": ["read"], "gone000001": ["read"]}}
     assert await check.run(folder) == 0
     # Read back, only added to, on the setup it pinned.
-    assert seen[-1] == ({"anonymou01": ["read"], "gone000001": ["read"]}, "anonymou01")
+    assert seen[-1] == ({"practised1": ["read"], "gone000001": ["read"]}, "practised1")
 
 
 @pytest.mark.asyncio
@@ -265,7 +263,7 @@ def test_the_improvers_own_tool_is_filing_not_an_integration_to_set_up():
     turn = prepared_recording()["turns"][0]
     today = {"tools": ["intent__HassTurnOn", "homeassistant__GetLiveContext", "assist_improver__file_improvement",
                        "light__HassLightSet"], "timers": []}  # Assist's tools at home.
-    assert seed_options(today, turn) == {"integrations": ["light"], "timer_device": None, "filing": True}
+    assert seed_options(today, turn) == {"timer_device": None, "filing": True}
 
 
 def test_deploy_runs_the_preflight_first_and_stops_on_a_failure():

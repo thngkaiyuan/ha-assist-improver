@@ -292,11 +292,9 @@ async def test_a_recording_from_another_ha_version_replays_like_any_other(effect
     """A replay runs on today's Home Assistant, whichever version recorded the conversation (DETAILS P6.2.4)."""
     import homeassistant.const
     from recordings import make_recording
-    from custom_components.assist_improver.cases import replay_readiness
+    from custom_components.assist_improver.simulate import turns_of
     monkeypatch.setattr(homeassistant.const, "__version__", "2099.1.0")
-    readiness = replay_readiness(make_recording())  # Recorded on 2026.10.2.
-    assert readiness["model_baseline_ready"] and readiness["gaps"] == []
-    assert not any("2026.10.2" in n for n in readiness["notes"])
+    assert len(turns_of(make_recording())) == 4  # Recorded on 2026.10.2.
     assert effect_guards == []
 
 

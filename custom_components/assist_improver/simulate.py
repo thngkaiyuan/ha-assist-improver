@@ -21,23 +21,20 @@ from uuid import uuid4
 
 import probatio
 from homeassistant.const import __version__ as CORE_VERSION
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.util.dt import utcnow
 
-from . import happened, measures, reflective, targets, touchpoints
+from . import happened, measures, reflective, targets
 from .analyzer import question_run
-from .cases import (CaseError, calls_in, digest, recording_turns, replay_readiness, replayed, started_from,
-                    transcript)
+from .cases import CaseError, calls_in, digest, is_ai, recording_turns, replayed, started_from, transcript, user_of
 from .changes import apis_now, setup_from_changes
 from .const import DOMAIN, STORAGE_VERSION, TESTED_PROVIDERS
-from .digest import _clip, _naming, kept, request_of, requests
+from .digest import _clip, _naming, kept, requests_of
 from .exploration import session_view
 from .failures import closing
-from .instructions import is_edit, live, ran_with, target
+from .instructions import household_line, is_edit, live, ran_with, target
 from .replay import SandboxHome, today as setup_today
 from .sandbox import seeded
-from .serialization import plain
 from .settings import role_model
 from .simulation import (BETWEEN_TURNS, BY_ASSISTANT, assist_settings, assist_transitions, causes, ended, entry,
                          failed_on, its_own, moved_by_others, per_entity, same_effects, same_settings, setting_off,
@@ -102,22 +99,18 @@ def engine_version(folder):
 REPLAY_ENGINE = engine_version(Path(__file__).parent)  # Read once, as the integration loads (off HA's event loop).
 
 
-def agent_of(recording):
-    """The assistant that answered a conversation (its entity id), and what limits its replay (its notes,
-    cases.replay_readiness): Untestable (conversation) when it can't be replayed."""
+def turns_of(recording):
+    """A conversation's turns as its replays say them (cases.recording_turns). Untestable (conversation) when it can't
+    be replayed."""
     if "practice" in recording:  # Left by earlier versions: its devices were simulated, so there's nothing to match.
         raise Untestable("It can't be replayed: it was recorded in sandbox mode", conversation=True)
     try:
-        readiness = replay_readiness(recording)
         turns = recording_turns(recording)
     except CaseError as err:
         raise Untestable(str(err), conversation=True) from err
-    if not readiness["model_baseline_ready"]:
-        raise Untestable("It can't be replayed: " + ", ".join(readiness["gaps"]), conversation=True)
-    agents = {m["agent_id"] for t in turns for m in t["messages"] if m["role"] == "assistant"}
-    if len(agents) != 1:
-        raise Untestable("Which assistant answered this conversation is missing or ambiguous.", conversation=True)
-    return agents.pop(), readiness["notes"]
+    if len({t["answered_by"] for t in turns if is_ai(t["answered_by"])}) > 1:
+        raise Untestable("More than one AI answered this conversation, so it can't be replayed.", conversation=True)
+    return turns
 
 
 # What of an entity Assist can't see a replay doesn't depend on: how it's named, and whether it has a state now.
@@ -127,39 +120,39 @@ UNSEEN = ("name", "original_name", "aliases")
 def setup_digest(today):
     """What a plan carries of the setup its replay runs on (DETAILS P6.7.1): a digest of what a replay depends on in it
     (replay.today's): what the sandbox is seeded with besides the devices' states (sandbox.seeded, and setup_of's
-    entries, helpers and actions), not how what Assist can't see is named; and the assistant's provider and settings
-    (its subentry's data), never its provider entry's data or options, which hold its credentials."""
+    entries, helpers, custom sentences and actions), not how what Assist can't see is named; the home's voice
+    assistants (replay.voice_of); and the assistant's provider and settings (its subentry's data), where it has one,
+    never its provider entry's data or options, which hold its credentials."""
     home, states = seeded(today["home"]), today["home"].get("states") or {}
     exposed = {e for e, on in (home.get("exposure") or {}).items() if on}
     entities = {e: {k: v for k, v in x.items() if e in exposed or k not in UNSEEN} for e, x in home["entities"].items()}
     seen = {(entities.get(e) or {}).get("device_id") for e in exposed}
     devices = {d: x if d in seen else {"area_id": x.get("area_id")} for d, x in home["devices"].items()}
     named = {e: ((states.get(e) or {}).get("attributes") or {}).get("friendly_name") for e in exposed}
-    entry = today["assistant"]["entry"]
     return digest({"home": {**{k: v for k, v in home.items() if k not in ("exposure", "entities", "devices")},
                             "entities": entities, "devices": devices, "exposed": named,
                             "all": sorted({*entities, *states})},
-                   "assistant": plain({"domain": entry["domain"], "settings": entry["subentries"][0].get("data")}),
+                   "assistant": {k: today["provider"].get(k) for k in ("domain", "options")},
                    **{k: today[k] for k in ("tools", "timers")},
-                   **{k: today.get(k) for k in ("entries", "helpers", "services")}})
+                   **{k: today.get(k) for k in ("entries", "helpers", "sentences", "services", "voices")}})
 
 
 def before_plan(recording, today, attempt=1):
     """The replay without a change: the whole recorded conversation, said to its assistant in today's setup (today:
     replay.today's). It doesn't depend on the goals, so a conversation has one per setup and try (attempt: 1 to TRIES,
     P6.6.6). Untestable (conversation) when it can't be replayed."""
-    agent, notes = agent_of(recording)
-    platform, options = today["assistant"]["entry"]["domain"], today["provider"]["options"]
-    if platform not in TESTED_PROVIDERS:
-        notes = [*notes, "provider_not_yet_tested_for_replay"]
+    turns, options, notes = turns_of(recording), today["provider"].get("options") or {}, []
+    if any(t["hosted"] for t in turns):
+        notes.append("hosted_tools_run_at_the_provider; their_receipts_are_outside_receipts")
+    if today["provider"].get("domain") not in (None, *TESTED_PROVIDERS):
+        notes.append("provider_not_yet_tested_for_replay")
     if any(options.get(k) not in (None, False, "off") for k in ("code_execution", "web_fetch", "web_search")):
-        notes = [*notes, "hosted_tools_kept_on; provider_execution_is_not_intercepted_by_HA"]
+        notes.append("hosted_tools_kept_on; provider_execution_is_not_intercepted_by_HA")
     plan = {"kind": "before", "try": attempt, "recording_id": recording["id"], "recording_digest": digest(recording),
             "core_version": CORE_VERSION, "replay_engine": REPLAY_ENGINE, "setup": setup_digest(today),
-            "agent_id": agent, "provider": deepcopy(today["provider"]), "platform": platform,
-            "provider_tested": platform in TESTED_PROVIDERS,
+            "provider": deepcopy(today["provider"]),
             "expected_effects": "recorded_changes",  # What a turn's effects are compared with.
-            "user_inputs": [t["messages"][0]["content"] for t in recording_turns(recording)], "notes": notes}
+            "user_inputs": [t["messages"][0]["content"] for t in turns], "notes": notes}
     plan["id"] = digest(plan)
     return plan
 
@@ -175,9 +168,9 @@ async def planned(hass, recording):
     """(before, today): today's setup for replaying a conversation (replay.today), read once for its baseline and
     the tests compared with it, and its replay without a change on it (before_plan). Untestable (conversation) when
     it can't be replayed."""
-    agent, _ = await hass.async_add_executor_job(agent_of, recording)
+    turns = await hass.async_add_executor_job(turns_of, recording)
     try:
-        today = await setup_today(hass, agent)
+        today = await setup_today(hass, turns)
     except CaseError as err:
         raise Untestable(str(err), conversation=True) from err
     return await hass.async_add_executor_job(before_plan, recording, today), today  # Its digest reads it all.
@@ -201,15 +194,16 @@ def setup_for(hypothesis, recording, today, hass):
     """(setup, tested, provider) of an idea on a conversation: its changes as the sandbox runs them, on today's setup
     (today: replay.today's) and its assistant's instructions now, for the person speaking; what it was tested against
     (each item, registry field, exposure, instructions and LLM APIs it changes, as Home Assistant has them now:
-    applying it later finds a conflict if one changed since); the assistant it ran on."""
+    applying it later finds a conflict if one changed since); the assistant it ran on, if any."""
     if not isinstance(hypothesis, dict) or not hypothesis.get("changes"):
         raise CaseError("The idea has no changes to test.")
-    turn = recording_turns(recording)[0]
-    source, config = at_moment(today["home"], turn["source"]), today["provider"]
+    source, config = at_moment(today["home"], recording["turns"][0]["source"]), today["provider"]
+    if not config and any(map(household_line, hypothesis["changes"])):  # It couldn't be accepted.
+        raise CaseError("No AI answers this conversation, so nothing reads a household line: leave it out.")
     scripts = source.get("scripts") or {}
-    setup = setup_from_changes(hypothesis["changes"], source=source, prompt=config["options"].get("prompt"),
-                               scripts=scripts, user_id=(turn["prepared"].get("context") or {}).get("context", {})
-                               .get("user_id"), assistant=target(config))
+    setup = setup_from_changes(hypothesis["changes"], source=source,
+                               prompt=(config.get("options") or {}).get("prompt"), scripts=scripts,
+                               user_id=user_of(recording), assistant=target(config))
     return setup, tested_against(hass, hypothesis, setup, source), \
         {k: config.get(k) for k in ("config_entry_id", "subentry_id", "title")}
 
@@ -624,10 +618,9 @@ class Trial:
         self.turns = recording_turns(recording)
         self.through = through or len(self.turns)
         self.home, self.agent, self.session, self.asked = None, None, session, {}
-        self.conversation_id, self.usage = f"improver-replay-{uuid4()}", []  # In its sandbox only.
-        self.unheard = False  # A turn the model finished reported no usage.
+        self.conversation_id = f"improver-replay-{uuid4()}"  # In its sandbox only.
         self.entry = {"plan": deepcopy(plan), "recording_id": recording["id"], "at": utcnow().isoformat(),
-                      "status": "running", "error": None, "notes": list(plan.get("notes") or []), "usage": None,
+                      "status": "running", "error": None, "notes": list(plan.get("notes") or []),
                       "said": [], "steps": [], "verdicts": {}}
 
     async def run(self):
@@ -636,10 +629,6 @@ class Trial:
         Assistant builds there."""
         entry, turns, saying = self.entry, self.turns, None
         try:
-            for turn in turns[self.branch - 1:self.through]:  # Each said as its user: else it can't start (P6.2.14).
-                identity = turn["prepared"]["context"].get("context") or {}
-                if not identity.get("id") or not {"id", "user_id", "parent_id"} <= identity.keys():
-                    raise CaseError("Cannot backfill missing historical identity")
             if self.session is None:
                 self.session = await session_view(self.hass, self.recording, setup=False)
             self.asked = {turn["number"]: assist_settings(self.session, turn) for turn in turns}
@@ -675,7 +664,6 @@ class Trial:
             entry["error"] = {"type": type(err).__name__, "message": str(err)[:500],
                               **({"turn": saying} if saying else {})}
         finally:
-            entry["usage"] = usage_report(self.usage)
             if self.home is not None:
                 await self.home.stop()
         return entry
@@ -723,8 +711,8 @@ class Trial:
     def _did(self, step, found, number):
         """Keep with a step what the home did (found: its changes, and what caused all of them so far), in which turn
         (number: the step's, or a later one it passed), and who made each (simulation.told): [(change, as told)]."""
-        steps, said = self.entry["steps"], requests(self.recording)
-        made = [entry(c, number, kept(c, said)) for c in found["changes"]]
+        steps, asked = self.entry["steps"], {i for i, (how, _) in found["caused"].items() if how == 0}  # Its requests.
+        made = [entry(c, number, kept(c, asked)) for c in found["changes"]]
         step["changes"] += made
         told([c for s in steps for c in s["changes"]], {s["turn"]: {
             **self.turns[s["turn"] - 1], "messages": s["output"], "actions": s["actions"]} for s in steps},
@@ -736,20 +724,18 @@ class Trial:
         number, home = turn["number"], self.home
         async with span("replay.turn", replay=self.plan["kind"], turn=number):
             found = await home.turn(turn, self.agent, self.conversation_id)
-        self.usage += found["usage"]
         new = found["content"]
-        # Hosted tools run at the provider, and calls beyond the home are stood in (sandbox.outside): outside
+        last = new[-1] if new else {}
+        # The AI's hosted tools run at its provider, and calls beyond the home are stood in (sandbox.outside): outside
         # receipts (DETAILS P11.7), as is what wasn't simulated (unemulated), the turn's own.
         external = [{"name": c["tool_name"], "args": deepcopy(c["tool_args"]), "provenance": "provider_execution"}
-                    for m in new if m.get("role") == "assistant" for c in m.get("tool_calls") or [] if c.get("external")]
-        if found["reply"].get("response_type") == "error":  # The provider or HA failed it: the machinery's, not the run's.
-            raise HomeAssistantError(((found["reply"].get("speech") or {}).get("plain") or {}).get("speech") or "error")
-        if not new or new[-1].get("role") != "assistant" or not new[-1].get("content") or new[-1].get("tool_calls"):
+                    for c in found["hosted"]]
+        if last.get("role") != "assistant" or last.get("tool_calls"):
             raise CaseError("The assistant didn't finish this turn")
-        self.unheard = self.unheard or not found["usage"]
-        step = {"turn": number, "input": turn["messages"][0]["content"], "reply": new[-1]["content"], "output": new,
-                "changes": [], "external_calls": external, "actions": found["actions"], "commands": found["commands"],
-                "outside": found["outside"], "not_simulated": found["unemulated"]}
+        step = {"turn": number, "input": turn["messages"][0]["content"], "answered_by": found["answered_by"],
+                "reply": last.get("content") or "", "output": new, "changes": [], "external_calls": external,
+                "actions": [{k: v for k, v in a.items() if k != "context"} for a in found["actions"]],  # New each run.
+                "commands": found["commands"], "outside": found["outside"], "not_simulated": found["unemulated"]}
         self.entry["said"].append(number)
         self.entry["steps"].append(step)
         did = self._did(step, found, number)
@@ -761,14 +747,15 @@ class Trial:
         # further along), and each device that had failed by then fails again (failed_on). It may vary elsewhere (a
         # question, another device, what came later): kept as notes.
         log, by, asked = self.session.log, turn["ended"], self.asked[number]
-        at_home = causes((c for c, _ in log), request := {request_of(turn): turn["source"]["at"]})
+        at_home, replayed = causes((c for c, _ in log), requests_of(turn)), {**turn, "actions": found["actions"]}
         expected = assist_transitions(log, at_home)
         least = assist_transitions([(c, made) for c, made in log if c["at"] <= by], at_home)
         mine = {t["entity_id"] for t in least} | {e for e, stood in asked.items() if stood[0]}
         # An intent that passes no context on may do what an action did at home: its result counts on that device.
         moved = {t["entity_id"] for t in expected}
-        caused = causes(found["changes"], request | {i: "" for c, made in did if made["by"] == BY_ASSISTANT and (
-            i := c["new"]["context"]["id"]) not in found["caused"] and c["entity_id"] in moved})
+        caused = causes(found["changes"], requests_of(replayed) | {
+            i: "" for c, made in did if made["by"] == BY_ASSISTANT and c["entity_id"] in moved
+            and (i := c["new"]["context"]["id"]) not in found["caused"]})
         attributes = found["attributes"] | {
             c["entity_id"]: c["new"]["attributes"] for c, _ in did if its_own(c, caused)}
         actual_by, expected_by, least_by = (
@@ -777,7 +764,7 @@ class Trial:
             actual_by.get(e, []), expected_by.get(e, []), len(least_by.get(e, [])))}
         failed = failed_on({**turn, "actions": [a for a in turn["actions"] or [] if a.get("at", "") <= by]},
                            self.recording.get("state_changes", []))
-        again = failed_on({**turn, "actions": found["actions"]}, found["changes"])
+        again = failed_on(replayed, found["changes"])
         step.update(recorded_transitions=expected,
                     matched=not differ & mine
                     and all(any(same_settings(e.split(".", 1)[0], settings, attributes.get(e) or {},
@@ -804,14 +791,6 @@ def before_the_branch(verdicts, branch):
     return out
 
 
-def usage_report(events):
-    """The provider-neutral statistics HA's assistant traced for a replay's turns: absence is unknown, never zero
-    usage or a billing guarantee."""
-    return {"status": "provider_reported_partial" if events else "unavailable", "events": deepcopy(events),
-            "billing_total": None, "provider_request_count": None,
-            "limits": "HA trace statistics may omit cache writes, tool fees and retries; events are not request counts"}
-
-
 async def _settled(hass, replays, plan, recording, today, **kwargs):
     """The plan's replay, on the setup it names (today): a settled one as kept (never resampled); otherwise run now,
     kept from before its first inference and closed however it ends. Transient when the machinery cut it off."""
@@ -822,22 +801,9 @@ async def _settled(hass, replays, plan, recording, today, **kwargs):
         async with span("replay", kind=plan["kind"], plan_id=plan["id"]) as section:
             found = await keep(await trial.run())
             section.tag(status=found["status"])
-    _heard(hass, replays, found, today["assistant"]["entry"]["domain"], trial.unheard)
     if found["status"] in TRANSIENT:
         raise Transient(f"The replay couldn't finish: {(found.get('error') or {}).get('message') or found['status']}")
     return found
-
-
-def _heard(hass, replays, replay, platform, unheard):
-    """A replay's usage, as its provider (platform: its assistant's integration) reports it on each turn's chat log: a
-    turn the model finished with none (unheard), from a provider that reported it on this replay's other turns or on
-    its replays before, means the provider stopped reporting it there. Some providers never report it: no break."""
-    if not unheard:
-        if replay["usage"]["events"]:
-            touchpoints.ok(hass, "provider_usage")
-    elif replay["usage"]["events"] or any(r["plan"].get("platform") == platform and (r.get("usage") or {}).get("events")
-                                          for r in replays.items.values()):
-        touchpoints.report(hass, "provider_usage", f"{platform} reported no usage for a replay's turn")
 
 
 def _why(replay):
@@ -934,10 +900,11 @@ async def test(hass, entry, runtime, rid, goals, hypothesis):
         setup, tested, provider = setup_for(hypothesis, recording, today, hass)
     except CaseError as err:
         raise Untestable(str(err)) from err
-    # The test branches from the baseline where the change has to make the difference, or at the last turn before that
-    # began with nothing underway (DETAILS P6.2).
+    # The test branches from the baseline where the change has to make the difference, or at the first turn before that
+    # Home Assistant answered itself (P6.2.15.2), or the last before either that began with nothing underway (P6.2).
     branch = measures.branch(goals, b, base["home"], aside, {
         k: [a["turn"] for a in v["answers"] if a["shows"]] for k, v in heard_before.items()})
+    branch = next((s["turn"] for s in without["steps"] if s["turn"] < branch and not is_ai(s["answered_by"])), branch)
     while branch > 1 and underway(session.log, turns[branch - 1]["source"]):
         branch -= 1
     with_change = await _settled(hass, replays, after_plan(before, setup, goals, aside, model, branch), recording,
@@ -963,7 +930,7 @@ async def test(hass, entry, runtime, rid, goals, hypothesis):
             "after": _replay(with_change, a, heard_after, told_after, aside, source, seeded, setup),
             "gains": measures.gains(a, b), "validated": measures.easier(a, b),
             "setup": setup, "tested": tested, "provider": provider,
-            "user_id": (turns[0]["prepared"]["context"].get("context") or {}).get("user_id"),
+            "user_id": user_of(recording),
             "recorded": transcript(recording), "notes": list(before["notes"])}
 
 
@@ -1026,5 +993,6 @@ async def replay_recording(hass, recorder, recording_id, last_turn=1):
     recording = await recorder.export(recording_id)
     plan, today = await planned(hass, recording)
     found = await Trial(hass, plan, on_today(recording, today["home"]), today, through=last_turn).run()
-    return {"agent_id": plan["agent_id"], "model": (plan["provider"].get("options") or {}).get("chat_model"),
+    return {"agent_id": today["assistant"] and today["assistant"]["agent"]["entity_id"],
+            "model": (plan["provider"].get("options") or {}).get("chat_model"),
             **{k: v for k, v in found.items() if k != "plan"}}

@@ -14,7 +14,7 @@ import re
 from homeassistant.components.sensor import NON_NUMERIC_DEVICE_CLASSES
 from homeassistant.util import dt as dt_util
 
-from .cases import CaseError, recording_turns
+from .cases import NOT_AI, asked, recording_turns
 
 FORMAT = 1
 READINGS_SHOWN = 25  # Entities whose readings a view lists upfront, those with the most first; the rest are named.
@@ -55,31 +55,35 @@ def kept(change, requests=(), machinery=(), cut=()):
     return "change"
 
 
-def request_of(turn):
-    """The context ID of a turn's request, which the changes Assist makes for it carry; None where it wasn't kept."""
-    return (((turn.get("prepared") or {}).get("context") or {}).get("context") or {}).get("id")
+def requests_of(turn):
+    """A turn's requests, recorded or replayed, as causes takes them: {context ID the changes made for it carry: when
+    its words came}: the one it was asked under, and each its calls ran under that none of these set off (one for Home
+    Assistant's own command; one for each automation a sentence runs)."""
+    given = asked(turn)["context"]["id"]
+    ran = {c["id"]: c.get("parent_id") for a in turn.get("actions") or [] if (c := a.get("context"))}
+    known = {given, *ran} - {None}
+    return {i: turn["source"]["at"] for i in known if ran.get(i) not in known}
 
 
 def requests(recording):
-    """A conversation's requests: {context ID (request_of): when its words came, the first time}."""
-    return {i: t["source"]["at"] for t in reversed(recording.get("turns", [])) if (i := request_of(t))}
+    """A conversation's requests, as requests_of gives a turn's; one of several turns', since the first."""
+    return {i: at for turn in reversed(recording.get("turns", [])) for i, at in requests_of(turn).items()}
 
 
-def machinery(recording, pipeline=None):
+def machinery(recording):
     """The answering voice assistant's own entities in a recording (DETAILS P8.2.9): the conversation agent that
-    answered, as its replies and each turn's request name it; the agent, speech-to-text, text-to-speech and wake word
-    entities each turn's voice assistant (pipeline) names, or pipeline's, a replay's (today's, replay._pipeline_now);
-    and the assist_satellite entity of the device each request came through. A voice device's other entities (its
-    speaker) are the home's."""
+    answered, as its replies name it; the agent, speech-to-text, text-to-speech and wake word entities each turn's voice
+    assistant (pipeline) names; and the assist_satellite entity of the device each request came through. A voice
+    device's other entities (its speaker) are the home's."""
     found, turns = set(), recording.get("turns", [])
     found.update(c["agent_id"] for c in (recording.get("chat_log") or {}).get("content") or []
                  if isinstance(c, dict) and isinstance(c.get("agent_id"), str))
     entities = (turns[0].get("source") or {}).get("entities") or {} if turns else {}
     for turn in turns:
-        context, ran = (turn.get("prepared") or {}).get("context") or {}, pipeline or turn.get("pipeline") or {}
-        found.update(v for v in (context.get("agent_id"), *(ran.get(k) for k in (
-            "conversation_engine", "stt_engine", "tts_engine", "wake_word_entity"))) if isinstance(v, str))
-        if device := context.get("device_id"):
+        ran = turn.get("pipeline") or {}
+        found.update(v for v in map(ran.get, ("conversation_engine", "stt_engine", "tts_engine", "wake_word_entity"))
+                     if isinstance(v, str))
+        if device := asked(turn)["device_id"]:
             found.update(e for e, entry in entities.items()
                          if e.startswith("assist_satellite.") and (entry or {}).get("device_id") == device)
     return found
@@ -147,6 +151,17 @@ def device_of(source, device_id):
     return filled({**{k: parent.get(k) for k in ("manufacturer", "model", "model_id", "area_id")}, **filled(device)})
 
 
+def heard_by(source, turn):
+    """What heard a turn's request, and the room Home Assistant takes it to be in (its satellite's own, else its
+    device's): "Hall speaker, in Hall", or "in no room". None where the recording doesn't name it."""
+    said = asked(turn)
+    device = device_of(source, said["device_id"])
+    satellite = source.get("entities", {}).get(said["satellite_id"]) or {}
+    area = source.get("areas", {}).get(satellite.get("area_id") or device.get("area_id")) or {}
+    name = device.get("name_by_user") or device.get("name")
+    return name and f"{name}, in {area.get('name') or 'no room'}"
+
+
 def entity_card(source, entity_id, detailed=False, operations=None):
     """One entity as the views show it: its name, area, aliases, whether Assist may use it (exposed) and its labels
     (entity category, disabled, hidden) where set, then its state. detailed: the state whole, as Home Assistant writes
@@ -195,14 +210,14 @@ def build_digest(recording):
 
     out_turns, mentioned = [], {}  # mentioned: {entity: the first turn that names it}
     for turn in turns:
-        steps, named = [], _named(turn["actions"] or [])
+        steps, named, provider = [], _named(turn["actions"] or []), {c["id"] for c in turn["hosted"]}
         for message in turn["messages"][1:]:
             if message["role"] == "assistant":
                 if message.get("content"):
                     steps.append({"assistant_says": message["content"]})
                 for call in message.get("tool_calls") or []:
                     step = {"calls": call["tool_name"], "args": call["tool_args"]}
-                    if call.get("external"):
+                    if call["id"] in provider:
                         step["provider_hosted"] = True
                     steps.append(step)
                     named.update(ENTITY_ID.findall(_text(call["tool_args"])))
@@ -212,10 +227,13 @@ def build_digest(recording):
                 steps.append({"result_of": message.get("tool_name"), "result": result})
         for entity_id in named:
             mentioned.setdefault(entity_id, turn["number"])
+        # Whatever Assist was told, or said, of it: a script's step, an automation's.
+        failed = [{k: a[k] for k in ("action", "data", "error")} for a in turn["actions"] or [] if a.get("error")]
         out_turns.append({"turn": turn["number"], "at": turn["messages"][0]["created"],
+                          **({"heard_by": heard} if (heard := heard_by(first, turn)) else {}),
                           "user_says": turn["messages"][0]["content"], "assistant": steps,
-                          **({"handled_by": "Home Assistant itself, without the AI model"}
-                             if turn["handled_locally"] else {})})
+                          "answered_by": NOT_AI.get(turn["answered_by"], "the AI"),
+                          **({"failed_at_home": failed} if failed else {})})
 
     changes, found = {}, []  # found: the readings, (entity_id, reading), listed last.
     for change, label in labelled(recording):
@@ -269,24 +287,3 @@ def build_digest(recording):
         "readings": shown,  # Last: what devices reported on their own (kept).
         **({"more_entities_with_readings": more} if more else {}),
     }
-
-
-def label_coverage(digest, label):
-    """Entities and turns a label depends on that the digest lacks; empty means covered. A label's note (what the
-    conversation was sent in with) is its last turn: the analyzer gets it with the conversation, not in the digest."""
-    turns = {t["turn"] for t in digest["turns"]} | ({len(digest["turns"]) + 1} if label.get("note") else set())
-    present = {c["entity_id"] for c in digest["relevant_entities"]}
-    for cards in digest["capabilities"]["exposed_entities_by_area"].values():
-        present |= {c["entity_id"] for c in cards}
-    missing = []
-    for goal in label.get("goals", []) + label.get("optional_goals", []) + label.get("sub_goals", []):
-        if goal["turn"] not in turns:
-            missing.append(f"turn {goal['turn']}")
-        if goal.get("entity_id") and goal["entity_id"] not in present:
-            missing.append(goal["entity_id"])
-    for item in label.get("not_requests", []):
-        if item["turn"] not in turns:
-            missing.append(f"turn {item['turn']}")
-    if label.get("recording_id") != digest["recording_id"]:
-        raise CaseError("Label belongs to another recording")
-    return missing

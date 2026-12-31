@@ -228,11 +228,11 @@ def on_today(recording, home):
 
 def at_moment(home, source):
     """Today's home (a snapshot) at a recorded moment (a recording's snapshot then, on_today's, DETAILS P6.2.4): the
-    recorded time, and each device as it was then, where it's still there: its state and attributes then, but for
-    what's setup, today's: its name, and what it can do (the attributes its registry entry lists as capabilities,
-    and its supported features). One that's new since starts as it is now, and one that's gone since is absent.
-    Everything else (areas, devices, names, aliases, what Assist can see, scripts, automations, the household
-    knowledge) is today's."""
+    recorded time, and each device as it was then, where it's still there: its state and attributes then, a to-do list's
+    items too (as far as the snapshot has them), but for what's setup, today's: its name, and what it can do (the
+    attributes its registry entry lists as capabilities, and its supported features). One that's new since starts as it
+    is now, and one that's gone since is absent. Everything else (areas, devices, names, aliases, what Assist can see,
+    scripts, automations, the household knowledge) is today's."""
     then, states, entities = source.get("states") or {}, {}, home.get("entities") or {}
     for entity_id, now in (home.get("states") or {}).items():
         was = then.get(entity_id)
@@ -243,7 +243,8 @@ def at_moment(home, source):
         setup = {"friendly_name", "supported_features", *((entities.get(entity_id) or {}).get("capabilities") or {})}
         attributes = {k: v for k, v in (was.get("attributes") or {}).items() if k not in setup}
         states[entity_id] = {**was, "attributes": {**attributes, **{k: today[k] for k in setup if k in today}}}
-    return {**home, "at": source.get("at"), "states": states}
+    lists = {e: (source.get("todo") or {}).get(e, now) for e, now in (home.get("todo") or {}).items()}
+    return {**home, "at": source.get("at"), "states": states, "todo": lists}
 
 
 def assist_config(source, setup=None):

@@ -52,8 +52,8 @@ def test_a_pipeline_verdict_ends_a_conversation_in_your_household_and_not_even_t
 def test_one_whose_trouble_the_test_couldnt_make_happen_again_is_told_couldnt_reproduce_not_no_fix_found():
     """No idea can be tested on either conversation, so no proposal is made and no test is spent (P0.9). The household
     is told which: couldn't reproduce where the replay without a change ran and none of its tries went as the
-    conversation went, no fix found where it can't be replayed at all (a turn an automation answered). Couldn't
-    reproduce can be sent in again, for a new round, as any other."""
+    conversation went, no fix found where it can't be replayed at all (recorded before what an automation's answer did
+    was kept). Couldn't reproduce can be sent in again, for a new round, as any other."""
     home = Household()
     home.stand_in("Simulate", GOES_UNLIKE_IT_WENT)
     unlike, unreplayable = home.converse(FRICTION), home.converse(ANSWERED_BY_AN_AUTOMATION)

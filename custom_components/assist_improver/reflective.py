@@ -45,7 +45,7 @@ def role_marker(role):
 
 def own_trace(hass):
     """A conversation trace of the call's own, which holds what the provider reports for it (an AI Task's result
-    carries no usage, and a replay's is its own); none, the usage unknown, while Home Assistant's has changed."""
+    carries no usage); none, the usage unknown, while Home Assistant's has changed."""
     try:
         return touchpoints.get(hass, "conversation_trace")()
     except touchpoints.Broken:

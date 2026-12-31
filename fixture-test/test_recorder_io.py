@@ -18,7 +18,6 @@ from custom_components.assist_improver.digest import READINGS_SHOWN, build_diges
 from custom_components.assist_improver.exploration import SessionView
 from custom_components.assist_improver.recorder import SAVE_EVERY, Recorder, _frozen
 from homeassistant.core import Context
-from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from conftest import load_registries
@@ -231,101 +230,6 @@ def test_a_views_upfront_size_stays_bounded_with_2000_readings():
     record["turns"][0]["source"]["states"][last] = {"state": "0", "attributes": {"unit_of_measurement": "W"}}
     assert SessionView(record).device_details(last)["readings"]["readings"] == 5
     assert all(after - was < 20_000 for after, was in zip(sizes(view), before, strict=True))
-
-
-@pytest.mark.asyncio
-async def test_a_recording_keeps_the_voice_assistant_its_requests_ran_through(hass, monkeypatch, effect_guards):
-    """The voice assistant (Assist pipeline) a conversation ran through is kept with it, as the voice device it was
-    asked through chooses it (its Assistant select; "preferred": Home Assistant's preferred one): its settings say
-    what Assist may do (handle commands itself first, say). Where the device can't say (asked from the app, a device
-    with an assistant per wake word, a turn Home Assistant answered itself), Home Assistant's own log of its runs does,
-    whose intent step names the conversation; with neither, none is kept: the household's view names the assistant by
-    the AI that answered."""
-    from types import MappingProxyType, SimpleNamespace
-    import homeassistant.components.assist_pipeline as assist_pipeline
-    from homeassistant.components.assist_pipeline.pipeline import KEY_ASSIST_PIPELINE
-    from homeassistant.components.conversation import AssistantContent, ConversationInput
-    from homeassistant.components.conversation.chat_log import async_get_chat_log
-    from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-    from homeassistant.util.ulid import ulid_now
-    from homeassistant.helpers.chat_session import async_get_chat_session
-    from conftest import assist_home
-    await assist_home(hass, {})
-    def pipeline(pipeline_id, name):  # As Home Assistant keeps one, an invented setting among it.
-        return SimpleNamespace(id=pipeline_id, name=name, to_json=lambda: {
-            "id": pipeline_id, "name": name, "conversation_engine": "conversation.household", "invented": [1]})
-    pipelines = [pipeline("p-nova", "Nova"), pipeline("p-home", "Home")]
-    monkeypatch.setattr(assist_pipeline, "async_get_pipelines", lambda hass: pipelines)
-    monkeypatch.setattr(assist_pipeline, "async_get_pipeline", lambda hass, pipeline_id=None: next(
-        (p for p in pipelines if p.id == pipeline_id), pipelines[1]))
-    hass.config.components.add("assist_pipeline")
-    runs = {}  # Home Assistant's log of its last runs, by pipeline.
-    monkeypatch.setitem(hass.data, KEY_ASSIST_PIPELINE, SimpleNamespace(pipeline_debug=runs))
-
-    def ran(pipeline_id):
-        """A new conversation, run through this pipeline: its run's intent step names it."""
-        conversation_id = f"asked-{ulid_now()}"  # Not a ULID: Home Assistant keeps it, as one it was given.
-        runs.setdefault(pipeline_id, {})[ulid_now()] = SimpleNamespace(events=[
-            SimpleNamespace(type="intent-start", data={"conversation_id": conversation_id})])
-        return conversation_id
-    satellites = ConfigEntry(domain="esphome", title="Satellites", data={}, source="user", version=1,
-                             minor_version=1, options={}, unique_id=None, discovery_keys=MappingProxyType({}),
-                             state=ConfigEntryState.LOADED, subentries_data=[])
-    hass.config_entries._entries[satellites.entry_id] = satellites  # As HA's own test helpers add one.
-
-    selects = {}
-
-    def device(name, chosen):
-        """A voice device with an Assistant select per wake word, set to these assistants."""
-        made = dr.async_get(hass).async_get_or_create(config_entry_id=satellites.entry_id,
-                                                      identifiers={("esphome", name)}, name=name)
-        for n, assistant in enumerate(chosen):
-            entity = er.async_get(hass).async_get_or_create(
-                "select", "esphome", f"{name}-{n}", device_id=made.id, config_entry=satellites,
-                translation_key="pipeline_n" if n else "pipeline")
-            selects.setdefault(name, entity.entity_id)
-            hass.states.async_set(entity.entity_id, assistant)
-        return made.id
-
-    recorder = Recorder(hass)
-    await recorder.start()
-
-    async def asked(device_id, conversation_id=None, ai=True, api="assist"):
-        said = ConversationInput(text="Lights on", context=Context(), conversation_id=conversation_id,
-                                 device_id=device_id, satellite_id=None, language="en",
-                                 agent_id="conversation.household")
-        with async_get_chat_session(hass, conversation_id, context=said.context) as session, \
-                async_get_chat_log(hass, session, said) as chat_log:
-            if ai:  # As an AI replies: through async_add_assistant_content.
-                await chat_log.async_provide_llm_data(said.as_llm_context("conversation.household"), api)
-                async for _ in chat_log.async_add_assistant_content(AssistantContent(
-                        agent_id="conversation.household", content="Done.")):
-                    pass
-            else:  # Home Assistant's own reply.
-                chat_log.async_add_assistant_content_without_tools(AssistantContent(
-                    agent_id="conversation.home_assistant", content="Done."))
-        return session.conversation_id
-
-    def kept(conversation_id):
-        return recorder.sessions[recorder.keys[conversation_id]].get("pipeline_id")
-    kitchen, hall = device("kitchen", ["Nova"]), device("hall", ["preferred"])
-    in_the_kitchen = await asked(kitchen)
-    assert kept(in_the_kitchen) == "p-nova" and kept(await asked(hall)) == "p-home"  # With no run in the log.
-    turn = recorder.sessions[recorder.keys[in_the_kitchen]]["turns"][0]  # Each turn keeps it whole, as it ran.
-    assert turn["pipeline"] == pipelines[0].to_json()
-    hass.states.async_set(selects["kitchen"], "Home")
-    await asked(kitchen, in_the_kitchen)
-    assert kept(in_the_kitchen) == "p-nova"  # Its first, kept.
-    bedroom = device("bedroom", ["Nova", "Home"])
-    assert kept(await asked(bedroom)) is None  # Which wake word: not known to the device, nor in the log.
-    assert kept(await asked(bedroom, ran("p-home"))) == "p-home"
-    assert kept(await asked(None, ran("p-nova"))) == "p-nova"  # The app or a browser: no voice device.
-    assert kept(await asked(kitchen, ran("p-home"), api=None)) == "p-home"  # An AI without Assist: device not known.
-    assert kept(await asked(device("porch", ["Nova"]), ran("p-nova"), ai=False)) == "p-nova"  # HA answered.
-    assert kept(await asked(None)) is None  # An action's request: no voice assistant.
-    monkeypatch.setitem(hass.data, KEY_ASSIST_PIPELINE, SimpleNamespace(pipeline_debug=None))  # HA changed its log.
-    assert kept(await asked(None, ran("p-nova"))) is None and recorder.capture_error is None
-    await recorder.stop()
 
 
 @pytest.mark.asyncio

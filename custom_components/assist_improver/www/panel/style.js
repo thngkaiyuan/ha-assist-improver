@@ -346,8 +346,6 @@ export const STYLE = `
   .cs-last { font-size: 13px; color: var(--secondary-text-color); margin: -8px 0 12px; }
   .chip.cs-waiting, .chip.cs-sent, .chip.cs-queued, .chip.cs-working, .chip.cs-writing,
   .chip.cs-unclear { border-color: var(--primary-color); color: var(--primary-color); }
-  .chip.cs-cannot { align-self: center; flex: none; margin-right: 16px; border-color: var(--warn-fg); color: var(--warn-fg);
-    cursor: help; }
   /* A status with a bubble, beside the row's button so a tap reads it: where it would be in the button. */
   .cs-head:has(+ .cs-noted) { padding-right: 12px; }
   .chip.cs-noted { align-self: center; flex: none; margin-right: 16px; }

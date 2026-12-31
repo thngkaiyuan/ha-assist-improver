@@ -597,7 +597,7 @@ async def test_a_decided_improvement_shows_its_changes_as_proposed(home):
         "Expose cover.garage to Assist",
         "Script “Close garage”",
         "Turn off automation “night”",
-        "Rename light.porch “Porch”; Move light.porch to garden",
+        "Rename light.porch to “Porch”; Move light.porch to garden",
         "Kitchen keeps only: assist",
         "For Kitchen, consider: web_search: true"]
     assert [c["kind"] for c in review["changes"]] == ["instructions", "instructions", "aliases", "exposure", "exposure",

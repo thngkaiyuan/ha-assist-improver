@@ -12,7 +12,7 @@ import pytest
 
 from recordings import (REPLAY_ENTITIES, TARGET, at_home, bind_agent, make_recording, moves, recorded_today,
                         replay)
-from custom_components.assist_improver.cases import recording_turns, replay_readiness
+from custom_components.assist_improver.cases import recording_turns
 from custom_components.assist_improver.simulate import Trial, after_plan, before_plan, planned, setup_for
 import pytest_asyncio
 from conftest import assist_home
@@ -71,12 +71,11 @@ def scripted(record):
 async def test_the_replay_without_a_change_reproduces_through_the_users_openrouter_assistant(hass, monkeypatch,
                                                                                              effect_guards):
     record = openrouter_recording()
-    assert replay_readiness(record)["model_baseline_ready"]
     agent, transport = await bind_openrouter(hass, record, scripted(record))
     original, live_options = deepcopy(record), deepcopy(dict(agent.entry.subentries["fixture-openrouter"].data))
     hass.states.async_set(TARGET, "LIVE_VALUE")
     trial = await replay(hass, monkeypatch, record)
-    assert trial.plan["platform"] == "open_router" and trial.plan["provider_tested"]
+    assert trial.plan["notes"] == []  # A provider tested for replays.
     result = await trial.run()
     assert result["status"] == "reproduced", result  # Scripted decisions, not model evidence.
     assert [s["turn"] for s in result["steps"]] == [1, 2, 3, 4]
@@ -115,10 +114,8 @@ async def test_the_replay_with_the_change_runs_through_the_users_openrouter_assi
 
 def test_untested_providers_replay_labelled_and_hosted_search_is_noted():
     record = openrouter_recording(platform="fixture_provider")
-    assert replay_readiness(record)["model_baseline_ready"]
     plan = before_plan(record, recorded_today(record))
-    assert "provider_not_yet_tested_for_replay" in plan["notes"] and not plan["provider_tested"]
-    assert not any("hosted_tools" in n for n in plan["notes"])  # web_search "off" is no hosted tool.
+    assert plan["notes"] == ["provider_not_yet_tested_for_replay"]  # web_search "off" is no hosted tool.
     record = openrouter_recording(options={**PROFILE, "web_search": "tool"})
     assert any("hosted_tools" in n for n in before_plan(record, recorded_today(record))["notes"])
 
