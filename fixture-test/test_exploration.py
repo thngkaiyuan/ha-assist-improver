@@ -15,6 +15,7 @@ from test_milestone1 import recording_hass  # noqa: F401
 from custom_components.assist_improver import analyzer
 from custom_components.assist_improver.exploration import SessionAPI, SessionView
 from custom_components.assist_improver.reflective import run_role
+from custom_components.assist_improver.sessions import brief
 
 
 def test_overview_starts_with_turn_one_rooms_and_tools():
@@ -49,7 +50,12 @@ def test_the_overview_lists_each_tool_call_with_its_result_and_the_devices_touch
     record["turns"][0]["actions"] = [{"action": SCRIPT, "data": {}}, {  # The script's own action, and its call.
         "action": "tts.speak", "data": {"entity_id": ["tts.fixture_engine"], "media_player_entity_id": "media_player.x",
                                         "message": "Dinner"}, "under": 0}]
-    assert SessionView(record).devices_touched() == {TARGET, SCRIPT, "tts.fixture_engine", "media_player.x"}
+    motion = {"entity_id": "binary_sensor.hall_motion", "at": record["state_changes"][0]["at"],
+              "old": {"state": "off"}, "new": {"state": "on"}}  # The home's own, meanwhile.
+    seen = SessionView({**record, "state_changes": [*record["state_changes"], motion]})
+    assert seen.devices_called() == {TARGET, SCRIPT, "tts.fixture_engine", "media_player.x"}
+    assert seen.devices_touched() == {*seen.devices_called(), "binary_sensor.hall_motion"}
+    assert brief(seen, record["id"])["called"] == sorted(seen.devices_called())
 
 
 def test_turns_carry_their_own_state_changes():

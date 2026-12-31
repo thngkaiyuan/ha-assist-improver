@@ -44,7 +44,7 @@ def brief(view, recording_id):
     """What code needs to list, search and match a session, from its full recording."""
     turns = view.digest["turns"]
     calls = [s for t in turns for s in t["assistant"] if s.get("calls")]
-    words, entities, domains = set(), set(), set()
+    words, entities, domains, called = set(), set(), set(), set()
     for call in calls:
         for key, value in (call.get("args") or {}).items():
             for item in value if isinstance(value, list) else [value]:
@@ -57,6 +57,7 @@ def brief(view, recording_id):
                 else:
                     words.add(item.casefold())
     try:
+        called = view.devices_called()
         entities |= view.devices_touched()
     except (KeyError, IndexError, TypeError):
         pass
@@ -66,7 +67,7 @@ def brief(view, recording_id):
             # The devices, and their satellites' entities, that heard it.
             "heard_by": sorted({said[k] for said in map(asked, view.turns) for k in ("device_id", "satellite_id")
                                 if said[k]}),
-            "words": sorted(words), "entities": sorted(entities), "domains": sorted(domains),
+            "words": sorted(words), "entities": sorted(entities), "domains": sorted(domains), "called": sorted(called),
             "live_context": any(str(c["calls"]).endswith("GetLiveContext") for c in calls),
             "replayable": bool(replayable_turns(view.recording)), "assistant": view.assistant is not None,
             # Which assistant it used (its config subentry), and its name then.
@@ -328,14 +329,13 @@ def device_names(household, entity_id):
     return {n.casefold() for n in (name, *aliases)}
 
 
-def alike(briefs, fp):
-    """Sessions a change (fp: footprint) meets in the same way, as one, the newest standing for them: {session: how many
-    it stands for}. They're those with the same requests, heard by the same device, whose calls say the same and touch
-    the same of the change's devices."""
+def alike(briefs):
+    """Sessions that went the same way, as one, the newest standing for them: {session: how many it stands for}. They're
+    those with the same requests, heard by the same device, whose calls say the same and were at the same devices."""
     same = {}
     for b in sorted(briefs, key=lambda b: b["started"] or ""):
-        same.setdefault(str([b["requests"], b["heard_by"], b["words"], b["domains"],
-                             sorted(fp["devices"].intersection(b["entities"]))]), []).append(b["session"])
+        went = str([b[k] for k in ("requests", "heard_by", "words", "domains", "called")])
+        same.setdefault(went, []).append(b["session"])
     return {sessions[-1]: len(sessions) for sessions in same.values()}
 
 

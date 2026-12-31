@@ -285,7 +285,7 @@ class Evidence:
             automations = [*(setup.get("automations") or {}).values(), *(self.today["home"].get("automations") or [])]
             listens = '"conversation"' in json.dumps([a for a in automations if str(a.get("id")) in ids])
             affected = {s for s in replayable if listens or applies(self.sessions.briefs[s], fp)}
-            signals = await self.resolution_signals(setup, alike([self.sessions.briefs[s] for s in affected], fp))
+            signals = await self.resolution_signals(setup, alike([self.sessions.briefs[s] for s in affected]))
             if replayable - affected:
                 signals["not_replayed"] = {
                     "count": len(replayable - affected),

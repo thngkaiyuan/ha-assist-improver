@@ -113,15 +113,15 @@ async def test_regression_replays_only_the_sessions_a_change_could_affect(monkey
 
 @pytest.mark.asyncio
 async def test_the_same_request_said_every_evening_is_checked_and_listed_once(monkeypatch):
-    """The newest stands for them; one said elsewhere, or whose calls said something else or never reached the change's
-    device, is another. What the home did meanwhile (a sensor of the hall's, one evening) makes none."""
+    """The newest stands for them; one said elsewhere, or whose calls said something else or were at another device,
+    is another. What the home did meanwhile (a sensor of the hall's, one evening) makes none."""
     s = household(*[(f"evening{n}", FIRST, False) for n in range(6)])
     for n, b in enumerate(sorted(s.briefs)):
         s.briefs[b] |= {"started": f"2026-03-0{9 - n}T20:00:00+00:00"}
     s.briefs["evening1"]["entities"].append("binary_sensor.hall_motion")
     s.briefs["evening3"]["heard_by"] = ["hall-speaker"]
     s.briefs["evening4"]["domains"] = ["fan"]
-    s.briefs["evening5"]["entities"] = []
+    s.briefs["evening5"]["called"] = ["media_player.hall"]
     replayed = []
 
     async def replay_calls(recording, today, setup=None):

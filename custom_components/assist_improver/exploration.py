@@ -181,14 +181,16 @@ class SessionView:
                                        for c in calls]} if (calls := self.calls.get(t["turn"])) else {})}
                 for t in self.digest["turns"]]
 
-    def devices_touched(self):
-        """The devices this session touched: those its calls were at (happened.touched: its tool calls' results and
-        its call log), and those that changed."""
+    def devices_called(self):
+        """The devices this session's calls were at (happened.touched: its tool calls' results and its call log)."""
         homes = self.sources or [self.source]
-        found = set().union(*(happened.touched(calls, self.actions.get(n), homes[min(n, len(homes)) - 1])
-                              for n, calls in self.calls.items()))
-        return found | {c["entity_id"] for t in self.digest["turns"]
-                        for c in self.read_turn(t["turn"])["state_changes_during_turn"]}
+        return set().union(*(happened.touched(calls, self.actions.get(n), homes[min(n, len(homes)) - 1])
+                             for n, calls in self.calls.items()))
+
+    def devices_touched(self):
+        """The devices this session touched: those its calls were at, and those that changed."""
+        return self.devices_called() | {c["entity_id"] for t in self.digest["turns"]
+                                        for c in self.read_turn(t["turn"])["state_changes_during_turn"]}
 
     def read_turn(self, turn):
         found = next((t for t in self.digest["turns"] if t["turn"] == turn), None)
