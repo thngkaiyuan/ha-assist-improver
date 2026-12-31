@@ -435,7 +435,8 @@ class StandIn:
         name = f"{domain}.{service}"
         self._sandbox.commands.append({"entity_id": self.entity_id, "service": name,
                                        "data": plain({k: v for k, v in data.items() if k not in TARGETS})})
-        failed = self._sandbox.failures.get((self.entity_id, self._sandbox.at))
+        errors = self._sandbox.failures.get((self.entity_id, self._sandbox.at))
+        failed = errors and errors.get(name, next(iter(errors.values())))
         token, self._handled, self._failed = _IN_CALL.set(self), False, failed
         try:
             result = await coro

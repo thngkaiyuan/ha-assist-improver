@@ -254,8 +254,8 @@ def _targets(action):
 def recorded(recording, tools=()):
     """What a replay's sandbox answers as the recording did (sandbox.seed): the tools the assistant had beyond Home
     Assistant's Assist today (tools: today's names), as recorded; each tool call's result; each device that failed in
-    a turn (failed_on), with its error and the turn's moment (its at); and what each media search played, by the media
-    players it played on."""
+    a turn (failed_on), with its errors and the turn's moment (its at); and what each media search played, by the
+    media players it played on."""
     turns, specs = recording.get("turns") or [], {}
     for turn in turns:
         for spec in (turn.get("prepared") or {}).get("tools") or []:
@@ -263,8 +263,8 @@ def recorded(recording, tools=()):
                 specs.setdefault(spec["name"], spec)
     calls = calls_in((recording.get("chat_log") or {}).get("content") or [])
     actions = [a for turn in turns for a in turn.get("actions") or []]
-    failed = [{"entity_id": e, "error": error, "at": turn["source"]["at"]} for turn in turns
-              for e, error in failed_on(turn, recording.get("state_changes", [])).items()]
+    failed = [{"entity_id": e, "errors": errors, "at": turn["source"]["at"]} for turn in turns
+              for e, errors in failed_on(turn, recording.get("state_changes", [])).items()]
     played = [a for a in actions if a["action"] == "media_player.play_media"]
     media = [found for c in calls if isinstance(c["result"], dict) and isinstance(
         found := ((c["result"].get("data") or {}).get("speech_slots") or {}).get("media"), dict)]
@@ -295,16 +295,19 @@ def follow_ons(turn):
 
 def failed_on(turn, changes):
     """The devices one turn's request asked something of that failed (happened.at_home: what Home Assistant refused as
-    invalid, it refuses again itself) and that it left as they were, each with its error: a replay's sandbox refuses
-    them all that turn, and is held to them failing again. Not one the request changed all the same (tried again, one
-    lamp of several, its answer lost), nor one another device called (follow_ons). turn, changes: the recording's, or
-    a replay's own actions and changes in it."""
+    invalid, it refuses again itself) and that it left as they were, each with the actions that failed on it and
+    their errors ({action: error}): a replay is held to them failing again. Not one the request changed all the same
+    (tried again, one lamp of several, its answer lost), nor one another device called (follow_ons). turn, changes:
+    the recording's, or a replay's own actions and changes in it."""
     if not (failed := [a for a in turn.get("actions") or [] if at_home(a)]):
         return {}
     caused = causes(changes, {request_of(turn)})
     spared = follow_ons(turn) | {c["entity_id"] for c in changes if its_own(c, caused)}
-    return {e: a["error"] for a in failed
-            for e in happened.named(a["action"], a.get("data") or {}, turn["source"]) - spared}
+    out = {}
+    for a in failed:
+        for e in happened.named(a["action"], a.get("data") or {}, turn["source"]) - spared:
+            out.setdefault(e, {})[a["action"]] = a["error"]
+    return out
 
 
 def assist_settings(view, turn, by="~"):

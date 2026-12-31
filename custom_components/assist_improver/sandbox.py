@@ -182,7 +182,7 @@ class Sandbox:
         self.machinery = set()  # The voice assistant's own entities, as today's pipeline has them (digest.machinery).
         self.cut = set()  # The improver's own AI Tasks (settings.own_models).
         self.recorded = {}  # What the recording answered and failed (replay.recorded): answers to the same calls.
-        self.failures = {}  # (entity_id, turn's at) -> the error its command failed with then (recorded's failed).
+        self.failures = {}  # (entity_id, turn's at) -> {action that failed on it then: its error} (recorded's failed).
         self.calls = []  # Each service call, as Home Assistant tells of it (calling): (domain, service, data).
         self.groups = {}  # The stand-in entries' groups (_groups), by recorded config entry.
         self.standins = {}  # entity_id -> its stand-in (standin.StandIn).
@@ -475,7 +475,7 @@ async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=
         hass.auth = SimpleNamespace(async_get_user=_user(person))
     sandbox.moving, sandbox.machinery, sandbox.cut = set(moving), set(machinery), set(cut)
     sandbox.recorded = recorded or {}
-    sandbox.failures = {(f["entity_id"], _moment(f["at"])): f["error"] for f in sandbox.recorded.get("failed") or []}
+    sandbox.failures = {(f["entity_id"], _moment(f["at"])): f["errors"] for f in sandbox.recorded.get("failed") or []}
     if filing:
         from .llm import REPLAYED_FILING
         hass.data[REPLAYED_FILING] = True
@@ -758,11 +758,12 @@ def _actions(hass):
 
 
 async def _answer(hass, call):
-    """A call beyond the home, logged as an outside receipt: refused as at home when it names a device the recording
-    shows failing in the turn the sandbox is at (failures), else answered empty, as not simulated (no action's answer
+    """A call beyond the home, logged as an outside receipt: refused as at home when the recording shows it failing on a
+    device it names in the turn the sandbox is at (failures), else answered empty, as not simulated (no action's answer
     is recorded)."""
     sandbox, name = hass.data[SANDBOX_KEY], f"{call.domain}.{call.service}"
-    failed = [error for e in named(name, call.data, sandbox.home) if (error := sandbox.failures.get((e, sandbox.at)))]
+    failed = [errors[name] for e in named(name, call.data, sandbox.home)
+              if name in (errors := sandbox.failures.get((e, sandbox.at), {}))]
     sandbox.outside.append({"action": name, "data": plain(dict(call.data)),
                             "answer": "recorded" if failed else "not simulated"})
     if failed:
