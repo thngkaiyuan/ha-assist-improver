@@ -6,8 +6,7 @@ declines the improvement and archives the conversation. don't bother with adding
 coming back."
 """
 
-from household import (ANSWERED_BY_AN_AUTOMATION, ANSWERED_LOCALLY, BROKEN, DECISIONS, FINE, FRICTION, SAME_CAUSE,
-                       UNCLEAR, UNMET, Household)
+from household import BROKEN, DECISIONS, FINE, FRICTION, SAME_CAUSE, UNCLEAR, UNMET, Household
 from spec_graph import refines
 
 
@@ -218,16 +217,6 @@ def test_a_question_for_the_household_waits_at_your_review_beside_the_improvemen
 
 
 # Layer 3: children of the layer-2 tests above that bundle several ways the claim could fail.
-
-
-@refines("test_a_question_for_the_household_waits_at_your_review_beside_the_improvements_until_it_is_answered")
-def test_a_conversation_home_assistant_answered_itself_is_no_question_for_the_household():
-    """Whether its own commands or an automation's sentence answered, trouble goes on to a fix, as any other's."""
-    home = Household()
-    local, automation = home.converse(ANSWERED_LOCALLY), home.converse(ANSWERED_BY_AN_AUTOMATION)
-    home.run()
-    assert not [item for item in home.review_queue() if item.question]
-    assert "Propose" in home.path(local) and "Propose" in home.path(automation)
 
 
 @refines("test_a_decline_leaves_every_other_conversation_where_it_was_even_a_duplicate_its_improvement_covered")

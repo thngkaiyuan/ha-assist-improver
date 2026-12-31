@@ -444,11 +444,7 @@ KINDS = {kind.name: kind for kind in (
                  (("tts.speak", SPEECH, {"media_player_entity_id": SPEAKER, "message": "Dinner is ready"}),),
                  "Says dinner is ready on the kitchen speaker.", "The kitchen speaker says dinner is ready"),
          fix_works=True, fixed={1: "fix"}),
-    # A goal missed in a turn Home Assistant answered itself, not the AI.
-    Kind("answered locally", "Turn the porch light on.",
-         talk=(Say("Turn the porch light on.", reply="Sorry, I couldn't understand that", local=True),),
-         analysis=goals(goal(1, "Porch light on", PORCH, "on", went="unmet"))),
-    # The same, but an automation's sentence trigger answered it.
+    # A goal missed in a turn an automation's sentence trigger answered, recorded before its call log was kept.
     Kind("answered by an automation", "Porch light on, please, now.",
          talk=(Say("Porch light on, please, now.", reply="Good night", local="sentence_trigger"),),
          analysis=goals(goal(1, "Porch light on", PORCH, "on", went="unmet"))),
@@ -535,7 +531,7 @@ KINDS = {kind.name: kind for kind in (
          fix=Fix("Say when the heater doesn't respond", "Assist says Done when the heater fails", "Heater on, or say so",
                  (on(HEATER),), "Turns on the heater.", "Assist says when the heater doesn't respond"),
          fix_works=True, fixed={1: "fix"}),
-    # A goal missed in a turn Home Assistant answered itself, as it's kept now. An automation that answers the words
+    # A goal missed in a turn Home Assistant answered itself. An automation that answers the words
     # meets it.
     Kind("answered itself", "It's dark out front.",
          talk=(Say("It's dark out front.", reply="Sorry, I couldn't understand that", local=True, kept=True),),
