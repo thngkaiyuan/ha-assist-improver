@@ -1164,6 +1164,10 @@ def test_the_editor_writes_plainly_or_is_told_what_to_fix():
             "changes": [{"kind": "registry", "entity_id": "script.press", "expose": True}], "test": tested("Open it")}
     shown = editor.payload(item, {"script.press": "Press garage"})
     assert shown["changes"] == ["Expose “Press garage” to Assist"] and shown["tested"][0]["result"] == "1 turn(s) instead of 3"
+    renamed = editor.payload({**item, "changes": [{"kind": "registry", "entity_id": "light.main", "name": "Main lights"}]},
+                             {"light.main": "Kitchen lights"})
+    assert renamed["changes"] == ["Rename “Kitchen lights” to “Main lights”"]  # The new name is what they'll say.
+    assert "renames something, say its new name" in editor.INSTRUCTIONS
 
 
 @pytest.mark.asyncio
@@ -1372,7 +1376,7 @@ def test_a_change_to_a_device_or_a_room_is_named_as_home_assistant_names_it_and_
     text = lambda change: panel._change_text(change, "Assist", hass)  # noqa: E731
     assert text(moved) == "Move “Front light” to “Study”"
     dr.async_get(hass).async_update_device(home.device, name_by_user="Hall lamp")
-    assert text({**moved, "name_by_user": "Den lamp"}) == "Rename “Hall lamp” “Den lamp”; Move “Hall lamp” to “Study”"
+    assert text({**moved, "name_by_user": "Den lamp"}) == "Rename “Hall lamp” to “Den lamp”; Move “Hall lamp” to “Study”"
     assert text({**moved, "area_id": None}) == "Move “Hall lamp” to no area"
     entity = {"kind": "registry", "entity_id": "light.front", "area_id": home.study}
     assert text(entity) == "Move light.front to “Study”"  # The editor names it (entity_names).

@@ -421,7 +421,7 @@ def _change_text(change, assistant, hass=None):
                                                         or change.get("area_id"))
         said = [f"{'Expose' if change['expose'] else 'Hide'} {target} {'to' if change['expose'] else 'from'} Assist"
                 ] if "expose" in change else []
-        said += [f"Rename {target} “{change[k]}”" for k in ("name", "name_by_user") if change.get(k)]
+        said += [f"Rename {target} to “{change[k]}”" for k in ("name", "name_by_user") if change.get(k)]
         if "aliases" in change:
             said.append(f"Give {target} the alias{'es' if len(change['aliases']) > 1 else ''} "
                         + ", ".join(f"“{a}”" for a in change["aliases"]))

@@ -1815,7 +1815,8 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     Home Assistant's own configuration; and what it did over a simulated week (P6.13), run before the write-up (a
     run's improvements' weeks side by side): how many runs and when first, each run and what it changed on demand.
     For a change to one you have, or one turned on or off, the runs the change adds and drops. A week that couldn't
-    run says so. (Kai, approving: "An automation's review says when it would run and
+    run says so. One that runs only when someone says its words shows them as they're said, and no week: nobody
+    speaks in it. (Kai, approving: "An automation's review says when it would run and
     what it would have done over a simulated week; for a change to one you have, the runs it adds and drops.")
   - **P12.2.25** A better setting for an assistant (its model, web search) is listed with the changes, named for you
     to change yourself: "Not applied or tested: change it yourself if you want it." An assistant change that also

@@ -8,6 +8,7 @@ A trigger or condition of a kind not worded here reads as Home Assistant's own Y
 
 from collections import Counter
 import json
+import re
 
 import yaml
 from homeassistant.util import dt as dt_util
@@ -82,9 +83,22 @@ def _pattern(item):
     return said[:1].upper() + said[1:]
 
 
+def _sentence(command):
+    """A sentence trigger's words as someone says them: the first of each choice, without what's optional ("(I'm|I am)
+    off to bed [now]" is "I'm off to bed")."""
+    while (said := re.sub(r"\[[^][()]*\]|\(([^][()|]*)[^][()]*\)", r"\1", command)) != command:  # The innermost first.
+        command = said
+    return " ".join(command.split())
+
+
+def _kind(item):
+    """A trigger's kind."""
+    return item.get("trigger") or item.get("platform")
+
+
 def trigger(hass, item):
     """One trigger in words."""
-    kind = item.get("trigger") or item.get("platform")
+    kind = _kind(item)
     who = _names(hass, item["entity_id"]) if item.get("entity_id") else None
     lasting = f" for {_period(item['for'])}" if item.get("for") else ""
     if kind == "time":
@@ -113,7 +127,7 @@ def trigger(hass, item):
         return f"When {who} {'enters' if item.get('event') == 'enter' else 'leaves'} {_names(hass, item['zone'])}"
     if kind == "conversation":
         commands = item["command"] if isinstance(item["command"], list) else [item["command"]]
-        return "When someone says " + " or ".join(f"“{c}”" for c in commands)
+        return "When someone says " + " or ".join(f"“{_sentence(c)}”" for c in commands)
     return f"When {_yaml({'trigger': kind, **{k: v for k, v in item.items() if k not in ('trigger', 'platform')}})}"
 
 
@@ -147,17 +161,21 @@ def condition(hass, item):
     return _yaml(item)
 
 
-def words(hass, config):
-    """{when: its triggers in words, if: its conditions (None without)} of an automation's configuration, read in its
-    schema's normal form (the plural keys, each trigger's own key); as written when Home Assistant's schema refuses
-    it."""
+def _parts(config):
+    """(its triggers, its conditions) of an automation's configuration, read in its schema's normal form (the plural
+    keys, each trigger's own key); as written when Home Assistant's schema refuses it."""
     try:
         config = automation_schema()({k: v for k, v in config.items() if k != "id"})
     except Exception:  # noqa: BLE001 - a configuration HA refuses never applies; it's described as written.
         pass
     triggers = config.get("triggers", config.get("trigger")) or []
     conditions = config.get("conditions", config.get("condition")) or []
-    triggers, conditions = (v if isinstance(v, list) else [v] for v in (triggers, conditions))
+    return tuple(v if isinstance(v, list) else [v] for v in (triggers, conditions))
+
+
+def words(hass, config):
+    """{when: its triggers in words, if: its conditions (None without)} of an automation's configuration."""
+    triggers, conditions = _parts(config)
     said = [trigger(hass, t) for t in triggers if isinstance(t, dict)]  # Any of them: "At 23:00 or when …".
     return {"when": " or ".join([*said[:1], *(t[:1].lower() + t[1:] for t in said[1:])]),
             "if": "If " + " and ".join(condition(hass, c) for c in conditions if isinstance(c, dict))
@@ -239,10 +257,17 @@ def _known(hass, automation_id):
                                     for s in hass.states.async_all("automation"))
 
 
+def _only_said(config):
+    """Whether an automation runs only when someone says its words: nobody speaks in its simulated week, so the week
+    tells nothing of it."""
+    triggers, _ = _parts(config)
+    return bool(triggers) and all(isinstance(t, dict) and _kind(t) == "conversation" for t in triggers)
+
+
 def reviewed(hass, item):
     """Each automation an improvement changes, as its review shows it: {name, change (new, edited, on or off), when,
-    if, and its week (week) once it ran, or failed: true when it couldn't}. Before its week ran (or for one that
-    couldn't start), from its changes as proposed."""
+    if, and its week (week) once it ran, or failed: true when it couldn't; neither for one that runs only when someone
+    says its words}. Before its week ran (or for one that couldn't start), from its changes as proposed."""
     found = item.get("week") or {}
     automations = found.get("automations") or [
         {"id": c.get("id"), **({"on": c["on"]} if "on" in c else {"config": c.get("config") or {}})}
@@ -254,10 +279,12 @@ def reviewed(hass, item):
         change = ("on" if automation["on"] else "off") if "on" in automation else "new" if new else "edited"
         shown = {"name": config.get("alias") or str(automation["id"]), "change": change,
                  **(words(hass, config) if config else {"when": "", "if": None})}
+        out.append(shown)
+        if _only_said(config):
+            continue
         if found.get("failed"):
             shown["failed"] = True
         elif week_ := automation.get("week"):
             shown["week"] = {**week_, "runs": [{**r, "changed": "; ".join(_changed(hass, c) for c in r["changed"])
                                                 or "nothing changed"} for r in week_["runs"]]}
-        out.append(shown)
     return out
