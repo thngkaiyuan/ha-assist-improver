@@ -14,7 +14,7 @@ from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.chat_session import async_get_chat_session
 
-from recordings import TARGET, at_home, before, bind_agent, heard, kept_home, moves, recorded_today
+from recordings import PROFILE, TARGET, at_home, before, bind_agent, heard, kept_home, moves, recorded_today
 from test_simulate import LATE, hass, recording, run, setup  # noqa: F401 - hass is a fixture.
 from test_worker import provider_process, real_worker  # noqa: F401 - fixtures.
 from voice_home import AI
@@ -377,15 +377,16 @@ async def test_a_test_starts_no_later_than_the_first_turn_home_assistant_answere
 async def test_a_worker_says_each_turn_where_the_recording_says_it_was_said(
         hass, provider_process, monkeypatch):  # noqa: F811
     """Through the replay worker's process: the AI's turn; one a sentence's automation of the home answers, which knows
-    the device and the satellite that heard it; one no voice assistant heard, which goes to its AI, whatever an
-    automation listens for; and one the home taught Home Assistant's own commands in a file. The voice assistant is gone
-    since: it answers as it was recorded."""
+    the device and the satellite that heard it; one no voice assistant heard, which goes to its AI, in the language it
+    was asked in, whatever an automation listens for; and one the home taught Home Assistant's own commands in a file.
+    The voice assistant is gone since: it answers as it was recorded."""
     record = heard(recording(), prefer_local_intents=True)
     for turn in record["turns"]:
         turn["heard_by"]["satellite_id"] = SATELLITE
         turn["prepared"]["extra_system_prompt"] = "The speaker asked first."
     del record["turns"][2]["pipeline"], record["turns"][2]["heard_by"]
-    agent, client = await bind_agent(hass, record)
+    record["turns"][2]["prepared"]["context"].update(language="de", device_id=None)  # An action's.
+    agent, client = await bind_agent(hass, record, {**PROFILE, "prompt": "Asked in {{ llm_context.language }}."})
     at_home(monkeypatch, record, automations=[{
         "id": "said", "alias": "Said", "triggers": [{"trigger": "conversation", "command": [
             "use the press script", "turn it back on"]}],
@@ -404,7 +405,8 @@ async def test_a_worker_says_each_turn_where_the_recording_says_it_was_said(
     assert [(t["content"][-1]["agent_id"], t["content"][-1]["content"]) for t in found] == [
         (ai, "Hello."), ("sentence_trigger", f"fixture-phone, {SATELLITE}"), (ai, "It's on."),
         (conversation.HOME_ASSISTANT_AGENT, "Turned off the switch")]
-    assert ["The speaker asked first." in json.dumps(r["system"]) for r in client.requests] == [True, True]
+    assert [["The speaker asked first." in told, f"Asked in {language}." in told] for language, told in zip(
+        ("en", "de"), (json.dumps(r["system"]) for r in client.requests), strict=True)] == [[True, True]] * 2
 
 
 def test_a_kept_baseline_is_made_again_when_what_home_assistant_answers_by_changes():

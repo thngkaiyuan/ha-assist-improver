@@ -270,7 +270,8 @@ async def test_conversations_at_the_same_time_keep_their_own(home):
 @pytest.mark.asyncio
 async def test_a_call_of_the_homes_own_is_never_taken_for_a_turns(home):
     """What the home does by itself, under contexts of its own, isn't what a turn asked for: a call a lamp makes
-    while it's turned on, and one made when a timer the turn set runs out, during a later turn or after it."""
+    while it's turned on, one made when a timer the turn set runs out, during a later turn or after it, and an
+    automation's that runs as the AI wakes to answer."""
     hass, rang = home.hass, asyncio.Event()
 
     async def noted(call):
@@ -290,11 +291,14 @@ async def test_a_call_of_the_homes_own_is_never_taken_for_a_turns(home):
     hass.bus.async_listen(EVENT_CALL_SERVICE, callback(
         lambda event: heard.append(event) if event.data["service"] == "note" else None))
     home.lamps["Desk lamp"].before = notes
-    await home.said("set a timer for 1 second", at="Study")
-    await home.said("turn on the desk lamp", at="Study")
+    await home.has("automation", [{"alias": "Thinking", "triggers": [
+        {"trigger": "state", "entity_id": home.ai.entity_id}], "actions": [{"action": "fixture.note"}]}])
+    for words in ("set a timer for 1 second", "turn on the desk lamp", "tell me a joke"):
+        await home.said(words, at="Study")
     await asyncio.wait_for(rang.wait(), 10)
-    timed, lit = await home.turns()
-    assert len(heard) == 2 and timed["actions"] == [] and log(lit) == turning("on", "light.desk_lamp")
+    timed, lit, told = await home.turns()
+    assert len(heard) == 3 and log(lit) == turning("on", "light.desk_lamp")
+    assert [timed["actions"], told["actions"]] == [[], []]
 
 
 @pytest.mark.asyncio

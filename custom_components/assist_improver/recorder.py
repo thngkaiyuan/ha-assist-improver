@@ -50,8 +50,8 @@ SCENE_RELOADED = "scene_reloaded"  # homeassistant.components.scene's EVENT_SCEN
 # The action call whose handler is running, where Actions heard it: (the actions it went in, its index, its context's
 # ID, the task it was called in, the call it's under, last: [the index of the last call made in that task]).
 _CALLING: ContextVar[tuple | None] = ContextVar(f"{DOMAIN}_calling", default=None)
-# The turn being answered, in its own tasks: [recording ID, its actions], emptied once its request is known or it's
-# answered, for whatever it set off to run later (Actions.asked).
+# The turn being answered, in its own tasks: [recording ID, its actions], emptied once it's answered, for whatever it
+# set off to run later (Actions.asked).
 _ASKED: ContextVar[list | None] = ContextVar(f"{DOMAIN}_asked", default=None)
 # The context ID of the conversation.process action running, which says its turn.
 _SAID: ContextVar[str | None] = ContextVar(f"{DOMAIN}_said", default=None)
@@ -67,10 +67,11 @@ class Actions:
     the call, not inside it (an integration's own action calling another). Each keeps the error it ended in itself,
     its words and type (error, error_type), by how the task it was made in ends (_mark).
 
-    A request is what its AI was given it as (watch). Until that's known, and where Home Assistant answers itself, it's
-    the context a call is made under in the turn's own tasks (asked), before its answer and inside none of its calls:
-    one with no parent (the request's own for a built-in command; a sentence-triggered automation's run, each
-    automation's its own), or the conversation.process action's that said it."""
+    A request is what its AI was given it as (watch), and whatever answers, each context a call is made under in the
+    turn's own tasks (asked), before its answer and inside none of its calls: one with no parent (the request's own; a
+    sentence-triggered automation's run, each automation's its own; a call's whose tool passes no context on), or the
+    conversation.process action's that said it. One with a parent is something else's: what the home does as its AI
+    wakes."""
 
     def __init__(self):
         self.chains = {}  # Context ID -> (recording ID, the actions of the turn whose request's chain it's in).
@@ -85,8 +86,8 @@ class Actions:
         _ASKED.set([key, actions])
 
     def settled(self, key):
-        """That turn's request is known, or it's answered: no other call is its request. Only its own: another
-        conversation's words may come in its tasks (an announcement its automation makes)."""
+        """That turn is answered: no later call is its request. Only its own: another conversation's words may come in
+        its tasks (an announcement its automation makes)."""
         if (asked := _ASKED.get()) and asked[0] == key:
             asked.clear()
 
@@ -555,7 +556,6 @@ class Recorder:
                 session["turns"][-1]["prepared"] = metadata
                 if request := (metadata["context"].get("context") or {}).get("id"):  # Its calls are kept with it.
                     self.actions.watch(key, request, session["turns"][-1]["actions"])
-                    self.actions.settled(key)
         if (kind == "content_added" and content.get("role") == "assistant" and content.get("content")
                 and not content.get("tool_calls")):  # A turn's answer.
             if session["turns"]:

@@ -397,12 +397,12 @@ async def test_a_replay_goes_as_it_went_though_assist_does_it_by_an_intent_that_
 
 @pytest.fixture
 def logged(monkeypatch):
-    """Each replayed turn's changes, as its sandbox logs them: as the recorder keeps the home's."""
+    """Each replayed turn's changes and calls, as its sandbox logs them: as the recorder keeps the home's."""
     found, ran = [], SandboxHome.turn
 
     async def turn(self, *args, **kwargs):
         result = await ran(self, *args, **kwargs)
-        found.append(deepcopy(result["changes"]))
+        found.append(deepcopy((result["changes"], result["actions"])))
         return result
     monkeypatch.setattr(SandboxHome, "turn", turn)
     return found
@@ -411,11 +411,11 @@ def logged(monkeypatch):
 def as_recorded(record, steps, logged):
     """A replay's turns as the recorder would have kept them, had they been the conversation."""
     went = deepcopy({**record, "turns": record["turns"][:len(steps)]})
-    went["state_changes"] = [c for changes in logged for c in changes]
+    went["state_changes"] = [c for changes, _ in logged for c in changes]
     went["chat_log"]["content"] = [went["chat_log"]["content"][0], *(
         m for turn, step in zip(went["turns"], steps) for m in (turn["user"], *step["output"]))]
-    for turn, step, later in zip(went["turns"], steps, [*went["turns"][1:], None]):
-        turn["actions"] = step["actions"]
+    for turn, step, (_, actions), later in zip(went["turns"], steps, logged, [*went["turns"][1:], None]):
+        turn["actions"] = actions
         for entity_id, state in (later or {"source": {"states": {}}})["source"]["states"].items():
             now = step["home"].get(entity_id) or {"attributes": {}, "removed": []}
             state.update(state=now.get("state", state["state"]), attributes={k: v for k, v in {
@@ -505,7 +505,7 @@ async def test_a_conversation_and_its_replay_with_the_same_events_tell_the_same_
 async def test_a_conversation_replays_as_it_went_whichever_way_assist_did_it(hass, monkeypatch, effect_guards, logged):
     """Assist adds to a list and sets a temperature by intents that pass no context on, then by a script, in the
     conversation and in its replay alike: the replay goes as it went (DETAILS P6.6.1), and the judge reads the same of
-    both. One that also turns the heating off doesn't."""
+    both. One that also turns the heating off doesn't. The call an intent makes so is its turn's (P8.2.10)."""
     record = conversation(timedelta(minutes=20), timedelta(minutes=40))
     device(record, "todo.shopping", "0", supported_features=1)
     device(record, "climate.study", "heat", hvac_modes=["off", "heat"], min_temp=7, max_temp=35, temperature=18,
@@ -527,6 +527,7 @@ async def test_a_conversation_replays_as_it_went_whichever_way_assist_did_it(has
     assert [c["by"] for e in ("todo.shopping", "climate.study") for c in view.changes[e]] == [BY_ASSISTANT] * 4
     found, _ = await replayed(hass, monkeypatch, went, deepcopy(says), through=2, scripts=scripts)
     assert found["status"] == "reproduced", found["steps"]
+    assert [a["action"] for a in found["steps"][0]["actions"]] == ["climate.set_temperature"]
     for number, step in enumerate(found["steps"], 1):
         did = simulate._recorded_turn(view, number)[-1]["home_did"]["changed"]
         assert did == simulate._replayed_turn(step, turns)[-1]["home_did"]["changed"] and len(did) >= 2

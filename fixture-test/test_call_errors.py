@@ -7,6 +7,8 @@ import gc
 import math
 
 import pytest
+from homeassistant.components.climate import (DATA_COMPONENT as THERMOSTATS, ClimateEntity, ClimateEntityFeature,
+                                               HVACMode)
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.humidifier import DATA_COMPONENT, HumidifierEntity
 from homeassistant.components.vacuum import DATA_COMPONENT as VACUUMS, StateVacuumEntity, VacuumEntityFeature
@@ -16,6 +18,7 @@ from homeassistant.helpers import entity_registry as er
 
 from recordings import bind_agent, before, prepared_recording, replay
 from voice_home import home  # noqa: F401 - home is a fixture.
+from custom_components.assist_improver.digest import requests_of
 
 ASKED = "tell me a joke"  # Nothing Home Assistant answers itself: the AI's.
 DESK, HALL, PORCH = (("intent__HassTurnOn", {"name": f"{room} lamp"}) for room in ("Desk", "Hall", "Porch"))
@@ -126,6 +129,26 @@ async def test_a_tool_that_makes_its_calls_itself_gives_the_one_that_failed_its_
     assert [(a["action"], a.get("error"), a.get("error_type")) for a in turn["actions"]] == [
         ("humidifier.turn_on", None, None),
         ("humidifier.set_humidity", "Not that humid", "ServiceValidationError")]
+
+
+@pytest.mark.asyncio
+async def test_a_call_a_tool_passes_no_context_on_to_is_its_turns_with_its_error(home):
+    """Home Assistant's tool that sets a temperature: the call has a context of its own, which is the turn's too."""
+    class Hall(ClimateEntity):
+        _attr_name, _attr_should_poll, _attr_temperature_unit = "Hallway", False, "°C"
+        _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
+        _attr_hvac_mode, _attr_hvac_modes = HVACMode.HEAT, [HVACMode.HEAT]
+
+        async def async_set_temperature(self, **kwargs):
+            raise HomeAssistantError("It didn't answer")
+    await home.has("climate", [])
+    await home.hass.data[THERMOSTATS].async_add_entities([Hall()])
+    async_expose_entity(home.hass, "conversation", "climate.hallway", True)
+    turn = await answered(home, ("climate__HassClimateSetTemperature", {"name": "Hallway", "temperature": 21}), DESK)
+    assert [(a["action"], a["error"]) for a in turn["actions"] if "error" in a] == [
+        ("climate.set_temperature", "It didn't answer")]
+    given, own = turn["prepared"]["context"]["context"]["id"], turn["actions"][0]["context"]["id"]
+    assert requests_of(turn).keys() == {given, own} and given != own
 
 
 @pytest.mark.asyncio

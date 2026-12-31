@@ -1030,14 +1030,15 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     error too, beside the call inside it; a script has only one of its own (a template's), not its failing step's. An
     error raised before announcing any call (an unknown action, data its schema refused, a name that matches nothing)
     goes on none, and nothing says it failed: a sentence's automation whose first step is such an action reads as one
-    that ran by itself. Where no AI was given the request, it's the context the turn's first call was made under,
-    before its answer: a sentence's automations each have their own. A turn that called nothing has none. Not kept: the
-    error of a call made in the task its turn is answered in (a built-in command's that sets a temperature), which may
-    end in one for reasons of its own (the provider dropped, speech failed); of one made without waiting for it
-    (turn_on, by Home Assistant's humidifier tool); and of one whose caller deals with it (Home Assistant's call_action
-    tool, which only tells the AI). Nor is one of a sentence's automations that first calls anything after another's
-    answer. A call an action makes in the task handling it (an integration's own action calling another) is kept beside
-    that call, not inside it. (Kai, 2026-11-05)
+    that ran by itself. Whoever answers, a context the turn's own calls are made under before its answer is its
+    request too: each of a sentence's automations has its own, and so has a call whose tool passes none on (Home
+    Assistant's that sets a temperature). A turn that called nothing has none. Not kept: the error of a call made in the
+    task its turn is answered in (a built-in command's that sets a temperature), which may end in one for reasons of its
+    own (the provider dropped, speech failed); of one made without waiting for it (turn_on, by Home Assistant's
+    humidifier tool); and of one whose caller deals with it (Home Assistant's call_action tool, which only tells the
+    AI). Nor is one of a sentence's automations that first calls anything after another's answer. A call an action makes
+    in the task handling it (an integration's own action calling another) is kept beside that call, not inside it.
+    (Kai, 2026-11-05)
 - **P8.3** Gaps are explicit.
   - **P8.3.1** A recording that started mid-conversation says so. (fixture-test/SPEC.md)
   - **P8.3.2** A reply that relied on the provider's own history, which Home Assistant doesn't record, is marked for

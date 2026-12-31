@@ -128,11 +128,11 @@ async def advance(hass, at):
 @asynccontextmanager
 async def _answered(hass, conversation_id, agent_id, actions, cap):
     """In a sandbox's loop, while a turn is answered: what it adds to the conversation's chat log after the person's
-    words. Its waits pass at once (clock.Window), never past cap, while they're Home Assistant's: until its AI
-    (agent_id) is asked, if ever, each call a sentence's automation makes, in a context of its own, going in the turn's
-    call log (actions); then from each of the AI's messages with tool calls Home Assistant runs (its stream has ended)
-    until the last of their results (the next model call starts there). A turn that still waits once nothing more can
-    happen before cap gets GAP_SECONDS real seconds, then it's one that wasn't finished."""
+    words, a call it makes in a context of its own going in its call log (actions) too. Its waits pass at once
+    (clock.Window), never past cap, while they're Home Assistant's: until its AI (agent_id) is asked, if ever; then from
+    each of the AI's messages with tool calls Home Assistant runs (its stream has ended) until the last of their results
+    (the next model call starts there). A turn that still waits once nothing more can happen before cap gets GAP_SECONDS
+    real seconds, then it's one that wasn't finished."""
     subscribe, events = resolve("chat_log_subscribe"), resolve("chat_log_events")
     loop, log, added, running = hass.loop, hass.data[SANDBOX_KEY].actions, [], set()  # running: the tool calls.
 
@@ -143,7 +143,6 @@ async def _answered(hass, conversation_id, agent_id, actions, cap):
 
     @callback
     def ai_asked(_):  # Its entity's state says when.
-        log.settled(None)
         loop.window = None
 
     def heard(chat, kind, data):
@@ -883,7 +882,7 @@ async def run_turn(hass, text, conversation_id, context, language, agent_id, dev
     from homeassistant.core import Context
     from homeassistant.helpers import chat_session
     sandbox = hass.data[SANDBOX_KEY]
-    marks, ai_asked, request = {k: len(getattr(sandbox, k)) for k in MARKED}, sandbox.asked, Context(**context)
+    marks, request = {k: len(getattr(sandbox, k)) for k in MARKED}, Context(**context)
     came = {"at": dt_util.utcnow().isoformat()}
     sandbox.actions.watch(None, request.id, actions := [])  # As a recording keeps them (DETAILS P8.2.10).
     with chat_session.async_get_chat_session(  # Its owner: whoever says the turn (async_converse).
@@ -892,13 +891,13 @@ async def run_turn(hass, text, conversation_id, context, language, agent_id, dev
         said = {"conversation_id": session.conversation_id, "context": request, "device_id": device_id,
                 "satellite_id": satellite_id}
         async with _answered(hass, session.conversation_id, agent_id, actions, _epoch(until)) as added:
-            if voice and not ai_asked:
+            if voice and not sandbox.asked:
                 reply = await _heard(hass, text, {**voice, "conversation_engine": agent_id}, added, **said,
                                      conversation_extra_system_prompt=extra_system_prompt)
             else:
                 result = await conversation.async_converse(hass, text, language=language, agent_id=agent_id, **said,
                                                            extra_system_prompt=extra_system_prompt)
-                reply, sandbox.asked = result.response.as_dict(), ai_asked and result.continue_conversation
+                reply, sandbox.asked = result.response.as_dict(), result.continue_conversation
     found = await snapshot(hass, watch, until)
     sandbox.requests = requests_of({"source": came, "prepared": {"context": {"context": request.as_dict()}},
                                     "actions": actions}) | sandbox.requests  # As requests() takes a recording's.
