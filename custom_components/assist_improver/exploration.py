@@ -181,9 +181,9 @@ class SessionView:
         return sorted({n for n in names if n})
 
     def conversation(self):
-        """What the user and the assistant said in each turn, and each of Assist's tool calls with Home Assistant's
-        result, clipped (read_turn has them at length, with the turn's state changes)."""
-        return [{"turn": t["turn"], "at": t["at"], "user_says": t["user_says"],
+        """What the user and the assistant said in each turn, who answered it, and each of Assist's tool calls with Home
+        Assistant's result, clipped (read_turn has them at length, with the turn's state changes)."""
+        return [{"turn": t["turn"], "at": t["at"], "user_says": t["user_says"], "answered_by": t["answered_by"],
                  "assistant_says": " ".join(s["assistant_says"] for s in t["assistant"] if s.get("assistant_says")),
                  **({"assist_called": [{"call": c["tool"], "args": c["args"], "result": _clip(_text(c["result"]), 200)}
                                        for c in calls]} if (calls := self.calls.get(t["turn"])) else {})}
