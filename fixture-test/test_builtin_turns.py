@@ -323,6 +323,22 @@ async def test_todays_setup_has_what_the_home_taught_home_assistants_own_command
 
 
 @pytest.mark.asyncio
+async def test_a_part_of_configuration_yaml_home_assistant_would_refuse_now_is_as_if_it_werent_there(home):
+    """Broken since Home Assistant last started, which goes on with what it read then: each part a sandbox sets up, by
+    its integration's own schema, and the others stand."""
+    await home.has("intent_script", {})
+    await home.has("input_boolean", {"guests": None})
+    good = {"conversation": {"intents": {"Quiet": ["hush now"]}}, "input_boolean": {"guests": {"name": "Guests"}},
+            "intent_script": {"Quiet": {"speech": {"text": "Hushed."}}}}
+    broken = {"conversation": {"intents": 5}, "input_boolean": {"guests": "yes"}, "intent_script": {"Quiet": 5}}
+    for parts in (good, *(good | {k: v} for k, v in broken.items()), broken):
+        (Path(home.hass.config.config_dir) / "configuration.yaml").write_text(json.dumps(parts))
+        helpers = (await replay.setup_now(home.hass))["helpers"]
+        assert {k: helpers[k]["yaml"] for k in good} == {
+            k: {k: v} if parts[k] is good[k] else None for k, v in good.items()}
+
+
+@pytest.mark.asyncio
 async def test_todays_setup_has_who_answers_each_voice_assistant_and_in_what_language(home):
     """One that hears any language does so in its speech's, by Home Assistant's own rule: with none set for hearing, the
     one it speaks, else the voice assistant's."""

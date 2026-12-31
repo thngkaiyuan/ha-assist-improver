@@ -1689,8 +1689,9 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   startup, with no device integrations and no web server. It sets up Home Assistant's core (Assist, scripts,
   automations, scenes, the sun), its Shopping List with its items where the home has it, the entity domains Home
   Assistant sets up in any home, the home's storage and YAML helpers, its own sentences and intents (its custom sentence
-  files, and `conversation:` and `intent_script:` in its configuration.yaml), and the stand-ins (P11.4), with what they
-  depend on (their manifests' dependencies, as Home Assistant sets them up); never discovery, the cloud, the network,
+  files, and `conversation:` and `intent_script:` in its configuration.yaml; a part of that file Home Assistant would
+  refuse now is left out), and the stand-ins (P11.4), with what they depend on (their manifests' dependencies, as Home
+  Assistant sets them up); never discovery, the cloud, the network,
   the recorder or the Supervisor's, even when something depends on them: what the sandbox sets up is refused before its
   setup runs, and what came in on its own (a platform an entry forwards to, an integration's own setup or a task it
   started) when that setup ends and when seeding or the assistant's loading settles. The real instance stays the one
