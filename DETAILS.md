@@ -513,8 +513,9 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     Home Assistant itself answers, a turn's tool calls run and its result settles, the clock moves straight on to each
     next timer, never past the next recorded turn's time (after the last turn, the conversation's end). A turn still
     waiting then gets half a minute more, then it's one that wasn't finished (P6.6.5). Otherwise a replay runs at real
-    speed. Code's checks: P6.9.2. (Kai, 2026-10-23: "it's reproducing the actual behavior as a simulation should"; Kai,
-    2026-11-05: "time travel")
+    speed. So a test doesn't show how long the person waits: Home Assistant answers for a sentence's automation only
+    once its actions have run, waits included, which the roles are told. Code's checks: P6.9.2. (Kai, 2026-10-23: "it's
+    reproducing the actual behavior as a simulation should"; Kai, 2026-11-05: "time travel")
   - **P6.2.10 No hindsight.** Later corrections, and outcomes reported afterwards, never enter the replayed
     assistant's starting context. (PRODUCT-SPEC.md, 2026-10-21; MILESTONE-2.md)
   - **P6.2.11** A replay keeps its own replies and the provider's own history between the recorded user turns,
