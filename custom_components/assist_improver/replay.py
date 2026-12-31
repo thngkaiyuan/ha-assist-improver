@@ -15,6 +15,7 @@ from contextlib import suppress
 from copy import deepcopy
 from pathlib import Path
 
+from homeassistant.components.assist_pipeline import async_get_pipelines
 from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, llm
@@ -134,10 +135,9 @@ class SandboxHome:
         return (await self.sandbox.call("assistant", **found))["agent"]
 
     async def turn(self, turn, agent_id, conversation_id):
-        """One recorded turn said in the sandbox (sandbox.run_turn) as it was asked (cases.asked), by the conversation's
-        user (Home Assistant lets no other go on with it), its clock never past the next recorded moment (horizon). To
-        the voice assistant it was recorded running through (voice_now), its AI the one loaded here (agent_id:
-        load_assistant's); to that one itself where none was."""
+        """One recorded turn, said in the sandbox (sandbox.run_turn) as it was asked (cases.asked): to the voice
+        assistant it ran through (voice_now), its AI the one loaded here (agent_id), by the conversation's user (Home
+        Assistant lets no other go on with it), its clock never past the next recorded moment (horizon)."""
         said = asked(turn)
         said["context"]["user_id"] = user_of(self.recording)
         return await self.sandbox.call(
@@ -228,14 +228,6 @@ def voice_now(today, turn):
     return ran and ((today.get("voices") or {}).get(ran["id"]) or voice_of(ran))
 
 
-def _voices(hass):
-    """The home's voice assistants (voice_of), by ID."""
-    if "assist_pipeline" not in hass.config.components:  # Loaded: importing it reads no files.
-        return {}
-    from homeassistant.components.assist_pipeline import async_get_pipelines
-    return {p.id: voice_of(p.to_json()) for p in async_get_pipelines(hass)}
-
-
 def _sentences(folder):
     """The home's custom sentence files, as they are, by path: what's wrong with one Home Assistant says, in a sandbox
     as at home."""
@@ -270,8 +262,9 @@ async def setup_now(hass):
                 for domain, found in hass.services.async_services().items()}
     return {"home": await hass.async_add_executor_job(_home, read), "tools": tools, "timers": timers,
             "entries": plain(entries), "helpers": await _helpers(hass, read), "services": services,
-            "voices": _voices(hass), "sentences": await hass.async_add_executor_job(
-                _sentences, Path(hass.config.path("custom_sentences")))}
+            "sentences": await hass.async_add_executor_job(_sentences, Path(hass.config.path("custom_sentences"))),
+            "voices": {p.id: voice_of(p.to_json()) for p in async_get_pipelines(hass)}
+            if "assist_pipeline" in hass.config.components else {}}
 
 
 def _home(read):

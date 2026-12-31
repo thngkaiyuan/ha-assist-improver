@@ -155,8 +155,6 @@ def ear(sandbox):
             return True
 
         async def async_process_audio_stream(self, metadata, stream):
-            async for _ in stream:
-                pass
             return stt.SpeechResult(sandbox.words, stt.SpeechResultState.SUCCESS)
 
         def _async_write_ha_state(self):  # Where Home Assistant has an integration say what it writes.
