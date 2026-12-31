@@ -913,12 +913,11 @@ async def test(hass, entry, runtime, rid, goals, hypothesis):
         setup, tested, provider = setup_for(hypothesis, recording, today, hass)
     except CaseError as err:
         raise Untestable(str(err)) from err
-    # The test branches from the baseline where the change has to make the difference, or at the last turn before that
-    # began with nothing underway (DETAILS P6.2).
+    # The test branches from the baseline where the change has to make the difference, or at the first turn before that
+    # Home Assistant answered itself (P6.2.15.2), or the last before either that began with nothing underway (P6.2).
     branch = measures.branch(goals, b, base["home"], aside, {
         k: [a["turn"] for a in v["answers"] if a["shows"]] for k, v in heard_before.items()})
-    if any(not is_ai(s["answered_by"]) for s in without["steps"] if s["turn"] < branch):
-        branch = 1  # Home Assistant answered one itself: what "it" means to its commands isn't in the chat log.
+    branch = next((s["turn"] for s in without["steps"] if s["turn"] < branch and not is_ai(s["answered_by"])), branch)
     while branch > 1 and underway(session.log, turns[branch - 1]["source"]):
         branch -= 1
     with_change = await _settled(hass, replays, after_plan(before, setup, goals, aside, model, branch), recording,

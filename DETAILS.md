@@ -537,8 +537,9 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     Assistant where it has none.
     - **P6.2.15.1** After an AI's reply that asks something, the next turn goes to the AI, as at home, across a test's
       branch too (P6.2).
-    - **P6.2.15.2** A test whose turns before the branch include an answer of Home Assistant's own starts at the first
-      turn instead: what "it" is to its commands isn't in the history a branch is given.
+    - **P6.2.15.2** A test whose turns before the branch include any Home Assistant answered itself starts at the first
+      of those instead, or earlier where something was underway then (P6.2): what "it" is to its commands isn't in the
+      history a branch is given.
   - **P6.2.17** A condensed recording is never replayed or used to seed a sandbox. (fixture-test/SPEC.md, 2026-10-25)
   - **P6.2.18** A replay is never recorded as a household conversation, and never sets the improver off.
     (HANDOFF.md; FEASIBILITY.md)

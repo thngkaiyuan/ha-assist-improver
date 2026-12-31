@@ -345,12 +345,17 @@ async def test_an_alias_lets_home_assistant_answer_where_it_tries_first_unless_t
 
 
 @pytest.mark.asyncio
-async def test_a_test_starts_over_where_home_assistant_answered_a_turn_before_its_branch(
-        hass, monkeypatch, effect_guards):  # noqa: F811
-    """Today the voice assistant tries Home Assistant's own commands first, so one answers turn 1, as the AI did in the
-    conversation. What "it" is to those isn't in the history a branch is given: the test starts at turn 1, not 3."""
+@pytest.mark.parametrize("answered, running, branch", [(1, False, 1), (2, False, 2), (2, True, 1)])
+async def test_a_test_starts_no_later_than_the_first_turn_home_assistant_answered(
+        hass, monkeypatch, effect_guards, answered, running, branch):  # noqa: F811
+    """Today the voice assistant tries Home Assistant's own commands first, so one answers a turn before the branch (3),
+    as the AI did in the conversation. What "it" is to those isn't in the history a branch is given: the test starts at
+    that turn, or before it where an automation was running as it began. The turns before it are the baseline's: the AI
+    isn't asked for them again."""
     record = heard(recording())
-    said_at(record, 1, "Turn off the fixture relay")
+    said_at(record, answered, "Turn off the fixture relay")  # At turn 2, off already.
+    record["turns"][answered - 1]["source"]["states"]["automation.a"] = {
+        "entity_id": "automation.a", "state": "on", "attributes": {"current": int(running)}}
     _, client, runtime = await setup(hass, monkeypatch, record)
     setup_now = replay.setup_now
 
@@ -358,12 +363,14 @@ async def test_a_test_starts_over_where_home_assistant_answered_a_turn_before_it
         found = await setup_now(hass)
         return {**found, "voices": {"voice": {**found["voices"]["voice"], "prefer_local_intents": True}}}
     monkeypatch.setattr(replay, "setup_now", today)
-    went = before(record)[2:]
-    client.blocks = went + went
+    says = {turn: [] if turn == answered else blocks for turn, blocks in zip((1, 2, 3, 4), (
+        before(record)[:2], before(record)[2:3], before(record)[3:5], before(record)[5:]))}
+    client.blocks = [b for start in (1, branch) for turn in says if turn >= start for b in says[turn]]
     test = await run(hass, runtime, LATE, WORKSHOP)
     without, with_change = (runtime.replays.items[test[k]["plan"]] for k in ("before", "after"))
-    assert without["steps"][0]["output"][-1]["agent_id"] == conversation.HOME_ASSISTANT_AGENT
-    assert without["steps"][0]["matched"] and with_change["plan"]["branch"] == 1 and effect_guards == []
+    step = without["steps"][answered - 1]
+    assert step["matched"] and step["output"][-1]["agent_id"] == conversation.HOME_ASSISTANT_AGENT
+    assert with_change["plan"]["branch"] == branch and not client.blocks and effect_guards == []
 
 
 @pytest.mark.asyncio
