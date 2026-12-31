@@ -1,7 +1,9 @@
 """A replayed turn is said to the household's voice assistant, whole, and Home Assistant decides who answers: a sentence
 an automation listens for, its own commands where the voice assistant tries them first, or the AI (DETAILS P6.2.15)."""
 
+import asyncio
 import json
+import time
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -16,8 +18,8 @@ from recordings import TARGET, at_home, before, bind_agent, heard, kept_home, mo
 from test_simulate import LATE, hass, recording, run, setup  # noqa: F401 - hass is a fixture.
 from test_worker import provider_process, real_worker  # noqa: F401 - fixtures.
 from voice_home import AI
-from custom_components.assist_improver import replay, simulate
-from custom_components.assist_improver.cases import recording_turns
+from custom_components.assist_improver import replay, sandbox as sandbox_module, simulate
+from custom_components.assist_improver.cases import CaseError, recording_turns
 from custom_components.assist_improver.sandbox import Sandbox, home_now, run_turn, seed
 
 DESK, HALL, SPEAKER, SATELLITE = "light.desk", "light.hall", "speaker", "assist_satellite.speaker"
@@ -43,7 +45,8 @@ def rooms():
 
 
 class Listening(AI):
-    """An AI that keeps what it was asked, and asks back when asked to."""
+    """An AI that keeps what it was asked, and does as asked: asks back, runs the night script, takes its time, or has its
+    provider time out."""
 
     def __init__(self):
         self.asked = []
@@ -51,16 +54,24 @@ class Listening(AI):
     async def _async_handle_message(self, user_input, chat_log):
         self.asked.append((user_input.text, user_input.device_id, user_input.satellite_id, user_input.language,
                            user_input.extra_system_prompt, user_input.context.user_id))
-        reply = "Which one?" if "ask me" in user_input.text else "The AI's answer."
-        chat_log.async_add_assistant_content_without_tools(
-            conversation.AssistantContent(agent_id=self.entity_id, content=reply))
-        return conversation.async_get_result_from_chat_log(user_input, chat_log)
+        if "time out" in user_input.text:
+            raise TimeoutError("The provider's own")
+        if "night script" in user_input.text:
+            self.calls = [("script__night", {})]
+            result = await super()._async_handle_message(user_input, chat_log)
+        else:
+            chat_log.async_add_assistant_content_without_tools(conversation.AssistantContent(
+                agent_id=self.entity_id, content="Which one?" if "ask me" in user_input.text else "The AI's answer."))
+            result = conversation.async_get_result_from_chat_log(user_input, chat_log)
+        if "take your time" in user_input.text:
+            await asyncio.sleep(1.5)
+        return result
 
 
-async def talk(turns, *, typed=False, voice=None, home=None, setup=None):
-    """These words said one after another in a sandbox to its voice assistant (run_turn), or typed to it, as Home
-    Assistant's own text entry says them: who answered each and what, how the lamps are after, what the AI was asked,
-    and each turn as run_turn gives it."""
+async def talk(turns, *, typed=False, voice=VOICE, home=None, setup=None, until=None):
+    """These words said one after another in a sandbox to its voice assistant (run_turn; until: when the turn after
+    came; voice None: to its AI alone), or typed to it, as Home Assistant's own text entry says them: who answered each
+    and what, how the lamps are after, what the AI was asked, and each turn as run_turn gives it."""
     seeded, ai, found = home or rooms(), Listening(), []
     sandbox = await Sandbox.start("UTC", seeded, setup)
 
@@ -69,7 +80,7 @@ async def talk(turns, *, typed=False, voice=None, home=None, setup=None):
 
     async def text(h, words, number, device=None, satellite=None, told=None):
         ran, ours = {}, assist_pipeline.async_get_pipeline(h)
-        await assist_pipeline.async_update_pipeline(h, ours, conversation_engine=ai.entity_id, **(voice or VOICE))
+        await assist_pipeline.async_update_pipeline(h, ours, conversation_engine=ai.entity_id, **voice)
         with async_get_chat_session(h, "typed", context=None) as session:
             await h.loop.settle(until=assist_pipeline.PipelineInput(
                 run=assist_pipeline.PipelineRun(
@@ -87,14 +98,15 @@ async def talk(turns, *, typed=False, voice=None, home=None, setup=None):
 
     async def said(h, words, number, device=None, satellite=None, told=None):
         turn = await run_turn(h, words, "said", {"id": f"turn-{number}", "user_id": "alex", "parent_id": None}, "en",
-                              ai.entity_id, device, satellite, told, voice or VOICE)
+                              ai.entity_id, device, satellite, told, voice, until=until)
         return {**turn, "by": turn["content"][-1]["agent_id"]}
 
     async def lamps(h):
         return h.states.get(DESK).state, h.states.get(HALL).state
     try:
         # Assist can file, as in every home the improver is in.
-        await sandbox.run(lambda h: seed(h, person=ALEX, automations=seeded["automations"], filing=True))
+        await sandbox.run(lambda h: seed(h, person=ALEX, automations=seeded["automations"],
+                                         scripts=seeded.get("scripts"), filing=True))
         await sandbox.run(add)
         for number, (words, *asked) in enumerate(turns):
             turn = await sandbox.run(text if typed else said, words, number, *asked)
@@ -144,6 +156,43 @@ async def test_a_sentences_automation_is_its_turns_doing_steps_after_a_delay_amo
     assert {c["entity_id"]: turn["caused"].get(c["new"]["context"]["id"]) for c in turn["changes"]
             if c["entity_id"].startswith("light.")} == {DESK: 0, HALL: 0}
     assert turn["usage"] == [] and effect_guards == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words", ["good night", "i am off to bed, night script please"])
+async def test_a_turn_still_waiting_when_the_next_one_came_isnt_finished(
+        hass, effect_guards, monkeypatch, words):  # noqa: F811
+    """A half-hour wait, a sentence's automation's or in a script the AI runs as a tool, isn't over by the next recorded
+    turn, 20 s later: the turn gets GAP_SECONDS real seconds more, never the half hour, then it's one that wasn't
+    finished (DETAILS P6.2.9). With no turn after, the wait passes at once."""
+    monkeypatch.setattr(sandbox_module, "GAP_SECONDS", 0.5)
+    home = rooms()
+    home |= {"at": "2026-03-01T06:00:00+00:00", "exposure": {**home["exposure"], "script.night": True}, "scripts": {
+        "night": {"alias": "Night", "sequence": GOOD_NIGHT["actions"][:3]}}}
+    [done], _, _ = await talk([(words,)], home=home)
+    assert done.lamps == ("off", "on") and [a["action"] for a in done.turn["actions"]][-1] == "light.turn_on"
+    began = time.monotonic()
+    with pytest.raises(CaseError, match="The assistant didn't finish this turn"):
+        await talk([(words,)], home=home, until="2026-03-01T06:00:20+00:00")
+    assert 0.5 <= time.monotonic() - began < 15 and effect_guards == []
+
+
+@pytest.mark.asyncio
+async def test_the_ai_takes_the_time_it_takes(hass, effect_guards, monkeypatch):  # noqa: F811
+    """A provider's own waits are real ones, and the time a turn that still waits gets (GAP_SECONDS) isn't the AI's: a
+    slow answer comes, after a tool that got some of it too. A provider that times out is its own failure, not a turn
+    that wasn't finished."""
+    monkeypatch.setattr(sandbox_module, "GAP_SECONDS", 1)
+    home = rooms()
+    home |= {"at": "2026-03-01T06:00:00+00:00", "exposure": {**home["exposure"], "script.night": True}, "scripts": {
+        "night": {"alias": "Night", "sequence": [{"delay": 0.1}]}}}
+    began = time.monotonic()
+    slow, _, _ = await talk([("take your time to think",), ("take your time, night script please",)], home=home,
+                            until=home["at"])
+    assert [t.says for t in slow] == ["The AI's answer.", "Done."] and time.monotonic() - began >= 3
+    with pytest.raises(TimeoutError, match="The provider's own"):
+        await talk([("time out",)], voice=None)
+    assert effect_guards == []
 
 
 @pytest.mark.asyncio
@@ -241,6 +290,13 @@ async def test_a_sentences_automation_a_change_adds_answers_in_the_ais_place(
         assert [(m["old"], m["new"]) for m in moves(step["changes"])] == [("on", "off"), ("off", "on")]
         assert {(c["by"], c.get("reading")) for c in step["changes"]} == {("assistant", None)}
     assert len(without["usage"]["events"]) == len(client.requests) and with_change["usage"]["events"] == []
+    # One that answers an hour later, when the next turn has come, can't be tested, and it's said at once.
+    monkeypatch.setattr(sandbox_module, "GAP_SECONDS", 0.2)
+    late = {**PRESS, "actions": [*PRESS["actions"][:2], {"delay": {"hours": 1}}, PRESS["actions"][2]]}
+    with pytest.raises(simulate.Untestable, match="The assistant didn't finish this turn") as raised:
+        await run(hass, runtime, hypothesis={"title": "Press late", "changes": [
+            {"kind": "automation", "id": "press", "config": late}]})
+    assert not raised.value.conversation
 
 
 def said_at(record, turn, words):
