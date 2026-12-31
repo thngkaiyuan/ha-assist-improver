@@ -1280,41 +1280,60 @@ def test_the_editor_is_never_told_a_turn_count_that_didnt_change():
     assert result() == "done before you had to ask again: Open both garage doors"
 
 
-@pytest.mark.parametrize("first, other", [("1:0", "1:1"), ("1:1", "1:0")], ids=["the root's own", "a part"])
-def test_a_request_done_in_part_with_the_change_never_reads_as_done_whichever_part_its_goal_names(home, first, other):
-    """Of both garage doors, neither opened without the change, and one does with it. The editor is told which, and
-    that the other isn't done; the review's chip and count don't call the goal met. Both open, it's met. One the home
-    couldn't open isn't "not done", nor said of the one that opened."""
+@pytest.mark.parametrize("named", [("Lamp", "Fan"), ("Fan", "Lamp")], ids=["lamp first", "fan first"])
+def test_a_test_names_what_it_fixed_of_devices_asked_for_at_once_whichever_the_analysis_names_first(home, named):
+    """The lamp and the fan asked on at once, the first one named the root goal. The review's row, its chip and count,
+    and the editor's result say what's newly on, not what was on already; the goal is met once neither is missed; and
+    one the home couldn't turn on says so beside the other. With nothing newly on, the goal is itself."""
     from custom_components.assist_improver import editor, panel
-    test = tested("Left door open", said=("Open both garage doors",), replies=("No.",), after=("Done.",),
-                  met_before=False, validated=True)
-    test["judged"]["1:1"] = {"summary": "Right door open", "turn": 1, "root": "1:0", "devices": ["cover.right"],
-                             "kind": "state"}
-    test["before"]["goals"]["1:1"] = "unmet"
-    item = {**proposal(home), "test": test, "cause": "C", "status": "awaiting_review", "created": "1",
-            "decisions": [], "application": None, "history": []}
+    from custom_components.assist_improver.improvements import row
+    for name in ("Lamp", "Fan", "Pump"):
+        home.hass.states.async_set(f"switch.{name.lower()}", "off", {"friendly_name": name})
 
-    def shown(**goals):
-        test["after"]["goals"].update(goals)
-        review = panel.review(item, ([], [], []), hass=home.hass)
-        return editor.payload(item)["tested"][0]["result"], review["tests"][0]["result"], review["enabled"]
-    opened, left = test["judged"][first]["summary"], test["judged"][other]["summary"]
-    assert shown(**{first: "met", other: "unmet"}) == (
-        f"part of the goal now met: {opened}; still not done: {left}", ["improved"], 0)
-    assert shown(**{first: "met", other: "met"}) == ("goal now met (it went unmet before)", ["goal now met"], 1)
-    test["judged"]["1:1"]["home_couldnt"] = "unavailable"
-    assert shown(**{"1:0": "met", "1:1": "unmet"}) == ("part of the goal now met: Left door open", ["improved"], 0)
-    assert panel.review(item, ([], [], []), hass=home.hass)["tests"][0]["summary"] == "Left door open"
+    def shown(before, after, named=named, down=None, said=("Both on",)):
+        """A test's (row in the review, its chips, the editor's result, how many new things) by what was on without the
+        change, and with it; down: what was unavailable."""
+        test = tested(said=said, replies=("Done.",) * len(said), after=("Done.",), validated=True)
+        test["judged"] = {f"1:{n}": {"summary": f"{name} on", "turn": 1, "root": "1:0", "kind": "state",
+                                     "devices": [f"switch.{name.lower()}"],
+                                     **({"home_couldnt": "unavailable"} if name == down else {})}
+                          for n, name in enumerate(named)}
+        for side, on in (("before", before), ("after", after)):
+            test[side]["goals"] = {f"1:{n}": "met" if name in on else "unmet" for n, name in enumerate(named)}
+        item = {**proposal(home), "test": test, "cause": "C", "status": "awaiting_review", "created": "1",
+                "decisions": [], "application": None, "history": []}
+        review, told = panel.review(item, ([], [], []), hass=home.hass), row(test)
+        assert told["summary"] == "; ".join(g["goal"] for g in told["goals"])
+        assert told["newly_met"] == ([told["summary"]] if review["enabled"] else [])
+        [tested_on] = review["tests"]
+        return (tested_on["summary"], tested_on["result"],
+                editor.payload(item, editor.entity_names(home.hass, item))["tested"][0]["result"], review["enabled"])
+    met = (["goal now met"], "goal now met (it went unmet before)", 1)
+    first = f"{named[0]} on"
+    assert shown({"Lamp"}, {"Lamp", "Fan"}) == ("Fan on", *met)  # The lamp was on already.
+    assert shown({named[0]}, {"Lamp", "Fan", "Pump"}, (*named, "Pump")) == (f"{named[1]} on; Pump on", *met)
+    assert shown((), {"Lamp", "Fan"}) == (first, *met)
+    assert shown((), {"Fan"}) == (
+        "Fan on", ["improved"], "part of the goal now met: Fan on; still not done: Lamp on", 0)
+    assert shown((), {"Lamp"}, down="Fan") == (
+        "Lamp on; Fan on: the home couldn't do it (Fan was unavailable)", ["improved"],
+        "part of the goal now met: Lamp on; the home couldn't do it: Fan was unavailable when asked", 0)
+    assert shown({"Lamp", "Fan"}, {"Lamp", "Fan"}, said=("Both on", "Again")) == (
+        first, ["2 \u2192 1 turns"], "1 turn(s) instead of 2", 0)
 
 
-def test_what_isnt_done_names_only_what_was_asked_for_at_once():
-    """A repair of a later turn and a step are no part of the request; an action is."""
+def test_only_what_was_asked_for_at_once_is_not_done_or_makes_a_goal_newly_met():
+    """A repair of a later turn and a step are no part of the request; an action is. The repair newly done is only part
+    of the goal, which stays named by itself."""
     from custom_components.assist_improver.improvements import row
     test = tested("Relay off", said=("Relay off, and say so", "Again"), after=("Done.",), validated=True)
     for key, turn, kind in (("1:1", 1, "action"), ("2:2", 2, "state"), ("2:3", 2, "step"), ("1:4", 1, "conduct")):
         test["judged"][key] = {"summary": key, "turn": turn, "root": "1:0", "devices": [], "kind": kind}
         test["before"]["goals"][key] = test["after"]["goals"][key] = "unmet"
     assert row(test)["unmet"] == ["1:1"]
+    test["before"]["goals"]["1:1"] = test["after"]["goals"]["1:1"] = test["after"]["goals"]["2:2"] = "met"
+    shown = row(test)
+    assert (shown["summary"], shown["newly_met"], shown["parts_met"]) == ("Relay off", [], ["2:2"])
 
 
 def test_a_change_to_a_device_or_a_room_is_named_as_home_assistant_names_it_and_by_its_id_when_its_gone(home):

@@ -368,7 +368,8 @@ def compared(after, before):
             and (before["goals"].get(r) == "met" or before["goals"].get(r) == "unmet" and r in couldnt)}
 
 
-def _newly_met(after, before):
+def newly_met(after, before):
+    """The goals met in a replay that weren't in another."""
     return {k for k, s in after["goals"].items() if s == "met" and before["goals"].get(k) != "met"}
 
 
@@ -394,7 +395,7 @@ def gains(after, before):
     because the home couldn't reach it) in fewer turns, fewer side effects left."""
     alike = compared(after, before)
     return sorted(m for m, better in (
-        ("goals met", bool(_newly_met(after, before))),
+        ("goals met", bool(newly_met(after, before))),
         ("turns per root goal", any(after["turns_per_root_goal"][r] < before["turns_per_root_goal"][r] for r in alike)),
         ("side effects left", len(after["side_effects_left"]) < len(before["side_effects_left"]))) if better)
 
@@ -418,7 +419,7 @@ def helped(before, after, judged):
     """The root goals a change helped: a goal of its tree met with it and not without, one whose turns compare
     (compared) in fewer turns, or owning a side effect that's gone. A side effect belongs to the root whose tree has a
     goal at its turn, else the latest root before."""
-    out = {judged[k]["root"] for k in _newly_met(after, before)} | {
+    out = {judged[k]["root"] for k in newly_met(after, before)} | {
         r for r in compared(after, before) if after["turns_per_root_goal"][r] < before["turns_per_root_goal"][r]}
     gone = {s["entity_id"] for s in before["side_effects_left"]} - {s["entity_id"] for s in after["side_effects_left"]}
     for entity in gone:

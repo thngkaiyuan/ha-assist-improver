@@ -1439,8 +1439,7 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     when, in every turn the root's tree took, its command failed at home (a call of the turn's call log on its device
     ended in an error, which a replay's sandbox gives again, P11.4; not Home Assistant refusing it as invalid, such as a
     value out of the device's range, which is Assist's) or its device was unavailable. That's context for an unmet goal,
-    not a state of its own: the analysis and a test's record say which, and, of a root goal, the editor's input and the
-    review.
+    not a state of its own: the analysis, a test's record, the editor's input and the review say which.
 - **P9.11 Trouble.** Trouble is any of four: extra turns, unmet goals, side effects left, and the household's feedback
   on how Assist behaved. Each kind flows through every stage, from the analysis to Your review. (Kai, 2026-10-26:
   "let's make sure it plumbs/flows its way correctly down the pipeline all the way through"; PRODUCT-SPEC.md,
@@ -1705,10 +1704,11 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   - **P12.1.5** The editor is told what each test showed, and asked to say so, e.g. "no longer changes {device} (it
     stays {state})", "no longer does what you pointed out: “{their words}”"; and what it didn't, never to be written as
     fixed: "still does what you pointed out: “{their words}”", "the home couldn't do it: {device} was unavailable when
-    asked" (or "{device} failed", P9.10.6), "still not done: {goal}", a part asked for at once with a goal too (one the
-    home couldn't do aside). A goal is now met only with no part of it missed; until then, what's newly done is "part of
-    the goal now met: {goal}". What's fixed and what's open come only from these, never from the replies.
-    (TEXT-REVIEW.md, 2026-10-25; Kai, 2026-10-29: words on judgement; the household's broadcast revision, 2026-10-30)
+    asked" (or "{device} failed", P9.10.6), "still not done: {goal}", each for a part asked for at once with a goal too.
+    A goal is now met when it or such a part newly is, and nothing of it is missed any more; until then, what's newly
+    done is "part of the goal now met: {goal}". What's fixed and what's open come only from these, never from the
+    replies. (TEXT-REVIEW.md, 2026-10-25; Kai, 2026-10-29: words on judgement; the household's broadcast revision,
+    2026-10-30)
   - **P12.1.6** The editor is told when an improvement's tests made Assist's replies longer (P6), and never calls it
     briefer. (TEXT-REVIEW.md, 2026-10-25; fixture-test/SPEC.md)
   - **P12.1.7** No model writes why an improvement is safe: code states it (P12.3). (DESIGN.md)
@@ -2872,7 +2872,9 @@ words, those words are the requirement; elsewhere the behaviour lives in its own
   - **P17.21.3** A Before & after row's result chips: "goal now met" · "{a} → {b} turns" · "improved" · "side effect
     gone" / "side effects gone" · "follows your feedback", one chip each. After them, an amber "{n} still open" chip
     (how many Still open lines close its After), bubble "Something you pointed out still happened in a reply with this
-    change.", or the set-aside bubble when none did. A goal the home couldn't do either way (P9.10.6) reads "{goal}: the
+    change.", or the set-aside bubble when none did. The row names each goal the change helped by what's newly met of
+    it: the goal itself, or else its parts asked for at once ("Fan on", where the lamp was done already); the goal where
+    nothing is. Whatever was asked for at once that the home couldn't do either way (P9.10.6) is named too: "{goal}: the
     home couldn't do it ({device} was unavailable)", or "({device} failed)" where its command failed at home.
     (TEXT-REVIEW.md, Kai approved 2026-10-25; Kai, 2026-10-26: "Approved"; Kai, 2026-10-29: words on judgement)
   - **P17.21.4** A test that made Assist wordier gets an amber "Says more" chip after its result, bubble "Assist's
