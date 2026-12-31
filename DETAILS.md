@@ -474,10 +474,12 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   - **P6.2.1 Accuracy first.** A replay is the conversation as it would happen in the household's setup today
     (P6.2.4). (Kai, 2026-10-26: "Simulation accuracy comes first."; Kai, 2026-11-05: "The concept is to replay just
     the conversation, as it would happen in the user's HA setup today.")
-  - **P6.2.2 The household's own assistant.** A replay runs on the assistant that served the conversation, with its
-    settings as they are now, on a copy, with nothing for the household to configure. Assist's ordinary settings stay
-    untouched. If the assistant is gone, the conversation can't be replayed. (Kai, 2026-10-23: "the less we ask users
-    to configure, the better"; Kai, 2026-11-05; ROADMAP.md; MILESTONE-6.md)
+  - **P6.2.2 The household's own assistant.** A replay runs on the AI that answered the conversation, with its settings
+    as they are now, on a copy, with nothing for the household to configure; where Home Assistant answered it all
+    itself, on the AI its voice assistant has today, so a test shows one that answers with the change, or on none where
+    it has none. Assist's ordinary settings stay untouched. If the assistant is gone, or two AIs answered, the
+    conversation can't be replayed. (Kai, 2026-10-23: "the less we ask users to configure, the better"; Kai,
+    2026-11-05; ROADMAP.md; MILESTONE-6.md)
   - **P6.2.3 Any provider.** Any model provider can replay, through the household's existing HA integration.
     Anthropic and OpenRouter are tested; another provider replays with a "not yet tested with this provider" label
     instead of being refused. (Kai, 2026-10-22; ROADMAP.md; MILESTONE-6.md; README.md)
@@ -521,14 +523,15 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     improver doesn't claim a remote call was prevented. (MILESTONE-2.md; INSTALL.md; README.md)
   - **P6.2.13** A command or call the sandbox doesn't simulate never falls back to a real device or service: it's
     reported "not simulated", a limit of the test, never a made-up success. (PRODUCT-SPEC.md, 2026-10-21; INSTALL.md)
-  - **P6.2.14** A recording without the request's identity (its user and context) can't be replayed. (INSTALL.md;
-    MILESTONE-6.md)
+  - **P6.2.14** A turn Home Assistant answered itself is said again as its AI's are, its answer an answer, a refusal or
+    an automation's silence too. One recorded before its call log was kept (P8.2.10) can't be replayed, and says so.
   - **P6.2.15 Said to the voice assistant, whole.** A turn that came through a voice assistant is said to it again: the
     recorded words, device and satellite, by Home Assistant's own way in for voice devices, to the voice assistant as
-    it's set up today, its language too (as recorded, if it's gone), its AI the one that answered. Home Assistant
+    it's set up today, its language too (as recorded, if it's gone), its AI the replay's (P6.2.2). Home Assistant
     decides who answers: a sentence an automation listens for, its own commands where the voice assistant tries them
     first, or the AI. So a test shows a change that has Home Assistant answer in the AI's place, or stop. A turn the
-    recording names no voice assistant for (an action's, an older recording's) is said to its AI.
+    recording names no voice assistant for (an action's, an older recording's) is said to the replay's AI, or to Home
+    Assistant where it has none.
     - **P6.2.15.1** After an AI's reply that asks something, the next turn goes to the AI, as at home, across a test's
       branch too (P6.2).
     - **P6.2.15.2** A test whose turns before the branch include an answer of Home Assistant's own starts at the first
@@ -993,8 +996,8 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   - **P8.2.2** what Assist was given: its prepared prompt as rendered, what the request told it besides (why a speaker
     started the conversation, say), its tool definitions, and whether it read the household knowledge. (INSTALL.md;
     fixture-test/SPEC.md)
-  - **P8.2.3** which assistant answered, unambiguously, with all its settings (its conversation subentry's data,
-    whole), and the voice assistant each turn ran through. (TEXT-REVIEW.md 2026-10-25; MILESTONE-1.md;
+  - **P8.2.3** who answered, an AI or Home Assistant itself, the AI with all its settings (its conversation subentry's
+    data, whole), and the voice assistant each turn ran through. (TEXT-REVIEW.md 2026-10-25; MILESTONE-1.md;
     fixture-test/SPEC.md; Kai, 2026-11-05)
   - **P8.2.4** who asked and from where, whoever answered, when Home Assistant provides it: the user, the request's
     context and parent ids, and the requesting device with its name, satellite and language (no device from the app or

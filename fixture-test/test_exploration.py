@@ -305,7 +305,8 @@ def test_internal_recorder_notes_stay_out_of_the_overview():
 
 
 def test_locally_handled_turns_are_read_for_analysis_but_not_replay():
-    """HA can handle a request itself and delete the conversation before the recorder sees it again."""
+    """HA can handle a request itself and delete the conversation before the recorder sees it again. One from before
+    its call log was kept can't be replayed, and says so."""
     from custom_components.assist_improver.cases import CaseError, recording_turns
     record = make_recording()
     content = record["chat_log"]["content"]
@@ -313,11 +314,14 @@ def test_locally_handled_turns_are_read_for_analysis_but_not_replay():
                         + [{"type": "content_added", "data": {"content": m}} for m in content[1:]])
     record["chat_log"] = {**record["chat_log"], "content": content[:1]}  # The stale final copy.
     for turn in record["turns"]:
-        turn.pop("preparations", None), turn.pop("prepared", None)
+        turn.pop("preparations", None), turn.pop("prepared", None), turn.pop("actions", None)
+    for event in record["events"][1:]:
+        if event["data"]["content"]["role"] == "assistant":
+            event["data"]["content"]["agent_id"] = "conversation.home_assistant"
     turns = recording_turns(record, replay=False)
-    assert len(turns) == len(record["turns"]) and all(t["handled_locally"] for t in turns)
-    assert SessionView(record).read_turn(1)["handled_by"].startswith("Home Assistant itself")
-    with pytest.raises(CaseError):
+    assert len(turns) == len(record["turns"]) and all(t["answered_by"] == "conversation.home_assistant" for t in turns)
+    assert SessionView(record).read_turn(1)["answered_by"] == "Home Assistant itself, not the AI"
+    with pytest.raises(CaseError, match="Home Assistant answered turn 1 itself, and what it did wasn't kept then"):
         recording_turns(record)
 
 

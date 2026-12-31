@@ -8,6 +8,10 @@ import re
 
 
 CLOSED = ("session_expired", "interrupted", "capture_timed_out")  # A conversation Assist has closed.
+# Who answers a turn in an AI's place, by the agent Home Assistant names on its reply, as the roles read it.
+HOME_ASSISTANT = "conversation.home_assistant"
+NOT_AI = {HOME_ASSISTANT: "Home Assistant itself, not the AI",
+          "sentence_trigger": "an automation's sentence trigger, not the AI"}
 
 
 class CaseError(ValueError):
@@ -19,12 +23,41 @@ def digest(value):
                              ensure_ascii=False).encode()).hexdigest()
 
 
-def _content(recording, replay):
-    """The conversation's messages: the final ChatLog, or for analysis, rebuilt from the recorded events when
-    the final copy is stale (HA deletes a locally handled conversation before the recorder sees it again)."""
+def is_ai(agent):
+    """Whether who answered a turn (answered_by: the agent its last reply names, recorded or replayed) is an AI."""
+    return agent not in NOT_AI
+
+
+def asked(turn):
+    """Who asked a recorded turn, from where, and what the request told its AI besides, whoever answered: as its AI was
+    given it, else as what heard it says, under the context its first call ran in (its id None where it called nothing:
+    a replay makes one)."""
+    prepared, heard = turn.get("prepared") or {}, turn.get("heard_by") or {}
+    given = prepared.get("context") or heard
+    context = given.get("context") or next(
+        (a["context"] for a in turn.get("actions") or [] if a.get("context")), {})
+    return {"context": {k: context.get(k) for k in ("id", "user_id", "parent_id")},
+            "device_id": given.get("device_id"), "satellite_id": heard.get("satellite_id"),
+            "language": given.get("language"), "extra_system_prompt": prepared.get("extra_system_prompt")}
+
+
+def user_of(recording):
+    """Who spoke in a conversation: the first signed-in user its turns name, or None. One Home Assistant answered without
+    calling anything names none."""
+    return next((user for t in recording.get("turns") or [] if (user := asked(t)["context"]["user_id"])), None)
+
+
+def hosted(turn):
+    """The calls a turn's AI had its provider run (a web search). Home Assistant marks its own commands' the same way."""
+    return [c for c in turn["calls"] if c.get("external")] if is_ai(turn["answered_by"]) else []
+
+
+def _content(recording):
+    """The conversation's messages: the final ChatLog, or rebuilt from the recorded events when that copy is stale
+    (Home Assistant drops one it answered itself in one turn before the recorder sees it again)."""
     content = recording.get("chat_log", {}).get("content", [])
     users = sum(1 for m in content if m["role"] == "user")
-    if replay or users >= len(recording.get("turns", [])):
+    if users >= len(recording.get("turns", [])):
         return content
     rebuilt = []
     for event in recording.get("events", []):
@@ -42,9 +75,10 @@ def _result(message):
 
 
 def _failed(item):
-    """Whether a message is a step Home Assistant answered with an error: its result's data names one."""
-    return (item["role"] == "tool_result" and isinstance(result := _result(item), dict)
-            and isinstance(result.get("data"), dict) and "error" in result["data"])
+    """Whether a message is a step Home Assistant answered with an error: its result's data names one, or is one (its
+    own commands', refused or failed)."""
+    return (item["role"] == "tool_result" and isinstance(result := _result(item), dict) and isinstance(
+        data := result.get("data"), dict) and ("error" in data or data.get("response_type") == "error"))
 
 
 # Assist's steps (its tool calls) in plain words; others are named from their own name ("HassLawnMowerDock": "Lawn
@@ -65,11 +99,13 @@ def step(call, result):
     what = (f"Run script {name.replace('_', ' ')}" if space == "script" else STEPS.get(name)
             or " ".join(re.findall(r"[A-Z][a-z]*|[a-z]+|\d+", name.removeprefix("Hass")) or [name]).capitalize())
     args, error = call.get("tool_args") or {}, _result(result)["data"]
+    said = error.get("error_text") or error.get("error") or (
+        (error.get("speech") or {}).get("plain") or {}).get("speech")
     on = [", ".join(map(str, v)) if isinstance(v, list) else str(v)
           for v in (args.get(k) for k in ("name", "area", "floor")) if v]
     on += [", ".join(d.replace("_", " ") for d in (domain if isinstance(domain, list) else [domain]))
            for domain in [args.get("domain")] if domain]  # "media_player": media player.
-    return {"step": " · ".join([what, *on]), "error": str(error.get("error_text") or error.get("error"))[:300]}
+    return {"step": " · ".join([what, *on]), "error": str(said)[:300]}
 
 
 def transcript(recording):
@@ -77,7 +113,7 @@ def transcript(recording):
     steps that failed in between (failed, where any did). Any recording can be read this way, also one no replay
     could use."""
     turns, calls = [], {}
-    for item in _content(recording, False):
+    for item in _content(recording):
         if item["role"] == "user":
             turns.append({"you": (item.get("content") or "").strip(), "assist": ""})
         elif turns and item["role"] == "assistant" and item.get("content") and not item.get("tool_calls"):
@@ -100,19 +136,19 @@ def replayed(turns):
 def failed_calls(recording):
     """How many of Assist's tool calls failed (Home Assistant answered with an error): a sign the user didn't get
     what they asked for."""
-    return sum(1 for item in _content(recording, False) if _failed(item))
+    return sum(1 for item in _content(recording) if _failed(item))
 
 
 def recording_turns(recording, replay=True):
     """Join final ChatLog to source snapshots without inferring user intent.
 
-    replay=False is for analysis: it also accepts turns Home Assistant handled itself, without the AI model
-    (no prepared context; marked handled_locally), which a replay could not reproduce.
+    replay=False is for analysis: it also accepts a turn that doesn't keep how it was said, which a replay needs: what
+    its AI was given, or where Home Assistant answered itself, its call log (P8.2.10).
 
     Each turn's source is the recording's own home snapshot, not a copy (megabytes, and this runs on the event loop),
-    its actions the recording's own call log (None where it kept none, P8.2.10), and pipeline and heard_by what it keeps
-    of the voice assistant that heard it (None: none did, or it doesn't say): readers only read them, from a recording
-    that is already their own copy (Recorder.export).
+    its actions the recording's own call log (None where it kept none), and pipeline and heard_by what it keeps of the
+    voice assistant that heard it (None: none did, or it doesn't say): readers only read them, from a recording that is
+    already their own copy (Recorder.export).
     """
     if recording.get("format") != 1:
         raise CaseError("Unsupported recording format")
@@ -121,46 +157,47 @@ def recording_turns(recording, replay=True):
     if replay and recording.get("compact"):  # Its home snapshot keeps only the devices it involved (retention.py).
         raise CaseError("This conversation was compacted to save space, so it can't be replayed")
     exchanges = []
-    for item in _content(recording, replay):
+    for item in _content(recording):
         if item["role"] == "user":
             exchanges.append({"messages": [deepcopy(item)]})
         elif exchanges:
             exchanges[-1]["messages"].append(deepcopy(item))
     snapshots = recording.get("turns", [])
-    if replay and len(exchanges) < len(snapshots) and any(e["type"] == "deleted" for e in recording.get("events", [])):
-        raise CaseError("Home Assistant handled this conversation itself, without the AI model; there is nothing to replay")
     if len(exchanges) != len(snapshots) or not exchanges:
         raise CaseError("User turns and source snapshots do not align")
     for number, (exchange, snapshot) in enumerate(zip(exchanges, snapshots, strict=True), 1):
         if exchange["messages"][0]["content"] != snapshot["user"]["content"]:
             raise CaseError("User text differs between recording views")
-        preparations = snapshot.get("preparations", [])
-        local = not replay and snapshot.get("source") and not preparations and not snapshot.get("prepared")
-        if not local and (not preparations or not snapshot.get("prepared") or not snapshot.get("source")):
+        # An automation's sentence may answer nothing at all; an AI's empty reply isn't one.
+        replies = [m for m in exchange["messages"] if m["role"] == "assistant" and not m.get("tool_calls")
+                   and (m.get("content") or not is_ai(m.get("agent_id")))]
+        if not replies:
+            raise CaseError(f"Turn {number} has no complete final reply")
+        answered_by, prepared = replies[-1].get("agent_id"), snapshot.get("prepared")
+        history = (snapshot.get("preparations") or [{}])[0].get("content") or []
+        if not snapshot.get("source") or bool(prepared) != bool(history) or (
+                replay and not prepared and is_ai(answered_by)):
             raise CaseError(f"Turn {number} lacks prepared context or source state")
-        history = [] if local else preparations[0].get("content", [])
+        if replay and not prepared and snapshot.get("actions") is None:
+            raise CaseError(f"Home Assistant answered turn {number} itself, and what it did wasn't kept then, so it "
+                            "can't be replayed")
         expected = [t["user"]["content"] for t in snapshots[:number]]
-        if not local and ([m["content"] for m in history if m["role"] == "user"] != expected
-                          or not history or history[-1]["role"] != "user"
-                          or history[0]["role"] != "system"):
+        if prepared and ([m["content"] for m in history if m["role"] == "user"] != expected
+                         or history[-1]["role"] != "user" or history[0]["role"] != "system"):
             raise CaseError(f"Turn {number} has incomplete or future-contaminated context")
         if any(m.get("attachments") for m in history):
             raise CaseError("Attachments are not supported by this replay slice")
-        finals = [m for m in exchange["messages"] if m["role"] == "assistant"
-                  and m.get("content") and not m.get("tool_calls")]
-        if not finals:
-            raise CaseError(f"Turn {number} has no complete final reply")
         calls = [c for m in exchange["messages"] for c in m.get("tool_calls", [])]
         results = [m for m in exchange["messages"] if m["role"] == "tool_result"]
         ids = [c["id"] for c in calls]
         result_ids = [r["tool_call_id"] for r in results]
         if len(ids) != len(set(ids)) or len(result_ids) != len(set(result_ids)) or set(ids) != set(result_ids):
             raise CaseError(f"Turn {number} has missing or duplicate tool results")
-        exchange.update(number=number, source=snapshot["source"], handled_locally=bool(local),
-                        prepared=deepcopy(snapshot.get("prepared")), history=deepcopy(history),
+        exchange.update(number=number, source=snapshot["source"], answered_by=answered_by,
+                        prepared=deepcopy(prepared), history=deepcopy(history),
                         calls=deepcopy(calls), results=deepcopy(results), actions=snapshot.get("actions"),
                         pipeline=snapshot.get("pipeline"), heard_by=snapshot.get("heard_by"),
-                        final_reply=finals[-1]["content"], ended=finals[-1]["created"])
+                        ended=replies[-1]["created"])
     return exchanges
 
 
@@ -173,24 +210,11 @@ def calls_in(messages):
 
 
 def replayable_turns(recording):
-    """The recording's turns as a replay reads them, or [] when it can't be replayed (a turn Home Assistant handled
-    itself, without the AI model): there's nothing to run, so no facts from it."""
+    """The recording's turns as a replay reads them, or [] when it can't be replayed: no facts from it."""
     try:
         return recording_turns(recording)
     except CaseError:
         return []
-
-
-def replay_readiness(recording):
-    """What stops a replay of the whole conversation, reported before anything is spent (gaps), and what limits it
-    (notes). A replay always starts at the first turn and makes its own history from there, on today's setup."""
-    turns = recording_turns(recording)
-    gaps, notes = [], ["replay_from_start_carries_its_own_native_history; no_historical_native_backfill"]
-    if any(not t["prepared"]["context"].get("context", {}).get("id") for t in turns):
-        gaps.append("structured_request_identity_missing")
-    if any(c.get("external") for t in turns for c in t["calls"]):
-        notes.append("hosted_tools_run_at_the_provider; their_receipts_are_outside_receipts")
-    return {"model_baseline_ready": not gaps, "gaps": gaps, "notes": notes, "paid_inference_performed": False}
 
 
 def started_from(source):

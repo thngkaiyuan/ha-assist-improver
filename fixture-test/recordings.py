@@ -132,18 +132,33 @@ def as_kept(hass, record):
     return record
 
 
+async def provider_entry(hass, domain, provider, options):
+    """The household's entry of a model provider, with one assistant of it (provider: their IDs), set to options."""
+    from types import MappingProxyType
+    from homeassistant.config_entries import HANDLERS, ConfigEntry
+    from homeassistant.loader import async_get_integration
+    await (await async_get_integration(hass, domain)).async_get_platform("config_flow")
+    flow = HANDLERS[domain]
+    entry = ConfigEntry(
+        domain=domain, title="Household assistant", data={"api_key": "sk-fixture"}, source="user",
+        version=flow.VERSION, minor_version=flow.MINOR_VERSION, options={}, unique_id=None,
+        discovery_keys=MappingProxyType({}), entry_id=provider["config_entry_id"],
+        subentries_data=[{"data": deepcopy(options), "subentry_id": provider["subentry_id"],
+                          "subentry_type": "conversation", "title": "Fixture assistant", "unique_id": None}])
+    if hass.config_entries.async_get_entry(entry.entry_id) is None:  # Bound once per Home Assistant.
+        hass.config_entries._entries[entry.entry_id] = entry
+    return hass.config_entries.async_get_entry(entry.entry_id)
+
+
 async def bind_agent(hass, record, today=None):
     """The recording's assistant as the household has it in Home Assistant today: its provider's entry and
     conversation subentry (the recorded ones), set up with the settings it ran with, or today's (today: its options)
     when given, and the agent. A replay's sandbox loads it from there, as it's set up now. Its model is this test's
     scripted provider (conftest.provider: client.blocks are its replies, client.requests what it was asked), returned
     with the agent."""
-    from types import MappingProxyType
     import conftest
     from homeassistant import config_entries
     from homeassistant.helpers import entity_registry as er
-    from homeassistant.config_entries import HANDLERS
-    from homeassistant.loader import async_get_integration
     provider = record["turns"][0]["prepared"]["provider_config"][0]
     domain = "open_router" if record["turns"][0]["prepared"]["context"].get("platform") == "open_router" else "anthropic"
     agent_id = next(m["agent_id"] for t in recording_turns(record) for m in t["messages"] if m["role"] == "assistant")
@@ -159,17 +174,7 @@ async def bind_agent(hass, record, today=None):
     from homeassistant import loader
     if loader.DATA_INTEGRATIONS not in hass.data:
         loader.async_setup(hass)
-    await (await async_get_integration(hass, domain)).async_get_platform("config_flow")
-    flow = HANDLERS[domain]
-    entry = config_entries.ConfigEntry(
-        domain=domain, title="Household assistant", data={"api_key": "sk-fixture"}, source="user",
-        version=flow.VERSION, minor_version=flow.MINOR_VERSION, options={}, unique_id=None,
-        discovery_keys=MappingProxyType({}), entry_id=provider["config_entry_id"],
-        subentries_data=[{"data": deepcopy(today or provider["options"]), "subentry_id": provider["subentry_id"],
-                          "subentry_type": "conversation", "title": "Fixture assistant", "unique_id": None}])
-    if hass.config_entries.async_get_entry(entry.entry_id) is None:  # Bound once per Home Assistant.
-        hass.config_entries._entries[entry.entry_id] = entry
-    entry = hass.config_entries.async_get_entry(entry.entry_id)
+    entry = await provider_entry(hass, domain, provider, today or provider["options"])
     er.async_get(hass).async_get_or_create("conversation", domain, provider["subentry_id"],
                                            suggested_object_id=agent_id.split(".", 1)[1], config_entry=entry,
                                            config_subentry_id=provider["subentry_id"])

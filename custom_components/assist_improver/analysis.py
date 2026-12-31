@@ -117,7 +117,7 @@ def analyzer_input(runtime, recording_id, view, sent=None, revisions=(), answere
     # The instructions Assist ran with (who's speaking, the household knowledge), as the quick check gets them.
     try:
         seen = triage.instructions_seen(view)
-    except (CaseError, KeyError, TypeError):  # A turn Home Assistant handled itself, or an older shape: left out.
+    except (CaseError, KeyError, TypeError):  # An older shape: left out.
         seen = {}
     payload = {**view.overview(), **seen, **({"filed_by_user": {"note": told.get("note", "")}} if told else {}),
                **({"answered_by_user": list(answered)} if answered else {}),

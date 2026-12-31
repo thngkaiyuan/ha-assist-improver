@@ -543,10 +543,13 @@ class Roles:
         script = fix.script + (f" take {take + 1}" if take else "") + (f" v{version}" if version > 1 else "")
         steps = fix.breaks if behaviour == BREAKS and fix.breaks else fix.steps
         text = f"{fix.text} For everyone in the household." if behaviour == WHOLE_HOUSEHOLD else fix.text
-        change = {"kind": "script", "id": slugify(script), "config": {
-            "alias": script, "description": text,
-            "sequence": [{"action": service, "target": {"entity_id": entity}, **({"data": data[0]} if data else {})}
-                         for service, entity, *data in steps] + [{"stop": "Done."}],
+        does = [{"action": service, "target": {"entity_id": entity}, **({"data": data[0]} if data else {})}
+                for service, entity, *data in steps]
+        change = {"kind": "automation", "id": slugify(script), "config": {
+            "alias": script, "description": text, "triggers": [{"trigger": "conversation", "command": fix.sentence}],
+            "actions": [*does, {"set_conversation_response": "Done."}]}} if fix.sentence else {
+            "kind": "script", "id": slugify(script), "config": {
+            "alias": script, "description": text, "sequence": [*does, {"stop": "Done."}],
             **({"fields": {f["key"]: {"name": f["name"], "description": f["description"], "required": True,
                                       "selector": {"text": {}}} for f in fix.fields}} if fix.fields else {})}}
         return {"title": title, "cause": fix.cause, "goals": goals,

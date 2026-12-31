@@ -124,7 +124,7 @@ def scenario(analysis, view):
     for line in view.conversation():
         n = line["turn"]
         turn = {"turn": n, "at": _local(line["at"], view.zone), "user": line["user_says"].strip(),
-                "assist": line["assistant_says"]}
+                "answered_by": line["answered_by"], "assist": line["assistant_says"]}
         heard = view.heard_by[n - 1] if n <= len(view.heard_by) else None
         device = (view.source.get("devices", {}).get(heard or "") or {}) if heard else {}
         if device:

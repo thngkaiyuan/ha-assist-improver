@@ -4,6 +4,7 @@ them. Everything is Home Assistant's (its pipeline, its agent, its sentence trig
 behind the assistant and the lamps themselves are stood in."""
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -14,9 +15,12 @@ from homeassistant.const import EVENT_CALL_SERVICE
 from homeassistant.core import Context, callback
 
 from test_touchpoints import _gone
-from voice_home import home, log  # noqa: F401 - home is a fixture.
-from custom_components.assist_improver import replay, touchpoints
+from voice_home import home, log, without_ai  # noqa: F401 - home and without_ai are fixtures.
+from custom_components.assist_improver import replay, touchpoints, triage
+from custom_components.assist_improver.cases import failed_calls, transcript
 from custom_components.assist_improver.digest import requests_of
+from custom_components.assist_improver.exploration import SessionView
+from custom_components.assist_improver.hypotheses.goals import scenario
 
 
 def requests(turn):
@@ -63,6 +67,17 @@ async def test_a_turn_after_one_cut_off_keeps_what_heard_it_itself(home):
     turns = await home.turns()
     assert [t["heard_by"] for t in turns] == [home.heard_by(at) for at in ("Study", "Study", "Hall")]
     assert log(turns[-1]) == turning("off", "light.hall_lamp")
+
+
+@pytest.mark.asyncio
+async def test_a_command_home_assistant_couldnt_carry_out_is_a_failed_step(without_ai):
+    """As an AI's failed call is, in the words Home Assistant answered with."""
+    without_ai.jam("Hall lamp")
+    await without_ai.said("turn on the hall lamp", at="Study")
+    record = await without_ai.over()
+    assert failed_calls(record) == 1 and transcript(record) == [{
+        "you": "turn on the hall lamp", "assist": "An unexpected error occurred",
+        "failed": [{"step": "Turn on · Hall lamp", "error": "An unexpected error occurred"}]}]
 
 
 @pytest.mark.asyncio
@@ -308,4 +323,22 @@ async def test_todays_setup_has_who_answers_each_voice_assistant_and_in_what_lan
         await assist_pipeline.async_update_pipeline(home.hass, ours, conversation_language="*", stt_language=hears,
                                                     tts_language=speaks)
         assert (await replay.setup_now(home.hass))["voices"] == {ours.id: {
-            "language": "en", "conversation_language": "*", "stt_language": language, "prefer_local_intents": True}}
+            "conversation_engine": home.ai.entity_id, "language": "en", "conversation_language": "*",
+            "stt_language": language, "prefer_local_intents": True}}
+
+
+@pytest.mark.asyncio
+async def test_each_role_reads_who_answered_each_turn(home):
+    """The quick check, the analyzer and the proposer: Home Assistant's own commands, an automation's sentence or the
+    AI, the only one that had instructions to read. A call Home Assistant's own commands made is no provider's."""
+    await home.has("automation", [{"alias": "Night", "triggers": [{"trigger": "conversation", "command": "good night"}],
+                                   "actions": [{"set_conversation_response": "Sleep well."}]}])
+    for words in ("turn on the desk lamp", "good night", "make it cosy"):
+        await home.said(words, at="Study")
+    view = SessionView(await home.over())
+    quick = triage.payload(view)["turns"]
+    who = ["Home Assistant itself, not the AI", "an automation's sentence trigger, not the AI", "the AI"]
+    for read in (quick, view.conversation(), scenario({"recording_id": "kept", "goals": []}, view)["turns"]):
+        assert [t["answered_by"] for t in read] == who
+    assert ["assist_instructions" in t for t in quick] == [False, False, True]
+    assert "provider_hosted" not in json.dumps(view.digest) and "hosted_tools_called" not in view.assistant_setup()
