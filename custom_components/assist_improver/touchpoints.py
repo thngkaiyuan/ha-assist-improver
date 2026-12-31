@@ -55,9 +55,6 @@ TOUCHPOINTS = {
                                 "recorder.py", ("pipeline_debug",)),
     "pipeline_events": Touchpoint("homeassistant.components.assist_pipeline:PipelineEventType", "recording",
                                   "recorder.py", ("intent-start", "intent-end", "run-end")),
-    "pipeline_intent_start": Touchpoint(  # The keys of its data.
-        "homeassistant.components.assist_pipeline.default_pipeline:_DefaultPipelineProcessor.recognize_intent.__code__"
-        ".co_consts", "recording", "recorder.py", ("conversation_id", "device_id", "satellite_id", "language")),
     # Another integration's entities (scripts, automations, template entities), through its own entity platforms:
     # each core caller asks only for its own.
     "entity_platforms": Touchpoint("homeassistant.helpers.entity_platform:async_get_platforms", "recording",
@@ -173,9 +170,9 @@ def resolve(name):
 
 
 def _has(found, part):
-    """Whether found still has part: a key (or one a function's code names: its co_consts), an enum value, an attribute
-    (a dataclass field, one a class's __init__ sets, or one it declares), or a parameter."""
-    if isinstance(found, (dict, tuple)):
+    """Whether found still has part: a key, an enum value, an attribute (a dataclass field, one a class's __init__
+    sets, or one it declares), or a parameter."""
+    if isinstance(found, dict):
         return part in found
     if isinstance(found, type) and issubclass(found, Enum):
         return part in {member.value for member in found}

@@ -49,7 +49,7 @@ def test_every_touchpoint_resolves_on_this_home_assistant():
 
 def _owner(path):
     """What holds a touchpoint, and its name there."""
-    module, _, attribute = path.partition(".__code__")[0].partition(":")
+    module, _, attribute = path.partition(":")
     *parents, name = attribute.split(".")
     found = importlib.import_module(module)
     for part in parents:
@@ -64,20 +64,15 @@ def test_a_touchpoint_home_assistant_removed_fails_the_check_naming_it_and_where
     assert f"{name}, used in {point.used_in}: {point.path} is missing" in unresolved()
 
 
-def test_a_parameter_a_key_or_an_event_home_assistant_renamed_fails_the_check_too(monkeypatch):
+def test_a_parameter_or_an_event_home_assistant_renamed_fails_the_check_too(monkeypatch):
     from homeassistant.components import assist_pipeline
-    from homeassistant.components.assist_pipeline.default_pipeline import _DefaultPipelineProcessor
     from homeassistant.components.intent.timers import TimerManager
     monkeypatch.setattr(TimerManager, "start_timer", lambda self, device_id: None)
-    monkeypatch.setattr(_DefaultPipelineProcessor, "recognize_intent", lambda self, conversation_id: {
-        "conversation_id": conversation_id, "device": None, "satellite_id": None, "language": "en"})
     monkeypatch.setattr(assist_pipeline, "PipelineEventType", StrEnum("PipelineEventType", {
         "INTENT_START": "intent-started", "INTENT_END": "intent-end", "RUN_END": "run-end"}))
     assert [failure.partition(" has no ")[::2] for failure in unresolved()] == [
         ("pipeline_events, used in recorder.py: homeassistant.components.assist_pipeline:PipelineEventType",
          "intent-start"),
-        ("pipeline_intent_start, used in recorder.py: homeassistant.components.assist_pipeline.default_pipeline:"
-         "_DefaultPipelineProcessor.recognize_intent.__code__.co_consts", "device_id"),
         ("timer_start, used in sandbox.py: homeassistant.components.intent.timers:TimerManager.start_timer",
          "conversation_command, conversation_agent_id")]
 

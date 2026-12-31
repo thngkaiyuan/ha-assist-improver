@@ -4,6 +4,7 @@ them. Everything is Home Assistant's (its pipeline, its agent, its sentence trig
 behind the assistant and the lamps themselves are stood in."""
 
 import asyncio
+from dataclasses import replace
 import json
 from pathlib import Path
 
@@ -118,6 +119,19 @@ async def test_each_turn_keeps_the_voice_assistant_it_ran_through(home, monkeypa
     turn = (await home.turns())[-1]
     assert "heard_by" not in turn and "pipeline" not in turn and log(turn) == turning("on", "light.hall_lamp")
     assert set(home.hass.data[touchpoints.BROKEN]) == {changed}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["conversation_id", "device_id", "satellite_id", "language"])
+async def test_a_key_home_assistant_renamed_in_its_log_of_runs_is_reported_as_its_read(home, monkeypatch, key):
+    """The check of the touchpoints can't tell: the first turn that needs the key reports it, and keeps all else."""
+    logged = assist_pipeline.PipelineRun.process_event
+    monkeypatch.setattr(assist_pipeline.PipelineRun, "process_event", lambda run, event: logged(run, replace(
+        event, data={f"new_{k}" if k == key else k: v for k, v in (event.data or {}).items()})))
+    await home.said("turn on the hall lamp", at="Study")
+    turn, = await home.turns()
+    assert "heard_by" not in turn and "pipeline" not in turn and log(turn) == turning("on", "light.hall_lamp")
+    assert home.hass.data[touchpoints.BROKEN] == {"pipeline_debug": "reading it failed with KeyError"}
 
 
 @pytest.mark.asyncio
