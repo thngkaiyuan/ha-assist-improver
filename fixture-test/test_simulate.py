@@ -1124,8 +1124,8 @@ async def test_a_replay_runs_with_the_rights_the_person_speaking_has_today(hass,
 @pytest.mark.asyncio
 async def test_simulates_replay_tokens_are_not_the_proposers(hass, monkeypatch, effect_guards):
     """A test runs inside the proposer's call (its tool), on Home Assistant's real AI Task path: the tokens the
-    household's assistant spends in Simulate's replays are the replays' usage, not the proposer's. The proposer's call
-    reports only its own model's usage (none, for this scripted one), while each replay reports its own."""
+    household's assistant spends in Simulate's replays aren't the proposer's usage, whose call reports only its own
+    model's (none, for this scripted one)."""
     import probatio
     from homeassistant.helpers import llm
     from ha_task import serve, use
@@ -1154,9 +1154,7 @@ async def test_simulates_replay_tokens_are_not_the_proposers(hass, monkeypatch, 
                               payload={}, structure=None, llm_api=SessionAPI(hass, tools=[TestIt()]),
                               allow_paid_inference=True)
     assert proposed["status"] == "completed" and tested["validated"], proposed["error"]
-    replays = [runtime.replays.get(tested[kind]["plan"]) for kind in ("before", "after")]
-    assert all((replay.get("usage") or {}).get("events") for replay in replays)
-    assert proposed["usage"]["events"] == []
+    assert client.requests and proposed["usage"]["events"] == []
 
 
 @pytest.mark.asyncio

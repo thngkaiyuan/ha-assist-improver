@@ -158,7 +158,7 @@ async def test_a_sentences_automation_is_its_turns_doing_steps_after_a_delay_amo
     assert [a["action"] for a in turn["actions"]] == ["light.turn_off", "light.turn_on"]
     assert {c["entity_id"]: turn["caused"].get(c["new"]["context"]["id"]) for c in turn["changes"]
             if c["entity_id"].startswith("light.")} == {DESK: 0, HALL: 0}
-    assert turn["usage"] == [] and effect_guards == []
+    assert effect_guards == []
 
 
 @pytest.mark.asyncio
@@ -290,21 +290,19 @@ PRESS = {"id": "press", "alias": "Press", "actions": [
 async def test_a_sentences_automation_a_change_adds_answers_in_the_ais_place(
         hass, monkeypatch, effect_guards):  # noqa: F811
     """Said to the voice assistant that heard them, the words go to the new automation, whatever its AI would do: the
-    test with the change says them with no model call, and its goals are met by what the automation did. The provider's
-    usage is each AI turn's, as Home Assistant's trace has it."""
+    test with the change says them with no model call, and its goals are met by what the automation did."""
     record = heard(recording())
     _, client, runtime = await setup(hass, monkeypatch, record)
     client.blocks = before(record)
     test = await run(hass, runtime, hypothesis={"title": "Press by a sentence", "changes": [
         {"kind": "automation", "id": "press", "config": PRESS}]})
     assert not client.blocks and test["validated"] and effect_guards == []
-    without, with_change = (runtime.replays.items[test[k]["plan"]] for k in ("before", "after"))
+    with_change = runtime.replays.items[test["after"]["plan"]]
     assert with_change["said"] == [1, 4] and [r["assistant"] for r in test["after"]["replies"]] == ["Pressed."] * 2
     for step in with_change["steps"]:
         assert step["output"][-1]["agent_id"] == "sentence_trigger" and step["external_calls"] == []
         assert [(m["old"], m["new"]) for m in moves(step["changes"])] == [("on", "off"), ("off", "on")]
         assert {(c["by"], c.get("reading")) for c in step["changes"]} == {("assistant", None)}
-    assert len(without["usage"]["events"]) == len(client.requests) and with_change["usage"]["events"] == []
     # One that answers an hour later, when the next turn has come, can't be tested, and it's said at once.
     monkeypatch.setattr(sandbox_module, "GAP_SECONDS", 0.2)
     late = {**PRESS, "actions": [*PRESS["actions"][:2], {"delay": {"hours": 1}}, PRESS["actions"][2]]}
@@ -375,10 +373,10 @@ async def test_a_test_starts_over_where_home_assistant_answered_a_turn_before_it
 @pytest.mark.asyncio
 async def test_a_worker_says_each_turn_where_the_recording_says_it_was_said(
         hass, provider_process, monkeypatch):  # noqa: F811
-    """Through the replay worker's process: the AI's turn with its usage; one a sentence's automation of the home
-    answers, which knows the device and the satellite that heard it; one no voice assistant heard, which goes to its AI,
-    whatever an automation listens for; and one the home taught Home Assistant's own commands in a file. The voice
-    assistant is gone since: it answers as it was recorded."""
+    """Through the replay worker's process: the AI's turn; one a sentence's automation of the home answers, which knows
+    the device and the satellite that heard it; one no voice assistant heard, which goes to its AI, whatever an
+    automation listens for; and one the home taught Home Assistant's own commands in a file. The voice assistant is gone
+    since: it answers as it was recorded."""
     record = heard(recording(), prefer_local_intents=True)
     for turn in record["turns"]:
         turn["heard_by"]["satellite_id"] = SATELLITE
@@ -403,7 +401,6 @@ async def test_a_worker_says_each_turn_where_the_recording_says_it_was_said(
     assert [(t["content"][-1]["agent_id"], t["content"][-1]["content"]) for t in found] == [
         (ai, "Hello."), ("sentence_trigger", f"fixture-phone, {SATELLITE}"), (ai, "It's on."),
         (conversation.HOME_ASSISTANT_AGENT, "Turned off the switch")]
-    assert [len(t["usage"]) for t in found] == [1, 0, 1, 0]
     assert ["The speaker asked first." in json.dumps(r["system"]) for r in client.requests] == [True, True]
 
 

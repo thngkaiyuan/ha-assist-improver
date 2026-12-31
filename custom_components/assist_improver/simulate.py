@@ -625,9 +625,9 @@ class Trial:
         self.turns = recording_turns(recording)
         self.through = through or len(self.turns)
         self.home, self.agent, self.session, self.mine = None, None, session, set()
-        self.conversation_id, self.usage = f"improver-replay-{uuid4()}", []  # In its sandbox only.
+        self.conversation_id = f"improver-replay-{uuid4()}"  # In its sandbox only.
         self.entry = {"plan": deepcopy(plan), "recording_id": recording["id"], "at": utcnow().isoformat(),
-                      "status": "running", "error": None, "notes": list(plan.get("notes") or []), "usage": None,
+                      "status": "running", "error": None, "notes": list(plan.get("notes") or []),
                       "said": [], "steps": [], "verdicts": {}}
 
     async def run(self):
@@ -678,7 +678,6 @@ class Trial:
             entry["error"] = {"type": type(err).__name__, "message": str(err)[:500],
                               **({"turn": saying} if saying else {})}
         finally:
-            entry["usage"] = usage_report(self.usage)
             if self.home is not None:
                 await self.home.stop()
         return entry
@@ -739,7 +738,6 @@ class Trial:
         number, home = turn["number"], self.home
         async with span("replay.turn", replay=self.plan["kind"], turn=number):
             found = await home.turn(turn, self.agent, self.conversation_id)
-        self.usage += found["usage"]
         new = found["content"]
         # The AI's hosted tools run at its provider, and calls beyond the home are stood in (sandbox.outside): outside
         # receipts (DETAILS P11.7), as is what wasn't simulated (unemulated), the turn's own.
@@ -807,14 +805,6 @@ def before_the_branch(verdicts, branch):
         if answers:
             out[name] = {**check, "answers": answers, "usage": None}  # Paid for by the baseline.
     return out
-
-
-def usage_report(events):
-    """The provider-neutral statistics HA's assistant traced for a replay's turns: absence is unknown, never zero
-    usage or a billing guarantee."""
-    return {"status": "provider_reported_partial" if events else "unavailable", "events": deepcopy(events),
-            "billing_total": None, "provider_request_count": None,
-            "limits": "HA trace statistics may omit cache writes, tool fees and retries; events are not request counts"}
 
 
 async def _settled(hass, replays, plan, recording, today, **kwargs):

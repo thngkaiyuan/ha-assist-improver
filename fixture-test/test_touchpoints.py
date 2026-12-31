@@ -22,7 +22,7 @@ from recordings import REPLAY_ENTITIES, before
 from test_ai_roles import anthropic_entry, register_task
 from test_interception import TARGET, register_api
 from test_milestone1 import fake_entry, recording_hass, request  # noqa: F401 - recording_hass is a fixture.
-from test_simulate import pressed, recording, run, setup
+from test_simulate import recording, run, setup
 from custom_components.assist_improver import (ai_setup, async_setup_entry, async_unload_entry, recorder,
                                                simulate, touchpoints)
 from custom_components.assist_improver.const import DOMAIN
@@ -300,17 +300,6 @@ async def test_a_break_in_a_replays_worker_stops_it_as_the_machinerys_fault_neve
     [kept] = runtime.replays.items.values()
     assert kept["status"] == "infrastructure_failure" and kept["error"]["type"] == "Broken"
     assert client.requests == [] and _issues(hass) == [issue]
-
-
-@pytest.mark.asyncio
-async def test_a_replay_goes_on_without_the_providers_usage_where_home_assistants_traces_changed(
-        replay_hass, monkeypatch, effect_guards):
-    record = recording()
-    _, client, runtime = await setup(replay_hass, monkeypatch, record)
-    _gone(monkeypatch, "conversation_trace")
-    client.blocks = before(record) + pressed(1, 4)
-    assert (await run(replay_hass, runtime))["validated"]
-    assert [r["usage"]["events"] for r in runtime.replays.items.values()] == [[], []]
 
 
 @pytest.mark.asyncio

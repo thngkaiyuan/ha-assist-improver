@@ -225,9 +225,9 @@ async def test_the_worker_process_answers_as_a_sandbox_in_this_process_does(hass
 async def test_a_turns_answer_from_the_worker_process_carries_what_a_replay_keeps_of_it_the_turns_own(
         hass, provider_process, monkeypatch):
     """Each turn's answer crosses from the worker with all a replay keeps of it (simulate.Trial._turn): the words the
-    turn added and its reply, the provider's usage, the watched devices' attributes, the turn's own
-    changes, commands, calls beyond the home and what wasn't simulated, and its call log. So does the home's living on
-    to the next one (Trial._lives_on): what the requests did meanwhile, and the home then."""
+    turn added and its reply, the watched devices' attributes, the turn's own changes, commands, calls beyond the home
+    and what wasn't simulated, and its call log. So does the home's living on to the next one (Trial._lives_on): what
+    the requests did meanwhile, and the home then."""
     await assist_home(hass, REPLAY_ENTITIES)
     record = prepared_recording()
     agent, client = await bind_agent(hass, record, PROFILE)
@@ -246,11 +246,10 @@ async def test_a_turns_answer_from_the_worker_process_carries_what_a_replay_keep
         second = await home.turn(two, agent_id, home.id)
     finally:
         await home.stop()
-    kept = {"content", "reply", "usage", "attributes", "changes", "commands", "outside", "actions", "unemulated"}
+    kept = {"content", "reply", "attributes", "changes", "commands", "outside", "actions", "unemulated"}
     assert kept <= set(first) and kept <= set(second)
     assert [m["role"] for m in first["content"]] == ["assistant", "tool_result", "assistant"]
     assert first["content"][-1]["content"] == first["reply"]["speech"]["plain"]["speech"] == "Done."
-    assert first["usage"] and second["usage"]
     assert [t["attributes"][TARGET]["friendly_name"] for t in (first, second)] == ["Fixture relay"] * 2
     assert moves(first["changes"]) == [{"entity_id": TARGET, "old": "on", "new": "off"}]
     assert first["commands"] == [{"entity_id": TARGET, "service": "switch.turn_off", "data": {}}]

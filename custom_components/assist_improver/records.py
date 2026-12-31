@@ -309,7 +309,6 @@ class ReplayEntry(TypedDict, total=False):
     # cancelled.
     error: dict | None  # type, message, and the turn it stopped at once it was saying its turns (DETAILS P6.6.5).
     notes: list[str]
-    usage: dict | None
     said: list[int]
     steps: list[dict]  # Each turn said (a test's before its branch: its baseline's): turn, input, reply, output,
     # changes (simulation.told), external_calls, a baseline's home after it (sandbox.moved), ...

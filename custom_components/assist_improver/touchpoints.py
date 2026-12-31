@@ -119,7 +119,7 @@ TOUCHPOINTS = {
                                "changes.py"),
     # Usage: what a provider reports for the improver's own calls, and for a replay's turns.
     "conversation_trace": Touchpoint("homeassistant.components.conversation:trace", "usage",
-                                     "reflective.py, sandbox.py", ("async_conversation_trace", "async_get_traces")),
+                                     "reflective.py", ("async_conversation_trace",)),
     # Home Assistant's own tools for the proposer and reviewer: the improver's system user, which they run as (built-in
     # integrations make system users this way; it isn't documented for others).
     "system_users": Touchpoint("homeassistant.auth:AuthManager", "ha_tools", "service_user.py",

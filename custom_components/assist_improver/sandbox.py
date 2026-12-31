@@ -41,10 +41,9 @@ from .const import DOMAIN
 from .digest import kept, requests_of
 from .happened import named
 from .recorder import Actions, change_record
-from .reflective import reported
 from .serialization import plain
 from .simulation import causes, its_own
-from .touchpoints import guarded, relied_on, resolve
+from .touchpoints import relied_on, resolve
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -883,16 +882,15 @@ async def run_turn(hass, text, conversation_id, context, language, agent_id, dev
     the assistant renders its prompt, builds its tools, asks its model and runs each tool call here, at once, as it
     comes, waits inside them passing at once (_tool_windows), never past until (the next recorded turn's time, ISO;
     None: none). Its answer: what the turn added to the chat log after the person's words (each as HA gives it), the
-    provider's usage as Home Assistant's trace of the conversation has it, the watched entities' attributes after, the
-    turn's call log (each action it set off, a script's own among them, as recorded at home: recorder.Actions), and
-    once everything the turn set off has run or until came (snapshot), the home's changes, commands and calls beyond it
-    (outside), and what of it wasn't simulated (unemulated), the turn's own; and what caused the changes so far
-    (caused: simulation.causes)."""
+    watched entities' attributes after, the turn's call log (each action it set off, a script's own among them, as
+    recorded at home: recorder.Actions), and once everything the turn set off has run or until came (snapshot), the
+    home's changes, commands and calls beyond it (outside), and what of it wasn't simulated (unemulated), the turn's
+    own; and what caused the changes so far (caused: simulation.causes)."""
     from homeassistant.components import conversation
     from homeassistant.core import Context
     from homeassistant.helpers import chat_session
     sandbox = hass.data[SANDBOX_KEY]
-    marks, traced = {k: len(getattr(sandbox, k)) for k in MARKED}, _traces(hass)
+    marks = {k: len(getattr(sandbox, k)) for k in MARKED}
     asked = sandbox.asked
     sandbox.actions.watch(None, context["id"], actions := [])  # As a recording keeps them (DETAILS P8.2.10).
     async with _windows(hass, _epoch(until)) as window:
@@ -909,10 +907,9 @@ async def run_turn(hass, text, conversation_id, context, language, agent_id, dev
                 result = await conversation.async_converse(hass, text, language=language, agent_id=agent_id, **said,
                                                            extra_system_prompt=extra_system_prompt)
                 reply, sandbox.asked = result.response.as_dict(), asked and result.continue_conversation
-    usage = [stats for i, trace in _traces(hass).items() if i not in traced for stats in reported(trace)]
     found = await snapshot(hass, watch, until)
     sandbox.requests |= requests_of({"prepared": {"context": {"context": context}}, "actions": actions})
-    return {"content": added, "reply": plain(reply), "usage": usage, "attributes": plain(found["attributes"]),
+    return {"content": added, "reply": plain(reply), "attributes": plain(found["attributes"]),
             **{k: plain(found[k][marks[k]:]) for k in marks if k != "unsimulated"},
             "actions": list(actions),
             "caused": causes(sandbox.changes, sandbox.requests),  # What moved between turns can act in a later one.
@@ -956,14 +953,6 @@ async def _heard(hass, text, voice, added, actions, window, **said):
     if error := ran.get(assist_pipeline.PipelineEventType.ERROR):
         raise HomeAssistantError((added[-1].get("content") if added else None) or error["message"])
     return ran[assist_pipeline.PipelineEventType.INTENT_END]["intent_output"]["response"]
-
-
-def _traces(hass):
-    """Home Assistant's latest traces of its conversations, by ID: each holds what the provider reported of its calls
-    (reflective.reported). None while Home Assistant has changed them: the usage is unknown, and the replay goes on."""
-    with guarded(hass, "conversation_trace"):
-        return {trace.trace_id: trace for trace in resolve("conversation_trace").async_get_traces()}
-    return {}
 
 
 def home_now(hass):
