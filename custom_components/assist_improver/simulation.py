@@ -12,7 +12,7 @@ from . import happened, targets
 from .cases import CaseError, calls_in
 from .digest import request_of
 from .happened import at_home, for_others
-from .standin import MOVERS, TARGETS, UNDERWAY, attribute_of
+from .standin import MOVERS, TARGETS, UNDERWAY, attribute_of, trigger_only
 
 FOLLOW_ON = 10  # Seconds within which a same-device change counts as a follow-on of an assistant change.
 RECENT = 5  # Seconds after a command that Home Assistant puts what its device reports down to it (soon).
@@ -357,15 +357,17 @@ def reports_movement(recording):
 def setting_off(transitions):
     """Transitions as a reproduction compares them: a device that reports its movement by where it set off for (a
     garage door closing), not by its getting there (closed), which its travel time puts before the reply or after it;
-    a script started in the turn by its starting, not its getting done, which the devices it waits on put before the
-    reply or after it (one waiting on a device slow to wake). A script stopped is compared."""
-    started, out = set(), []
+    what only shows when it was used (standin.trigger_only: a scene, a button, a script) by its being used, never when,
+    nor when a script got done. A script stopped is compared."""
+    used, out = set(), []
     for t in transitions:
-        if t["entity_id"].startswith("script.") and t["new"] == "on":
-            started.add(t["entity_id"])
-        elif (t["old"], t["new"]) in SETTLES or (t["entity_id"] in started and t["new"] == "off"):
-            continue
-        out.append(t)
+        entity = t["entity_id"]
+        if t["new"] != "off" and trigger_only(entity.split(".", 1)[0]):
+            if entity not in used:
+                out.append({"entity_id": entity, "old": None, "new": "used"})
+            used.add(entity)
+        elif (t["old"], t["new"]) not in SETTLES and entity not in used:
+            out.append(t)
     return out
 
 

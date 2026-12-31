@@ -532,7 +532,7 @@ async def test_a_conversation_replays_as_it_went_whichever_way_assist_did_it(has
 
 
 OFF, MOTION = {"trigger": "state", "entity_id": TARGET, "to": "off"}, "binary_sensor.motion"
-PUMP, LAMP = "switch.pump", "light.lamp"
+PUMP, LAMP, EVENING = "switch.pump", "light.lamp", "scene.evening"  # The scene turns the fan on.
 A_MINUTE = {**OFF, "for": "00:01:00"}
 
 
@@ -599,27 +599,35 @@ def at_home(record, *changes, call_log=True):
                     act("switch.turn_on", FAN), trigger=OFF), None,
      [(180, MOTION, "off", None), (180.1, FAN, "on", "a")], [1, 2]),
     (300, automated(act("switch.turn_on", PUMP)), None, [(62, PUMP, None, "a")], [1]),
+    (300, [], None, [(2.1, EVENING, "2026-03-01T06:00:12+00:00", ""), (2.2, FAN, "on", "")], [1, 2]),
     (300, [], None, [(2.1, TARGET, "on", "a")], None),
 ], ids=["there and back, for a minute", "a script run, for a minute", "for a minute, after what it set off",
         "for a minute, past the next words", "a wait, past the next words", "a script's wait, past the next words",
         "a script's wait, as the next words come", "a wait, over as the next turn's goes on", "a setting, for a minute",
         "a setting, set again after a wait", "waits for motion", "one that fails, for a minute",
-        "put back by an automation gone since"])
+        "a scene", "put back by an automation gone since"])
 @pytest.mark.parametrize("call_log", [True, False], ids=["", "no call log"])
 @pytest.mark.asyncio
 async def test_what_a_request_does_late_is_its_own_whenever_it_comes(
         hass, monkeypatch, effect_guards, provider, gap, automations, steps, changes, said, call_log):
-    """Assist switches the relay off, after running the household's script in some, and that does more later: before the
-    next words, after them, or after the last reply. The replay does the same, compared as that request's doing (DETAILS
-    P6.6.1), and ends as the conversation did. So does a test of a change, which says turn 2, where the person wants the
-    fan off again, only if it's on by then (said: its turns). A home that no longer does it (None) isn't reproduced."""
+    """Assist switches the relay off, after running the household's script or scene in some, and that does more later:
+    before the next words, after them, or after the last reply. The replay does the same, as that request's doing
+    (DETAILS P6.6.1), and ends as the conversation did. So does a test of a change, which says turn 2, where the person
+    wants the fan off again, only if it's on by then (said: its turns). A home that has since put back what the request
+    did at once (None) isn't reproduced."""
     record = conversation(timedelta(seconds=gap))
     for entity_id, state in ((FAN, "off"), (PUMP, "off"), (MOTION, "on"), ("script.slow", "off")):
         device(record, entity_id, state)
     device(record, LAMP, "on", brightness=255, supported_color_modes=["brightness"], color_mode="brightness")
+    device(record, EVENING, "unknown")
+    for turn in record["turns"]:
+        turn["source"]["scenes"] = [{"id": "evening", "name": "Evening", "entities": {FAN: "on"}}]
+        turn["source"]["entities"][EVENING] |= {"platform": "homeassistant", "unique_id": "evening"}
     at_home(record, *changes, call_log=call_log or None in (state for _, _, state, *_ in changes))
-    slow = {by: [call("intent__HassTurnOn", name="Slow")] for _, e, state, by, *_ in changes if state and "slow" in e}
-    says = [*relay_off(*slow.get("", [])), *([slow["2"]] if "2" in slow else []), [{"type": "text", "text": "Ok."}]]
+    names = {"script.slow": "Slow", EVENING: "Evening", TARGET: "Fixture relay"}
+    asks = {by: [call("intent__HassTurnOn", name=names[e])] for _, e, state, by, *_ in changes
+            if by == "2" or state and by == "" and e in names and e != TARGET}
+    says = [*relay_off(*asks.get("", [])), *([asks["2"]] if "2" in asks else []), [{"type": "text", "text": "Ok."}]]
     found, _ = await replayed(hass, monkeypatch, record, deepcopy(says), through=2, automations=automations,
                               scripts=steps and {"slow": {"alias": "Slow", "sequence": steps}})
     assert found["status"] == ("reproduced" if said else "not_reproducible"), found.get("error")
@@ -632,7 +640,8 @@ async def test_what_a_request_does_late_is_its_own_whenever_it_comes(
         test = await simulate.Trial(hass, simulate.after_plan(plan, {}, goals), record, today, goals=goals).run()
         assert (test["status"], test["said"]) == ("done", said), test.get("error")
         last = {e: (state, by) for _, e, state, by, *_ in changes}
-        ends = {e: [(state, BY_ASSISTANT)] if state else [] for e, (state, by) in last.items() if by is not None}
+        ends = {e: [(state, BY_ASSISTANT)] if state else [] for e, (state, by) in last.items()
+                if by is not None and e != EVENING}  # Its state is when it was used.
         for did in (found["steps"], test["steps"]):
             home = measures.replay_view(recording_turns(record), SessionView(record), did)
             assert {e: [(c["new"], c["by"]) for c in home.changes.get(e, [])[-1:]] for e in ends} == ends

@@ -595,6 +595,15 @@ async def test_a_script_is_compared_by_its_start_not_by_when_it_got_done(hass, m
     assert setting_off(stopped) == stopped
 
 
+def test_what_only_shows_when_it_was_used_is_compared_by_whether_it_was():
+    """A scene's state is the time it was last used, a button's too: never the same in a replay."""
+    used = [{"entity_id": e, "old": old, "new": new} for e, old, new in (
+        ("scene.evening", "unknown", "2026-03-01T06:00:11+00:00"), ("button.bell", "2026-02-28T09:00:00+00:00",
+                                                                    "2026-03-01T06:00:12+00:00"),
+        ("scene.evening", "2026-03-01T06:00:11+00:00", "2026-03-01T06:00:13+00:00"))]
+    assert setting_off(used) == [{"entity_id": e, "old": None, "new": "used"} for e in ("scene.evening", "button.bell")]
+
+
 def test_only_others_moves_carry_over_between_turns_not_assists_own_once_home_assistant_stopped_naming_its_request():
     """Between turns only others' moves carry over (DETAILS P6.2.8). Assist's own include a door it set closing
     getting there after Home Assistant stopped putting it down to the request, also once the next turn has begun, and

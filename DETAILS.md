@@ -576,9 +576,9 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     ends as in the conversation, in the same turns, with side effects left on the same devices. What the request
     changed is what Home Assistant's contexts tie to it, down any chain, whichever turn it came in: the replay's turn
     does at least what came by 5 seconds after the reply, and of the rest, on each device, as much as it has time for,
-    in order. A device only an action's result names may have moved by itself (someone at its switch), so a replay
-    isn't held to that, and it carries over between turns as others' changes do (P6.2.8). (Kai, 2026-10-24: "The
-    former sounds good"; MILESTONE-6.md; ROADMAP.md)
+    in order. A scene, a button or a script counts as used, never when. A device only an action's result names may have
+    moved by itself (someone at its switch), so a replay isn't held to that, and it carries over between turns as
+    others' changes do (P6.2.8). (Kai, 2026-10-24: "The former sounds good"; MILESTONE-6.md; ROADMAP.md)
   - **P6.6.2** An objection (or a filing) the baseline doesn't show still open is set aside for that test: the
     friction didn't happen again, so it can't be told either way, and its turn is said (P6.4). So is a question the
     baseline answered otherwise at any reply of its run, with the steps and filing under it (a reply varies from run
