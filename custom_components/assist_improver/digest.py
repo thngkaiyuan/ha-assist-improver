@@ -55,12 +55,14 @@ def kept(change, requests=(), machinery=(), cut=()):
     return "change"
 
 
+def request_of(turn):
+    """The context ID of a turn's request, which the changes Assist makes for it carry; None where it wasn't kept."""
+    return (((turn.get("prepared") or {}).get("context") or {}).get("context") or {}).get("id")
+
+
 def requests(recording):
-    """The context IDs of a conversation's requests, which the changes Assist makes for them carry."""
-    found = {(((t.get("prepared") or {}).get("context") or {}).get("context") or {}).get("id")
-             for t in recording.get("turns", [])}
-    found.discard(None)
-    return found
+    """The context IDs of a conversation's requests (request_of)."""
+    return {request_of(t) for t in recording.get("turns", [])} - {None}
 
 
 def machinery(recording, pipeline=None):

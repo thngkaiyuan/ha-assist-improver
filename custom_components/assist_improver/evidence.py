@@ -35,15 +35,15 @@ from . import clock, happened, targets
 from .analyzer import done, reached
 from .cases import CaseError, recording_turns, replayable_turns
 from .changes import RESOLVING, changed, setup_from_changes
-from .exploration import BY_ASSISTANT
+from .exploration import SessionView
 from .failures import contained
 from .instructions import assistant_config, is_edit, target
 from .replay import today as setup_today
-from .sandbox import SANDBOX_KEY, Sandbox, observe, seed, seed_options, set_up, setup_of
+from .sandbox import GAP_SECONDS, SANDBOX_KEY, Sandbox, observe, seed, seed_options, set_up, setup_of
 from .serialization import plain
 from .sessions import applies, footprint
 from .simulate import agent_of
-from .simulation import ended, moved_by_others, recorded
+from .simulation import BY_ASSISTANT, causes, ended, entry, moved_by_others, recorded, told
 from .snapshot import at_moment, on_today, renamed, renaming
 from .touchpoints import Broken
 from .weeks import week
@@ -135,9 +135,20 @@ def normalize(data):
     return {"result": data.get("result", data)}
 
 
+async def _finished(hass, doing):
+    """What an awaitable gives once it has finished, its waits passing at once (clock.Window; DETAILS P6.9.2). One still
+    running a day later, or once that has taken GAP_SECONDS (it waits for what never comes, or never stops acting), is
+    stopped, and fails saying so."""
+    task = asyncio.ensure_future(doing)
+    found = await hass.loop.settle(hass.loop.clock.now() + 86400, clock.REAL_MONOTONIC() + GAP_SECONDS, task)
+    if not task.done():  # Cancelled (Loop.settle), and with it the script it ran.
+        raise TimeoutError(f"still running a day later, or after {GAP_SECONDS} s of running it here: stopped")
+    return found
+
+
 async def _call(hass, api, name, args):
     try:
-        result = await api.async_call_tool(llm.ToolInput(tool_name=name, tool_args=deepcopy(args)))
+        result = await _finished(hass, api.async_call_tool(llm.ToolInput(tool_name=name, tool_args=deepcopy(args))))
     except HomeAssistantError as err:
         return {"error": type(err).__name__, "detail": str(err)[:200]}
     except Exception as err:  # noqa: BLE001 - a call HA can't run here is a fact too, not a crash.
@@ -161,12 +172,12 @@ async def _replay(recording, today, setup=None):
     turns = replayable_turns(recording)
     if not turns or (context := _context(turns[0])) is None:
         return None
+    out, view = [], SessionView(recording)
     sandbox = await _start(recording, turns[0], today, setup)
-    out = []
     try:
         for index, turn in enumerate(turns):
             if index:
-                moves = [moved_by_others(recording, turns, turn)]
+                moves = moved_by_others(view, turns, turn)
                 await sandbox.run(lambda hass: observe(hass, turn["source"], moves))
             context = _context(turn) or context
             calls = [c for c in turn["calls"] if not c.get("external")]
@@ -178,7 +189,6 @@ async def _replay(recording, today, setup=None):
                 return [(turn["number"], c["tool_name"], c["tool_args"], await _call(hass, api, c["tool_name"],
                                                                                   c["tool_args"])) for c in calls]
             out += await sandbox.run(run)
-            await sandbox.run(lambda hass: hass.async_block_till_done())
     finally:
         await sandbox.stop()
     return out
@@ -391,8 +401,8 @@ class Evidence:
 
 
 async def run_scripts(recording, turn, today, setup, scripts, goals):
-    """In the worker: each script run in a sandbox at the goal's starting state, and each goal (goal_targets) checked
-    against what they did."""
+    """In the worker: each script run in a sandbox at the goal's starting state, under one request of their own, and
+    each goal (goal_targets) checked against what they did."""
     names = [f"script.{s}" for s in scripts]
     try:
         sandbox = await _start(recording, turn, today, setup)
@@ -401,25 +411,28 @@ async def run_scripts(recording, turn, today, setup, scripts, goals):
     except Exception as err:  # noqa: BLE001 - HA couldn't load the change: that's the fact.
         return {"scripts": names, "loads": False, "why": str(err)[:300]}
     try:
-        runs = []
+        runs, request, calls = [], Context(), []  # calls: the scripts' own, and those they set off.
+        sandbox.actions.watch(None, request.id, calls)
         for object_id in scripts:
-            before, called = len(sandbox.transitions), len(sandbox.calls)
+            before, called = len(sandbox.changes), len(calls)
 
             async def run(hass, object_id=object_id):
-                await hass.services.async_call("script", object_id, blocking=True)
+                await hass.services.async_call("script", object_id, blocking=True, context=request)
                 await hass.async_block_till_done()
+            failed = {}
             try:
-                await sandbox.run(run)
-                said = happened.announcements([], [{"action": f"{d}.{s}", "data": data} for d, s, data
-                                                   in sandbox.calls[called:]], sandbox.home)  # What its calls carried.
-                runs.append({"script": f"script.{object_id}", "devices_changed": [
-                    f"{t['entity_id']}: {t['old']}→{t['new']}" for t in sandbox.transitions[before:]],
-                    **({"spoken": [f"{s['message'] or s.get('media') or ''!r} on "  # Its words, or its audio.
-                                   f"{', '.join(sorted(s['targets'])) or 'no device'}" for s in said]} if said else {})})
-            except Exception as err:  # noqa: BLE001
-                runs.append({"script": f"script.{object_id}", "error": str(err)[:300]})
+                await sandbox.run(lambda hass: _finished(hass, run(hass)))
+            except Exception as err:  # noqa: BLE001 - what it did till then counts too.
+                failed = {"error": str(err)[:300]}
+            said = happened.announcements([], calls[called:], sandbox.home)  # What its calls carried.
+            runs.append({"script": f"script.{object_id}", "devices_changed": [
+                f"{c['entity_id']}: {c['old']}→{c['new']}" for c in _made(sandbox, request, calls)[before:]
+                if c["by"] == BY_ASSISTANT and c["old"] != c["new"]],
+                **({"spoken": [f"{s['message'] or s.get('media') or ''!r} on "  # Its words, or its audio.
+                               f"{', '.join(sorted(s['targets'])) or 'no device'}" for s in said]} if said else {}),
+                **failed})
         final = await sandbox.run(lambda hass: _states(hass, [g["entity_id"] for g in goals if g["kind"] == "state"]))
-        view = _ran(sandbox)
+        view = _ran(sandbox, request, calls)
         checks = [_checked(view, goal, final) for goal in goals]
         return {"scripts": names, "loads": True, "runs": runs, "goal_devices": checks,
                 "reaches_goal": bool(checks) and all(c["reached"] for c in checks),
@@ -428,17 +441,23 @@ async def run_scripts(recording, turn, today, setup, scripts, goals):
         await sandbox.stop()
 
 
-def _ran(sandbox):
+def _made(sandbox, request, calls):
+    """Each change logged in a sandbox since it was seeded, and whether these scripts made it (simulation.told), as a
+    turn that said nothing: request: the context they ran in; calls: their call log."""
+    turn = {"prepared": {"context": {"context": {"id": request.id}}}, "messages": [], "actions": calls}
+    return told([entry(c, 1) for c in sandbox.changes], {1: turn}, sandbox.home,
+                causes(sandbox.changes, {request.id}))
+
+
+def _ran(sandbox, request, calls):
     """What the scripts did in a sandbox, as the analysis reads a turn (turn 1 of a view: analyzer.reached and done):
-    the home as it was seeded, each change since, by Assist, and every call since as the turn's call log."""
-    from datetime import datetime, timedelta
+    the home as it was seeded, each change since (_made), and their calls as the turn's call log."""
     from types import SimpleNamespace
-    start, changes = datetime.fromisoformat(sandbox.home.get("at") or "2000-01-01T00:00:00+00:00"), {}
-    for n, change in enumerate(sandbox.changes, 1):
-        changes.setdefault(change["entity_id"], []).append({
-            **change, "at": (start + timedelta(milliseconds=n)).isoformat(), "during_turn": 1, "by": BY_ASSISTANT})
+    changes = {}
+    for change in _made(sandbox, request, calls):
+        changes.setdefault(change["entity_id"], []).append(change)
     return SimpleNamespace(source=sandbox.home, sources=[sandbox.home], calls={1: []}, changes=changes,
-                           actions={1: [{"action": f"{d}.{s}", "data": data} for d, s, data in sandbox.calls]})
+                           actions={1: calls})
 
 
 def _checked(view, goal, final):
@@ -522,7 +541,6 @@ def _render_error(err):
 
 async def _states(hass, entity_ids):
     """Each entity's state and attributes now, in plain form; none for one with no state."""
-    await hass.async_block_till_done()
     return {e: {"state": found.state, "attributes": plain(dict(found.attributes))} for e in entity_ids
             if (found := hass.states.get(e)) is not None}
 

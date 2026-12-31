@@ -416,8 +416,8 @@ class Server:
         result = await self.sandbox.run(lambda hass: call_tool(hass, self.api, tool_input))
         return {"data": result.data, "error": result.error}
 
-    async def op_home_observe(self, source, moves=()):
-        await self.sandbox.run(lambda hass: observe(hass, source, moves))
+    async def op_home_observe(self, source, moves):
+        return await self.sandbox.run(lambda hass: observe(hass, source, moves))
 
     async def op_home_snapshot(self, attributes=(), until=None):
         return await self.sandbox.run(lambda hass: snapshot(hass, attributes, until))

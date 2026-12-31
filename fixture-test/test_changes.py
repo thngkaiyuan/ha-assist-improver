@@ -6,7 +6,7 @@ import pytest
 import pytest_asyncio
 
 from conftest import assist_home
-from recordings import REPLAY_ENTITIES, SCRIPT, TARGET, at_home, bind_agent, make_recording, recorded_today
+from recordings import REPLAY_ENTITIES, SCRIPT, TARGET, at_home, bind_agent, make_recording, moves, recorded_today
 from custom_components.assist_improver.cases import CaseError, recording_turns
 from custom_components.assist_improver.changes import setup_from_changes
 from custom_components.assist_improver.replay import SandboxHome
@@ -161,7 +161,7 @@ async def test_a_generated_hypothesis_replays_with_its_changes(hass, monkeypatch
     hass.states.async_set(TARGET, "LIVE")
     result = await Trial(hass, after_plan(before, setup, []), record, today, setup=setup).run()
     assert result["status"] == "done", result["error"]
-    assert [t["new"] for t in result["steps"][0]["transitions"] if t["entity_id"] == TARGET] == ["off", "on"]
+    assert [t["new"] for t in moves(result["steps"][0]["changes"]) if t["entity_id"] == TARGET] == ["off", "on"]
     assert "PREFERENCE_MARKER" in client.requests[0]["system"][0]["text"]  # The changed instructions, as HA renders them.
     assert "script__open_the_garage" in {t["name"] for t in client.requests[0]["tools"]}
     assert hass.states.get(TARGET).state == "LIVE" and effect_guards == []

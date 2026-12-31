@@ -173,7 +173,7 @@ def test_a_setting_is_a_field_an_action_sets_it_with_not_one_another_action_take
     assert targets.problems(source, fan, "on", {"percentage": 67}) == []
     stepped = {"number": 1, "source": source, "actions": [{"action": "fan.increase_speed",
                                                            "data": {"entity_id": fan, "percentage_step": 50}}]}
-    assert assist_settings({"turns": [stepped]}, stepped) == {}
+    assert assist_settings(None, stepped) == {}
     assert "entity_id" not in targets.settable("tts")
     assert {"volume_level", "is_volume_muted", "media_content_id", "media_content_type"} <= set(
         targets.settable("media_player"))
@@ -223,7 +223,8 @@ def test_a_setting_is_the_attribute_its_device_reports_whatever_its_field_or_pro
 def test_the_before_compares_a_setting_as_its_device_shows_it_whatever_the_field_that_set_it_is_called():
     """DETAILS P6.6.1: the settings the recorded Assist's calls set are compared with a replay's devices by the
     attribute each shows them as: a cover's position as current_position, a remote's activity as current_activity. A
-    replay that leaves them as the calls asked goes as it went; one that leaves them otherwise doesn't."""
+    replay that leaves them as the calls asked goes as it went; one that leaves them otherwise doesn't. A call after
+    the reply (its script waited) is told apart: a replay may be there already, or not."""
     from homeassistant.components.cover import CoverEntityFeature
     from homeassistant.components.remote import RemoteEntityFeature
     from custom_components.assist_improver.simulation import assist_settings, same_settings
@@ -233,16 +234,19 @@ def test_the_before_compares_a_setting_as_its_device_shows_it_whatever_the_field
                                                 "supported_features": CoverEntityFeature.SET_POSITION}},
         remote: {"state": "on", "attributes": {"current_activity": "Music", "activity_list": ["Music", "Watch TV"],
                                                "supported_features": RemoteEntityFeature.ACTIVITY}}}}
-    turn = {"number": 1, "source": source, "actions": [
+    turn = {"number": 1, "source": source, "ended": "2026-01-01T09:00:05+00:00", "actions": [
         {"action": "cover.set_cover_position", "data": {"entity_id": blind, "position": 50}},
-        {"action": "remote.turn_on", "data": {"entity_id": remote, "activity": "Watch TV"}}]}
-    asked = assist_settings({"turns": [turn]}, turn)
-    assert asked == {blind: {"current_position": 50}, remote: {"current_activity": "Watch TV"}}
+        {"action": "remote.turn_on", "data": {"entity_id": remote, "activity": "Watch TV"}},
+        *({"action": "cover.set_cover_position", "at": f"2026-01-01T09:0{minute}:00+00:00",
+           "data": {"entity_id": blind, "position": position}} for minute, position in ((1, 20), (2, 100)))]}
+    asked = assist_settings(None, turn)
+    assert asked == {blind: [{"current_position": p} for p in (50, 20, 100)],
+                     remote: [{"current_activity": "Watch TV"}]}
     for entity, name, as_asked, otherwise in ((blind, "current_position", 50, 20),
                                               (remote, "current_activity", "Watch TV", "Music")):
         domain, shows = entity.split(".", 1)[0], source["states"][entity]["attributes"]
         for left, same in ((as_asked, True), (otherwise, False)):
-            assert same_settings(domain, asked[entity], {**shows, name: left}, targets.shown(source, entity)) is same
+            assert same_settings(domain, asked[entity][0], {**shows, name: left}, targets.shown(source, entity)) is same
 
 
 def test_valid_states_and_settings_come_from_home_assistant_not_a_copy_of_its_lists():

@@ -1,5 +1,7 @@
 """Facts from HA's own engine about a hypothesis: implementation, regressions, capabilities."""
 
+import asyncio
+
 import pytest
 
 from recordings import SCRIPT, TARGET, make_recording, recorded_today, relay_renamed
@@ -48,6 +50,80 @@ async def test_a_script_is_run_from_the_goals_starting_state(hass, effect_guards
     wrong = script("press_the_relay", act("switch.turn_on"))  # Only "on": not a press.
     facts = await Evidence(found, TODAY).implementation(hypothesis(wrong), Evidence(found, TODAY).setup(hypothesis(wrong)))
     assert facts[0]["each_script_alone"][0]["runs"] and facts[0]["reaches_goal"] is False and effect_guards == []
+
+
+@pytest.mark.asyncio
+async def test_what_the_home_does_by_itself_while_a_script_runs_is_never_the_scripts(hass, effect_guards):
+    """The household's automation turns the relay off each second, on its own: a script that only waits meanwhile
+    changed nothing, and doesn't reach the goal of having it off."""
+    record = make_recording()
+    itself = {"id": "each_second", "alias": "Each second", "actions": [act("switch.turn_off")],
+              "triggers": [{"trigger": "time_pattern", "seconds": "/1"}]}
+    analysis = {"recording_id": record["id"], "extra_turns": [2, 3], "goals": [
+        {"turn": 1, "summary": "Relay off", "kind": "state", "entity_id": TARGET, "state": "off"}]}
+    evidence = Evidence(Sessions([analysis], [SessionView(record)]),
+                        recorded_today(record, scripts={}, automations=[itself]))
+    waits = hypothesis(script("waits", {"delay": {"milliseconds": 1500}}))
+    [fact] = await evidence.implementation(waits, evidence.setup(waits))
+    [alone] = fact["each_script_alone"]
+    assert alone["goal_devices"][0]["now"] == "off"  # The automation ran.
+    assert fact["reaches_goal"] is False and effect_guards == []
+    assert alone["runs"] == [{"script": "script.waits", "devices_changed": ["script.waits: off→on",
+                                                                            "script.waits: on→off"]}]
+
+
+@pytest.mark.asyncio
+async def test_a_script_that_sets_the_home_going_for_ever_is_stopped_and_said_so(hass, effect_guards, monkeypatch):
+    """An automation toggles the relay whenever it changes, so a script turning it off never stops acting."""
+    from custom_components.assist_improver import evidence as module
+    monkeypatch.setattr(module, "GAP_SECONDS", 3)  # Real seconds it gets.
+    record = make_recording()
+    again = {"id": "again", "alias": "Again", "mode": "queued", "actions": [act("switch.toggle")],
+             "triggers": [{"trigger": "state", "entity_id": TARGET}]}
+    evidence = Evidence(sessions()[0], recorded_today(record, scripts={}, automations=[again]))
+    off = hypothesis(script("a_off", act("switch.turn_off")))
+    async with asyncio.timeout(60):
+        [fact] = await evidence.implementation(off, evidence.setup(off))
+    [run] = fact["each_script_alone"][0]["runs"]
+    assert "3 s of running it here" in run["error"] and f"{TARGET}: on→off" in run["devices_changed"]
+    assert effect_guards == []
+
+
+@pytest.mark.asyncio
+async def test_a_script_reaches_a_goal_through_the_automations_it_sets_off(hass, effect_guards):
+    """The script turns the relay off, one automation then turns the lamp on, and another, on that, rings the bell: all
+    the script's. Two scripts checked together each say what they did and said themselves."""
+    record, speaker = with_lamp_and_bell(), "media_player.fixture_speaker"
+    for turn in record["turns"]:
+        turn["source"]["states"][speaker] = {
+            "entity_id": speaker, "state": "idle", "attributes": {"supported_features": 512}}  # It plays media.
+    says = lambda words: {**act("media_player.play_media", speaker), "data": {  # noqa: E731
+        "media_content_type": "music", "media_content_id": f"media-source://tts/fixture?message={words}"}}
+    follow = lambda name, entity_id, to, *actions: {  # noqa: E731
+        "id": name, "alias": name, "actions": list(actions),
+        "triggers": [{"trigger": "state", "entity_id": entity_id, "to": to}]}
+    today = recorded_today(record, scripts={}, automations=[
+        follow("one", TARGET, "off", act("light.turn_on", LAMP)), follow("two", LAMP, "on", act("button.press", BELL))])
+    lamp = {"turn": 1, "summary": "Lamp on", "kind": "state", "entity_id": LAMP, "state": "on"}
+    ring = {"turn": 1, "summary": "Ring", "kind": "action", "outcome": "command", "entity_ids": [BELL]}
+    relay = {"turn": 1, "summary": "Press", "kind": "sequence", "entity_id": TARGET, "states": ["off", "on"]}
+
+    async def fact(goals, *scripts):
+        analysis = {"recording_id": record["id"], "extra_turns": [], "goals": goals}
+        evidence = Evidence(Sessions([analysis], [SessionView(record)]), today)
+        [found] = await evidence.implementation(hypothesis(*scripts), evidence.setup(hypothesis(*scripts)))
+        return found
+    off = script("a_off", act("switch.turn_off"), says("Off"))
+    on = script("b_on", act("switch.turn_on"), says("On"))
+    found = await fact([lamp, ring], off)
+    changed = found["each_script_alone"][0]["runs"][0]["devices_changed"]
+    assert found["reaches_goal"] and f"{LAMP}: off→on" in changed and any(c.startswith(BELL) for c in changed)
+    together = (await fact([relay], off, on))["together"]
+    assert together["reaches_goal"] and [
+        (r["script"], [c for c in r["devices_changed"] if c.startswith(TARGET)], r["spoken"])
+        for r in together["runs"]] == [("script.a_off", [f"{TARGET}: on→off"], [f"'Off' on {speaker}"]),
+                                       ("script.b_on", [f"{TARGET}: off→on"], [f"'On' on {speaker}"])]
+    assert effect_guards == []
 
 
 @pytest.mark.asyncio

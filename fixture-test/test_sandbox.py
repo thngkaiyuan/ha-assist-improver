@@ -7,6 +7,7 @@ import time
 
 import pytest
 from homeassistant.core import Context, async_get_hass
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
 
 from recordings import kept_home
@@ -77,7 +78,7 @@ async def test_the_sandbox_keeps_what_the_recorder_keeps_the_voice_assistants_ma
             await hass.async_block_till_done()
             return home_now(hass)
         home = await sandbox.run(turn)
-        assert [t["entity_id"] for t in sandbox.transitions] == ["ai_task.household", "light.porch"]
+        assert [t["entity_id"] for t in sandbox.changes] == ["ai_task.household", "light.porch"]
         assert set(home) == {"ai_task.household", "light.porch"} and effect_guards == []
     finally:
         await sandbox.stop()
@@ -103,11 +104,11 @@ async def test_scripts_and_automations_run_in_the_sandbox(hass, effect_guards):
 
 
 async def logged(hass, action, data=None):
-    """A call made under a request of its own, with the call log a sandbox keeps of a turn (sandbox._call_log)."""
+    """A call made under a request of its own, with the call log a sandbox keeps of a turn (sandbox.run_turn)."""
     context = Context()
-    with sandbox_module._call_log(hass, {}, context.id) as actions:
-        await hass.services.async_call(*action.split("."), data or {}, blocking=True, context=context)
-        await hass.async_block_till_done()
+    hass.data[sandbox_module.SANDBOX_KEY].actions.watch(None, context.id, actions := [])
+    await hass.services.async_call(*action.split("."), data or {}, blocking=True, context=context)
+    await hass.async_block_till_done()
     return actions
 
 
@@ -888,7 +889,6 @@ async def test_every_entity_domain_has_a_stand_in_and_each_service_on_it_changes
     import voluptuous as vol
     from homeassistant.const import EVENT_STATE_CHANGED, EVENT_STATE_REPORTED, Platform
     from homeassistant.core import SupportsResponse, callback
-    from homeassistant.exceptions import HomeAssistantError
     from homeassistant.helpers.service import async_get_all_descriptions
     from custom_components.assist_improver.standin import standable
     sandbox = await started(every_domain(), "UTC")
@@ -1110,13 +1110,39 @@ async def test_a_gap_whose_waits_cant_pass_at_once_takes_its_real_seconds_then_t
     try:
         await sandbox.run(keep_busy)
         began = time.monotonic()
-        await sandbox.run(lambda h: observe(h, {"at": turn}))
+        await sandbox.run(lambda h: observe(h, {"at": turn}, {}))
         assert 0.5 <= time.monotonic() - began < 5
         assert await sandbox.run(now) >= datetime.fromisoformat(turn).timestamp()
     finally:
         busy.set()
         await sandbox.stop()
     assert effect_guards == []
+
+
+@pytest.mark.asyncio
+async def test_an_integrations_own_action_fails_only_where_it_failed_at_home_in_that_turn(hass, effect_guards):
+    """DETAILS P11.4: the relay didn't answer one of its integration's own actions in turn 1. Then, that one fails, and
+    whatever Home Assistant itself asks of the relay, but not the integration's other one. A turn later, none does."""
+    turns = [f"2026-03-01T06:0{n}:00+00:00" for n in (0, 1)]
+    sandbox = await started({**RELAY_AND_PORCH, "at": turns[0]}, "UTC", recorded={"failed": [
+        {"entity_id": "switch.relay", "errors": {"acme.blink": "It didn't answer"}, "at": turns[0]}]},
+        setup={"services": {"acme": {"blink": "none", "glow": "none"}}})
+
+    async def failing(h, at):
+        await observe(h, {"at": at}, {})
+        failed = []
+        for action in ("acme.blink", "acme.glow", "switch.turn_off"):
+            try:
+                await h.services.async_call(*action.split("."), {"entity_id": "switch.relay"}, blocking=True)
+            except HomeAssistantError as err:
+                failed.append((action, str(err)))
+        return failed
+    try:
+        found = [await sandbox.run(failing, at) for at in turns]
+    finally:
+        await sandbox.stop()
+    assert found == [[(a, "It didn't answer") for a in ("acme.blink", "switch.turn_off")], []]
+    assert [o["answer"] for o in sandbox.outside] == ["recorded", *["not simulated"] * 3] and effect_guards == []
 
 
 @pytest.mark.asyncio
@@ -1134,9 +1160,10 @@ async def test_others_move_on_a_helper_between_turns_goes_through_home_assistant
         moved = h.states.get("input_boolean.guest").state
         await h.services.async_call("input_boolean", "toggle", {"entity_id": "input_boolean.guest"}, blocking=True)
         return moved, h.states.get("input_boolean.guest").state
-    moves = [{"input_boolean.guest": {"state": "on", "attributes": {}, "removed": []}}]
+    moves = {"input_boolean.guest": {"state": "on", "attributes": {}, "removed": []}}
     try:
-        await sandbox.run(lambda h: observe(h, {"at": "2026-03-01T06:01:00+00:00"}, moves))
+        found = await sandbox.run(lambda h: observe(h, {"at": "2026-03-01T06:01:00+00:00"}, moves))
+        assert "input_boolean.guest" not in found["home"]  # A test that branches here makes the move itself.
         assert await sandbox.run(toggled) == ("on", "off")
     finally:
         await sandbox.stop()
@@ -1166,9 +1193,9 @@ async def test_a_timer_others_moved_between_turns_finishes_in_the_replay_only_if
         hass, effect_guards, was, moves, told, timer, light):
     """The hall's light goes off when its timer finishes, at 06:00:30 as the last turn found it running, and the next
     turn is at 06:01:00. Someone restarted, resumed, cancelled or paused the timer in between: the light stays on, the
-    timer tells only what it told at home, one running ends when it did there, and none of it is the replay's doing, nor
-    what it sets off (the porch and the gate). Left alone, it finishes once, by itself, as the desk's does. Another
-    device they moved (the den) is moved without a command, as ever."""
+    timer tells only what it told at home, which sets off what it did there (the porch), and one running ends when it
+    did there. Left alone, it finishes once, by itself, as the desk's does. Another device they moved (the den) is moved
+    without a command, as ever."""
     shown, running = {"supported_color_modes": ["onoff"]}, {"duration": "0:02:00", "remaining": "0:02:00"}
     seeded = home(**{"light.hall": ("on", shown), "light.porch": ("off", shown), "light.gate": ("off", shown),
                      "light.den": ("off", shown),
@@ -1194,7 +1221,8 @@ async def test_a_timer_others_moved_between_turns_finishes_in_the_replay_only_if
         heard = []
         for kind in ("started", "restarted", "cancelled", "paused", "finished"):
             h.bus.async_listen(f"timer.{kind}", lambda event, kind=kind: heard.append((event.data["entity_id"], kind)))
-        await observe(h, {"at": "2026-03-01T06:01:00+00:00"}, [{"timer.hall": move, **den} for move in moves])
+        for move in moves:
+            await observe(h, {"at": "2026-03-01T06:01:00+00:00"}, {"timer.hall": move, **den})
         return heard, *(h.states.get(e) for e in ("timer.hall", "light.hall", "light.den", "light.porch"))
     try:
         heard, *found, porch = await sandbox.run(next_turn)
@@ -1202,7 +1230,6 @@ async def test_a_timer_others_moved_between_turns_finishes_in_the_replay_only_if
         assert ("timer.desk", "finished") in heard and [s.state for s in found] == [timer, light, "on"]
         assert "light.den" not in {c["entity_id"] for c in sandbox.commands}
         if light == "on":
-            assert {c["entity_id"] for c in sandbox.changes} == {"timer.desk"}
             assert porch.state == ("on" if told else "off")
             assert timer != "active" or found[0].attributes["finishes_at"] == UNTIL["finishes_at"]
     finally:

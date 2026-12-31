@@ -38,8 +38,10 @@ from . import clock, standin
 from .cases import CaseError
 from .const import DOMAIN
 from .digest import kept
-from .recorder import Actions, acted
+from .happened import named
+from .recorder import Actions, change_record
 from .serialization import plain
+from .simulation import causes, its_own
 from .touchpoints import relied_on, resolve
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,8 +51,9 @@ THREAD_NAME = "assist-improver-sandbox"
 EXECUTOR_WORKERS = 64  # Threads for Home Assistant's blocking jobs, as its own loop has.
 TEARDOWN_TIMEOUT = 5  # Seconds the tasks left when a sandbox ends get to finish cancelling, as Home Assistant gives them.
 SANDBOX_LOG_LIMIT = 200
-# Real seconds the gap before a recorded turn may take (advance): well inside a worker call's limit, and far more than
-# a gap's waits need while they pass at once (an automation's whole week of runs every 30 s takes about 9).
+# Real seconds the gap before a recorded turn may take (advance), or a script or call that code checks
+# (evidence._finished): well inside a worker call's limit, and far more than their waits need while they pass at once
+# (an automation's whole week of runs every 30 s takes about 9).
 GAP_SECONDS = 30
 # Integrations a sandbox sets up for real (DETAILS P11.8), besides homeassistant, intent and llm (start), the storage
 # and YAML helpers the home has (setup_now's), the domains of the stand-ins' entities, and the improver for its
@@ -150,29 +153,6 @@ def _tool_windows(hass, conversation_id, cap):
         close()
 
 
-@contextmanager
-def _call_log(hass, held, request_id):
-    """In a sandbox's loop, while a turn runs: its call log, as a recording keeps one (recorder.Actions, DETAILS
-    P8.2.10): every action call under the turn's request (request_id: its context's), a script's own included, the
-    one a failing tool call of its conversation (held's) ended in marked with its error (recorder.acted). Each {at,
-    action, data, context, under?, error?}."""
-    subscribe, events = resolve("chat_log_subscribe"), resolve("chat_log_events")
-    log, actions, since = Actions(), [], [None]
-    log.watch(None, request_id, actions)
-
-    def heard(chat, kind, data):
-        if chat == held.get("conversation") and kind == events.CONTENT_ADDED:
-            since[0] = acted(actions, plain(data.get("content") or {}), since[0])
-    stop_calls = hass.bus.async_listen(EVENT_CALL_SERVICE, log.heard)
-    with relied_on("chat_log_subscribe"):
-        unsubscribe = subscribe(hass, heard)
-    try:
-        yield actions
-    finally:
-        unsubscribe()
-        stop_calls()
-
-
 STATS = {"started": 0, "start_seconds": 0.0, "slowest_start": 0.0, "assistants": 0, "assistant_seconds": 0.0,
          "slowest_assistant": 0.0}  # Diagnostics: where time goes.
 
@@ -190,8 +170,10 @@ class Sandbox:
         self.home = home or {}  # Today's home at the recorded moment (snapshot.at_moment), as seeded.
         self.setup = setup or {}  # Today's setup beyond the home (replay.setup_now): config entries, helpers, services.
         self.hass = self.loop = self.thread = None
-        self.commands, self.unsimulated, self.transitions = [], [], []
-        self.changes = []  # Each change of a state or its attributes: {entity_id, old, new, attributes_changed}.
+        self.commands, self.unsimulated = [], []
+        self.changes = []  # Each state change, as a conversation's log keeps one (recorder.change_record).
+        self.actions = Actions()  # The action calls under each request watched (run_turn, evidence.run_scripts).
+        self.requests = set()  # The requests of the turns run here, by their context's ID (run_turn).
         self.outside = []  # Each call beyond the home, as answered (outside): an outside receipt (DETAILS P11.7).
         # Each conversation's id here, by the id it has outside: Home Assistant starts a conversation it doesn't know
         # under an id of its own, as at home (run_turn).
@@ -200,16 +182,15 @@ class Sandbox:
         self.machinery = set()  # The voice assistant's own entities, as today's pipeline has them (digest.machinery).
         self.cut = set()  # The improver's own AI Tasks (settings.own_models).
         self.recorded = {}  # What the recording answered and failed (replay.recorded): answers to the same calls.
-        self.failures = {}  # (entity_id, turn's at) -> the error its command failed with then (recorded's failed).
+        self.failures = {}  # (entity_id, turn's at) -> {action that failed on it then: its error} (recorded's failed).
         self.calls = []  # Each service call, as Home Assistant tells of it (calling): (domain, service, data).
         self.groups = {}  # The stand-in entries' groups (_groups), by recorded config entry.
         self.standins = {}  # entity_id -> its stand-in (standin.StandIn).
         self.unheld = set()  # The states no integration here holds, seeded as they were (seed).
-        self.observing = False  # True while recorded changes are applied, which aren't the replay's own.
         self.at = None  # The time of the recorded turn it's at (_run_at).
         self.clock = None  # Its clock (clock.py), from the home's moment.
         self.log = []  # What HA logged inside the sandbox (_Log).
-        self.moment = {}  # The home as seeded (home_now), which each turn's home is told against (run_turn).
+        self.moment = {}  # The home as seeded (home_now), which its home later is told against (observe).
         self._dir = None  # Made and removed on the sandbox's own thread, never blocking the main loop.
 
     @classmethod
@@ -309,6 +290,7 @@ class Sandbox:
             await hass.config.async_update(**{k: config[k] for k in CONFIG if config.get(k) is not None},
                                            **_units(config))
         hass.bus.async_listen(EVENT_CALL_SERVICE, self.calling)
+        hass.bus.async_listen(EVENT_CALL_SERVICE, self.actions.heard)
         for component in ("homeassistant", "intent", "llm"):  # The web server they ask for is standin's no-op one.
             if not await set_up(hass, component):
                 raise RuntimeError(f"The sandbox could not set up {component}")
@@ -323,19 +305,11 @@ class Sandbox:
 
     @callback
     def state_changed(self, event):
-        old, new = event.data.get("old_state"), event.data.get("new_state")
-        if self.observing or old is None or new is None:
+        if event.data.get("old_state") is None or event.data.get("new_state") is None:
             return
-        if kept({"entity_id": new.entity_id, "new": {"state": new.state}}, machinery=self.machinery,
-                cut=self.cut) in (None, "machinery"):  # Neither the home's nor a request's change.
-            return
-        if old.state != new.state:
-            self.transitions.append({"entity_id": new.entity_id, "old": old.state, "new": new.state})
-        moved = {k: [old.attributes.get(k), new.attributes.get(k)] for k in {*old.attributes, *new.attributes}
-                 if old.attributes.get(k) != new.attributes.get(k) and k != "friendly_name"}
-        if old.state != new.state or moved:  # Its settings too, as a recording keeps them (exploration.SessionView).
-            self.changes.append({"entity_id": new.entity_id, "old": old.state, "new": new.state,
-                                 **({"attributes_changed": plain(dict(sorted(moved.items())))} if moved else {})})
+        change = change_record(event)
+        if kept(change, machinery=self.machinery, cut=self.cut) not in (None, "machinery"):  # The home's.
+            self.changes.append(change)
 
 
 def _units(config):
@@ -501,8 +475,7 @@ async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=
         hass.auth = SimpleNamespace(async_get_user=_user(person))
     sandbox.moving, sandbox.machinery, sandbox.cut = set(moving), set(machinery), set(cut)
     sandbox.recorded = recorded or {}
-    sandbox.failures = {(e, _moment(f["at"])): f["error"] for f in sandbox.recorded.get("failed") or []
-                        for e in f["entity_ids"]}
+    sandbox.failures = {(f["entity_id"], _moment(f["at"])): f["errors"] for f in sandbox.recorded.get("failed") or []}
     if filing:
         from .llm import REPLAYED_FILING
         hass.data[REPLAYED_FILING] = True
@@ -773,7 +746,7 @@ def _outside(hass, services):
 
 def _stand_in(hass, actions):
     """Each action ({(domain, service): whether it answers}) stood in by one that logs it as a call beyond the home
-    (_answer); what it carried is in the turn's call log (_call_log), as for any call."""
+    (_answer); what it carried is in the turn's call log (run_turn), as for any call."""
     for (domain, service), answers in actions.items():
         hass.services.async_register(domain, service, functools.partial(_answer, hass), supports_response=answers)
 
@@ -785,10 +758,16 @@ def _actions(hass):
 
 
 async def _answer(hass, call):
-    """A call beyond the home, logged as an outside receipt: answered empty, as not simulated (no action's answer is
-    recorded)."""
+    """A call beyond the home, logged as an outside receipt: refused as at home when the recording shows it failing on a
+    device it names in the turn the sandbox is at (failures), else answered empty, as not simulated (no action's answer
+    is recorded)."""
     sandbox, name = hass.data[SANDBOX_KEY], f"{call.domain}.{call.service}"
-    sandbox.outside.append({"action": name, "data": plain(dict(call.data)), "answer": "not simulated"})
+    failed = [errors[name] for e in named(name, call.data, sandbox.home)
+              if name in (errors := sandbox.failures.get((e, sandbox.at), {}))]
+    sandbox.outside.append({"action": name, "data": plain(dict(call.data)),
+                            "answer": "recorded" if failed else "not simulated"})
+    if failed:
+        raise HomeAssistantError(failed[0])
     sandbox.unsimulated.append(name)
     return {} if call.return_response else None
 
@@ -846,7 +825,7 @@ async def system_prompt(hass, llm_context, api_id, prompt):
     return chat_log.content[0].content, chat_log.llm_api
 
 
-MARKED = ("transitions", "changes", "commands", "outside", "unsimulated")  # A turn's own lists (run_turn).
+MARKED = ("changes", "commands", "outside", "unsimulated")  # A turn's own lists (run_turn).
 
 
 async def run_turn(hass, text, conversation_id, context, language, agent_id, device_id=None, watch=(), until=None):
@@ -856,42 +835,44 @@ async def run_turn(hass, text, conversation_id, context, language, agent_id, dev
     passing at once (_tool_windows), never past until (the next recorded turn's time, ISO; None: none). Its answer:
     what the turn added to the chat log after the person's words (each as HA gives it), the provider's usage as the
     assistant traces it, the watched entities' attributes after, the turn's call log (each action it set off, a
-    script's own among them, as recorded at home: recorder.Actions), and the home once everything the turn set off has
-    run or until came (snapshot): its changes, commands and calls beyond the home (outside), and what of it wasn't
-    simulated (unemulated), the turn's own."""
+    script's own among them, as recorded at home: recorder.Actions), and once everything the turn set off has run or
+    until came (snapshot), the home's changes, commands and calls beyond it (outside), and what of it wasn't simulated
+    (unemulated), the turn's own; and what caused the changes so far (caused: simulation.causes)."""
     from homeassistant.components import conversation
     from homeassistant.core import Context
     from homeassistant.helpers import chat_session
-    sandbox, usage, held = hass.data[SANDBOX_KEY], [], {}
+    sandbox, usage = hass.data[SANDBOX_KEY], []
     marks = {k: len(getattr(sandbox, k)) for k in MARKED}
-    with _call_log(hass, held, context["id"]) as actions:  # Until what the turn set off has run (snapshot).
-        with chat_session.async_get_chat_session(  # Its owner: whoever says the turn (async_converse).
-                hass, sandbox.conversations.get(conversation_id, conversation_id), context=None) as session, \
-                conversation.async_get_chat_log(hass, session) as chat_log, \
-                _tool_windows(hass, session.conversation_id, _epoch(until)):
-            sandbox.conversations[conversation_id] = held["conversation"] = session.conversation_id
-            start = len(chat_log.content)
-            resolve("chat_log_trace")  # What a provider reports of a turn reaches only the chat log's trace.
-            traced = chat_log.async_trace
+    sandbox.requests.add(context["id"])
+    sandbox.actions.watch(None, context["id"], actions := [])  # Until what the turn set off has run (snapshot).
+    with chat_session.async_get_chat_session(  # Its owner: whoever says the turn (async_converse).
+            hass, sandbox.conversations.get(conversation_id, conversation_id), context=None) as session, \
+            conversation.async_get_chat_log(hass, session) as chat_log, \
+            _tool_windows(hass, session.conversation_id, _epoch(until)):
+        sandbox.conversations[conversation_id] = session.conversation_id
+        start = len(chat_log.content)
+        resolve("chat_log_trace")  # What a provider reports of a turn reaches only the chat log's trace.
+        traced = chat_log.async_trace
 
-            def trace(agent_details):  # As the assistant reports it, provider-neutral (absent: unknown, never zero).
-                if isinstance(agent_details.get("stats"), dict):
-                    usage.append(plain(agent_details["stats"]))
-                traced(agent_details)
-            with relied_on("chat_log_trace"):
-                chat_log.async_trace = trace
-            result = await conversation.async_converse(
-                hass, text, session.conversation_id, Context(**context), language=language, agent_id=agent_id,
-                device_id=device_id)
-            added = chat_log.content[start:]
-            if added and added[0].role == "user":
-                added = added[1:]
-        found = await snapshot(hass, watch, until)
+        def trace(agent_details):  # As the assistant reports it, provider-neutral (absent: unknown, never zero).
+            if isinstance(agent_details.get("stats"), dict):
+                usage.append(plain(agent_details["stats"]))
+            traced(agent_details)
+        with relied_on("chat_log_trace"):
+            chat_log.async_trace = trace
+        result = await conversation.async_converse(
+            hass, text, session.conversation_id, Context(**context), language=language, agent_id=agent_id,
+            device_id=device_id)
+        added = chat_log.content[start:]
+        if added and added[0].role == "user":
+            added = added[1:]
+    found = await snapshot(hass, watch, until)
     return {"content": plain([c.as_dict() for c in added]), "reply": plain(result.response.as_dict()),
             "usage": usage, "attributes": plain(found["attributes"]),
             **{k: plain(found[k][marks[k]:]) for k in marks if k != "unsimulated"},
             "actions": [{k: v for k, v in a.items() if k != "context"} for a in actions],  # Its ids differ each run.
-            "unemulated": found["unsimulated"][marks["unsimulated"]:], "home": moved(sandbox.moment, home_now(hass))}
+            "caused": causes(sandbox.changes, sandbox.requests),  # What moved between turns can act in a later one.
+            "unemulated": found["unsimulated"][marks["unsimulated"]:]}
 
 
 def home_now(hass):
@@ -975,36 +956,38 @@ async def call_tool(hass, api, tool_input):
     return await api.async_call_tool(tool_input)
 
 
-async def observe(hass, source, moves=()):
-    """Move on to the next recorded turn: its time (advance), and what others in the home moved since, on top of what
-    the replay did itself. moves: each skipped turn's then this one's, in order (simulation.moved_by_others). What the
-    moves set off is waited for, as others' doing too. A device's stand-in takes its move itself
-    (standin.StandIn.hold), what another integration here holds takes it through Home Assistant (_reproduce), and a
-    state nothing holds is set as it moved."""
-    from homeassistant.core import State
+async def observe(hass, source, moves):
+    """Move on to the next recorded turn: its time (advance), and what others in the home moved since
+    (simulation.moved_by_others), on top of what the replay did itself. What the moves set off is others' doing too,
+    done here but for its waits: those, like a script's still waiting, go on into the turn, as at home. A device's
+    stand-in takes its move itself (standin.StandIn.hold), what another integration here holds takes it through Home
+    Assistant (_reproduce), and a state nothing holds is set as it moved. What the replay's own requests did meanwhile
+    (changes), what caused the changes so far (caused; run_turn), and the home before those moves, as it moved from the
+    start: a test that branches here makes them itself, and what they set off runs in it too."""
+    from homeassistant.core import Context, State
+    sandbox, held = hass.data[SANDBOX_KEY], []
+    before = len(sandbox.changes)
     await _move_timers(hass, moves)
     await advance(hass, source.get("at"))
     _run_at(hass, source)
-    sandbox = hass.data[SANDBOX_KEY]
-    sandbox.observing = True
-    try:
-        for moved in moves:
-            held = []
-            for entity_id, move in moved.items():
-                if (current := hass.states.get(entity_id)) is None:
-                    continue
-                state = move.get("state", current.state)
-                attributes = {k: v for k, v in current.attributes.items() if k not in move["removed"]}
-                if (device := sandbox.standins.get(entity_id)) is not None:
-                    device.hold(state, move["attributes"], move["removed"])
-                elif entity_id in sandbox.unheld:
-                    hass.states.async_set(entity_id, state, attributes | move["attributes"])
-                else:
-                    held.append(State(entity_id, state, attributes | move["attributes"]))
-            await _reproduce(hass, held)
-        await hass.async_block_till_done()
-    finally:
-        sandbox.observing = False
+    home = moved(sandbox.moment, home_now(hass))
+    for entity_id, move in moves.items():
+        if (current := hass.states.get(entity_id)) is None:
+            continue
+        state = move.get("state", current.state)
+        attributes = {k: v for k, v in current.attributes.items() if k not in move["removed"]}
+        if (device := sandbox.standins.get(entity_id)) is not None:
+            device.async_set_context(Context())  # Never that of the request that called it last.
+            device.hold(state, move["attributes"], move["removed"])
+        elif entity_id in sandbox.unheld:
+            hass.states.async_set(entity_id, state, attributes | move["attributes"])
+        else:
+            held.append(State(entity_id, state, attributes | move["attributes"]))
+    await _reproduce(hass, held)
+    await hass.loop.settle(hass.loop.clock.now(), until=hass.async_block_till_done())
+    caused = causes(sandbox.changes, sandbox.requests)
+    return {"changes": plain([c for c in sandbox.changes[before:] if its_own(c, caused)]), "caused": caused,
+            "home": home}
 
 
 async def _move_timers(hass, moves):
@@ -1012,20 +995,16 @@ async def _move_timers(hass, moves):
     finish here on the way, as it didn't at home. One they started ends when it did there; one that finished there does
     so here by itself."""
     from homeassistant.core import State
-    sandbox, now, states, finished = hass.data[SANDBOX_KEY], dt_util.utcnow().replace(microsecond=0), [], set()
-    for entity_id, move in (item for moved in moves for item in moved.items() if item[0].startswith("timer.")):
-        if move["attributes"].get("last_transition") == "finished":
-            finished.add(entity_id)
-        if entity_id in finished:  # What came after waits for that, as the other moves do (observe).
+    now, states = dt_util.utcnow().replace(microsecond=0), []
+    for entity_id, move in moves.items():
+        if not entity_id.startswith("timer.") or move["attributes"].get("last_transition") == "finished":
             continue
         if end := move["attributes"].get("finishes_at"):
             states.append(State(entity_id, "active", {"duration": datetime.fromisoformat(end) - now}))
         elif "state" in move:
             states.append(State(entity_id, move["state"]))
-    sandbox.observing = True
     await _reproduce(hass, states)
     await hass.loop.settle(hass.loop.clock.now(), until=hass.async_block_till_done())  # What they set off too.
-    sandbox.observing = False
 
 
 async def _reproduce(hass, states):
@@ -1047,9 +1026,8 @@ async def _reproduce(hass, states):
 async def snapshot(hass, attributes=(), until=None):
     """The sandbox's home once what's running has finished, its waits (a script's delay) passing at once, or once
     nothing more can happen before until (a recorded time, ISO; None: none), which the clock never passes, the
-    replay's conversations held meanwhile (_held): states, the replay's state changes (each with the attributes it
-    changed), its device commands and its calls beyond the home; the attributes of the entities named (the settings
-    a turn is judged on)."""
+    replay's conversations held meanwhile (_held): states, the state changes logged, its device commands and its calls
+    beyond the home; the attributes of the entities named (the settings a turn is judged on)."""
     from copy import deepcopy
     sandbox = hass.data[SANDBOX_KEY]
     with _held(hass):
@@ -1057,7 +1035,7 @@ async def snapshot(hass, attributes=(), until=None):
     return {"states": {s.entity_id: s.state for s in hass.states.async_all()},
             "attributes": plain({e: dict(state.attributes) for e in attributes
                                  if (state := hass.states.get(e)) is not None}),
-            "transitions": deepcopy(sandbox.transitions), "changes": deepcopy(sandbox.changes),
+            "changes": list(sandbox.changes),  # Never changed once logged.
             "commands": deepcopy(sandbox.commands),
             "unsimulated": list(sandbox.unsimulated),
             "outside": deepcopy(sandbox.outside)}

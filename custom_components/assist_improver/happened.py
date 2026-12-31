@@ -55,6 +55,12 @@ def at_home(action):
         _raised(action.get("error_type")) or Exception, (probatio.Invalid, ServiceValidationError))
 
 
+def for_others(action):
+    """Whether a call is of what exists to act on other entities (a script, a scene): the request's own, not a
+    device's."""
+    return action["action"].split(".", 1)[0] in {"script", "scene", "automation", "homeassistant"}
+
+
 def _ids(value):
     """IDs as a call names them: one, a comma-separated string, or a list."""
     if isinstance(value, str):
@@ -116,8 +122,11 @@ def reported(call):
 
 
 def succeeded(call):
-    """The entities a tool call's result says it acted on (an intent's success targets); none for a failed call."""
-    return set() if (call.get("result") or {}).get("error") else _results(call, "success")
+    """The entities a tool call's result says it acted on (an intent's success targets); none for a failed call, nor for
+    a question, whose result names what it read."""
+    result = call.get("result") or {}
+    asked = isinstance(result.get("data"), dict) and result["data"].get("response_type") == "query_answer"
+    return set() if asked or result.get("error") else _results(call, "success")
 
 
 def announcements(calls, actions, source):
