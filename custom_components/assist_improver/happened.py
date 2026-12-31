@@ -116,8 +116,11 @@ def reported(call):
 
 
 def succeeded(call):
-    """The entities a tool call's result says it acted on (an intent's success targets); none for a failed call."""
-    return set() if (call.get("result") or {}).get("error") else _results(call, "success")
+    """The entities a tool call's result says it acted on (an intent's success targets); none for a failed call, nor for
+    a question, whose result names what it read."""
+    result = call.get("result") or {}
+    asked = isinstance(result.get("data"), dict) and result["data"].get("response_type") == "query_answer"
+    return set() if asked or result.get("error") else _results(call, "success")
 
 
 def announcements(calls, actions, source):

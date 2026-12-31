@@ -77,7 +77,7 @@ async def test_the_sandbox_keeps_what_the_recorder_keeps_the_voice_assistants_ma
             await hass.async_block_till_done()
             return home_now(hass)
         home = await sandbox.run(turn)
-        assert [t["entity_id"] for t in sandbox.transitions] == ["ai_task.household", "light.porch"]
+        assert [t["entity_id"] for t in sandbox.changes] == ["ai_task.household", "light.porch"]
         assert set(home) == {"ai_task.household", "light.porch"} and effect_guards == []
     finally:
         await sandbox.stop()
@@ -567,6 +567,138 @@ async def test_a_sandbox_seeded_as_a_baselines_home_after_a_turn_is_that_home_it
     assert restored == baseline and porch == "on" and effect_guards == []
 
 
+# Each kind of entity Home Assistant's own integrations restore as they start, set by its own settings and as a home
+# left it: {entity_id: (its settings, its state, attributes)}. None of these states is what the kind starts as itself,
+# but the PIN's, never set. The home shows temperatures in °F.
+RAN = "2026-02-28T20:00:00+00:00"
+LEFT = {
+    "input_boolean.guest": ({}, "on", {}), "input_button.bell": ({}, RAN, {}),
+    "input_datetime.alarm": ({"has_date": True, "has_time": True}, "2026-03-04 05:06:07", {}),
+    "input_datetime.day": ({"has_date": True, "has_time": False}, "2026-03-04", {}),
+    "input_datetime.wake": ({"has_date": False, "has_time": True}, "05:06:07", {}),
+    "input_number.target": ({"min": 0, "max": 50, "step": 0.5, "mode": "slider"}, "20.5", {}),
+    "input_number.water": ({"min": 5, "max": 35, "step": 0.5, "mode": "slider", "unit_of_measurement": "°C",
+                            "device_class": "temperature"}, "72.0", {}),
+    "input_select.mode": ({"options": ["Home", "Away"]}, "Away", {}),
+    "input_text.note": ({"min": 0, "max": 100, "mode": "text"}, "Buy milk", {}),
+    "input_text.pin": ({"min": 0, "max": 10, "mode": "text", "pattern": r"^\d{4}$"}, "unknown", {}),
+    "counter.cups": ({"initial": 0, "step": 1, "minimum": None, "maximum": None, "restore": True}, "7", {}),
+    "timer.oven": ({"duration": "1:00:00", "restore": True}, "active", {
+        "duration": "1:00:00", "remaining": "1:00:00", "finishes_at": "2026-03-01T06:10:00+00:00"}),
+    "timer.wash": ({"duration": "1:00:00", "restore": True}, "paused", {
+        "duration": "1:00:00", "remaining": "0:40:00"}),
+    "schedule.quiet": ({"sunday": [{"from": "05:00:00", "to": "07:00:00"}]}, "on", {}),  # By the time alone.
+    "automation.good_night": ({"triggers": [{"trigger": "event", "event_type": "night"}],
+                               "actions": [{"event": "slept"}]}, "off", {"id": "good_night", "last_triggered": RAN}),
+    "script.press": ({"sequence": [{"event": "pressed"}]}, "off", {"last_triggered": RAN}),
+    "scene.evening": ({"entities": {"input_boolean.guest": "on"}}, RAN, {"id": "evening"}),
+    "scene.movie": ({"entities": {"input_boolean.guest": "on"}}, RAN, {}),  # No ID of its own: not in the registry.
+    # Those whose settings have them start otherwise after a restart of Home Assistant, which the home didn't have.
+    "input_boolean.away": ({"initial": False}, "on", {}),
+    "input_datetime.nap": ({"has_date": False, "has_time": True, "initial": "01:00:00"}, "05:06:07", {}),
+    "input_number.limit": ({"min": 0, "max": 50, "step": 0.5, "mode": "slider", "initial": 3}, "20.5", {}),
+    "input_select.scene": ({"options": ["Day", "Night"], "initial": "Day"}, "Night", {}),
+    "input_text.said": ({"min": 0, "max": 100, "mode": "text", "initial": "Hello"}, "Goodbye", {}),
+    "counter.laps": ({"initial": 0, "step": 1, "minimum": None, "maximum": None, "restore": False}, "7", {}),
+    "timer.laundry": ({"duration": "1:00:00", "restore": False}, "active", {
+        "duration": "1:00:00", "remaining": "1:00:00", "finishes_at": "2026-03-01T06:10:00+00:00"}),
+    "automation.porch": ({"initial_state": True, "triggers": [{"trigger": "event", "event_type": "dusk"}],
+                          "actions": [{"event": "lit"}]}, "off", {"id": "porch", "last_triggered": RAN}),
+    "automation.hall": ({"initial_state": True, "triggers": [{"trigger": "event", "event_type": "dusk"}],
+                         "actions": [{"event": "lit"}]}, "off", {"last_triggered": RAN})}  # No ID either.
+LAST = ("last_triggered", "remaining", "finishes_at")  # What of its attributes says how the home left it.
+USED = (("input_boolean.turn_off", "input_boolean.guest", {}), ("counter.increment", "counter.cups", {}),
+        ("input_text.set_value", "input_text.pin", {"value": "1234"}), ("timer.start", "timer.wash", {}),
+        ("automation.turn_on", "automation.good_night", {}))  # A baseline's turn.
+
+
+def left(yaml):
+    """LEFT as a home's snapshot (kept_home) and today's setup beyond it: its helpers in configuration.yaml or their
+    own storage."""
+    from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
+    items, entities = {}, {}
+    for entity_id, (settings, _, _) in LEFT.items():
+        domain, name = entity_id.split(".")
+        items.setdefault(domain, {})[name] = found = {"name": name, **settings}
+        if entity_id not in ("scene.movie", "automation.hall"):
+            found["id"], entities[entity_id] = name, {"platform": "homeassistant"} if domain == "scene" else {}
+    scripts, automations, scenes = (items.pop(d) for d in ("script", "automation", "scene"))
+    seeded = {"at": "2026-03-01T06:00:00+00:00", "time_zone": "UTC", "entities": entities,
+              "config": {"unit_system": US_CUSTOMARY_SYSTEM.as_dict()},
+              "states": {e: {"state": s, "attributes": {"friendly_name": e.split(".")[1], **a}}
+                         for e, (_, s, a) in LEFT.items()},
+              "scripts": {n: {"alias": n, "sequence": s["sequence"]} for n, s in scripts.items()},
+              "automations": [{"alias": a.pop("name"), **a} for a in automations.values()],
+              "scenes": [*scenes.values()]}
+    if yaml:  # Each by its ID; one whose settings are Home Assistant's defaults has none there ("cups:").
+        items = {d: {i.pop("id"): i for i in found.values()} for d, found in items.items()}
+        items["counter"]["cups"] = None
+    return kept_home(seeded), {"helpers": {domain: {
+        "yaml": {domain: found} if yaml else None,
+        "storage": None if yaml else {"version": 1, "minor_version": 1, "key": domain, "data": {
+            "items": [*found.values()]}}}
+        for domain, found in items.items()}}
+
+
+def as_left(home):
+    """How a home's states say each of LEFT was left. A running timer by when it ends: the time it shows as remaining is
+    as it was last started, which Home Assistant did again as it restored it (before 2027.1)."""
+    return {e: (home[e]["state"], {k: v for k, v in home[e]["attributes"].items()
+                                   if k in LAST and (k, home[e]["state"]) != ("remaining", "active")}) for e in LEFT}
+
+
+def test_each_kind_of_helper_a_sandbox_sets_up_is_checked_to_start_as_the_home_left_it():
+    """Each of Home Assistant's own list of helpers that a sandbox sets up (replay._helpers) has a row in LEFT: all
+    but the manual alarm panel, whose entities are stood in for."""
+    import json
+    from pathlib import Path
+    import homeassistant
+    found = json.loads(Path(homeassistant.__file__).with_name("generated").joinpath("integrations.json").read_text())
+    kinds = {domain for domain, helper in found["helper"].items() if not helper["config_flow"]} - {"manual"}
+    assert kinds <= {entity_id.split(".")[0] for entity_id in LEFT}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("yaml", [True, False])
+async def test_a_sandbox_starts_each_helper_automation_script_and_scene_as_the_home_left_it(hass, effect_guards, yaml):
+    """Home Assistant's own integrations restore the state each had, in the entity registry (as each with an ID of its
+    own is) or not: at a recorded moment, with an automation's configuration changed, and as a baseline's turn left
+    the home (DETAILS P6.2)."""
+    from custom_components.assist_improver.changes import changed
+    from custom_components.assist_improver.replay import as_moved
+    from custom_components.assist_improver.sandbox import home_now, moved
+
+    seeded, setup = left(yaml)
+
+    async def now(h):
+        return home_now(h)
+
+    async def turn(h):
+        for action, entity_id, data in USED:
+            await h.services.async_call(*action.split("."), {"entity_id": entity_id, **data}, blocking=True)
+        await h.async_block_till_done()
+        return home_now(h), moved(h.data[SANDBOX_KEY].moment, home_now(h))
+
+    async def run(home, fn):
+        sandbox = await started(home, "UTC", setup, scripts=home["scripts"], automations=home["automations"])
+        try:
+            return await sandbox.run(fn)
+        finally:
+            await sandbox.stop()
+    was = as_left(seeded["states"])
+    start = await run(seeded, now)
+    assert as_left(start) == was
+    # Where it starts by its settings, which a script may read (Home Assistant drops a stored one's).
+    assert start["input_number.limit"]["attributes"]["initial"] == (3 if yaml else None)
+    louder = {**seeded["automations"][0], "actions": [{"event": "slept_well"}]}
+    added = {**louder, "id": "dawn", "alias": "dawn", "initial_state": False}  # New, so it starts as it says.
+    after = await run(changed(seeded, {"automations": {"good_night": louder, "dawn": added}}), now)
+    assert as_left(after) == was and after["automation.dawn"]["state"] == "off"
+    after, moves = await run(seeded, turn)
+    assert [after[entity_id]["state"] for _, entity_id, _ in USED] == ["off", "8", "1234", "active", "on"]
+    assert as_left(await run(as_moved(seeded, moves), now)) == as_left(after) and effect_guards == []
+
+
 # What a stand-in of each entity domain starts as where a service needs something to act on: its state (else unknown)
 # and attributes, as its integration would show them.
 EVERY_STATE = {"light": "off", "switch": "off", "fan": "off", "siren": "off", "remote": "off", "humidifier": "off",
@@ -890,6 +1022,73 @@ async def test_others_move_on_a_helper_between_turns_goes_through_home_assistant
     try:
         await sandbox.run(lambda h: observe(h, {"at": "2026-03-01T06:01:00+00:00"}, moves))
         assert await sandbox.run(toggled) == ("on", "off")
+    finally:
+        await sandbox.stop()
+    assert effect_guards == []
+
+
+UNTIL = {"finishes_at": "2026-03-01T06:02:20+00:00"}
+ENDED = ["finishes_at", "remaining"]  # What a timer no longer running stops showing.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("was, moves, told, timer, light", [
+    ("active", [{"attributes": UNTIL, "removed": []}], ["restarted"], "active", "on"),
+    ("paused", [{"state": "active", "attributes": UNTIL, "removed": []}], ["restarted"], "active", "on"),
+    ("paused", [{"attributes": {"friendly_name": "Hall timer"}, "removed": []}], [], "paused", "on"),
+    ("active", [{"state": "idle", "attributes": {"last_transition": "cancelled"}, "removed": ENDED}], ["cancelled"],
+     "idle", "on"),
+    ("active", [{"state": "paused", "attributes": {"last_transition": "paused"}, "removed": ENDED[:1]}], ["paused"],
+     "paused", "on"),
+    ("active", [{"state": "idle", "attributes": {"last_transition": "finished"}, "removed": ENDED}], ["finished"],
+     "idle", "off"),
+    # Over a turn the replay skipped: it finished before that turn, and was started again after it.
+    ("active", [{"state": "idle", "attributes": {"last_transition": "finished"}, "removed": ENDED},
+                {"state": "active", "attributes": {"last_transition": "started", **UNTIL}, "removed": []}],
+     ["finished", "started"], "active", "off")])
+async def test_a_timer_others_moved_between_turns_finishes_in_the_replay_only_if_it_did_at_home(
+        hass, effect_guards, was, moves, told, timer, light):
+    """The hall's light goes off when its timer finishes, at 06:00:30 as the last turn found it running, and the next
+    turn is at 06:01:00. Someone restarted, resumed, cancelled or paused the timer in between: the light stays on, the
+    timer tells only what it told at home, one running ends when it did there, and none of it is the replay's doing, nor
+    what it sets off (the porch and the gate). Left alone, it finishes once, by itself, as the desk's does. Another
+    device they moved (the den) is moved without a command, as ever."""
+    shown, running = {"supported_color_modes": ["onoff"]}, {"duration": "0:02:00", "remaining": "0:02:00"}
+    seeded = home(**{"light.hall": ("on", shown), "light.porch": ("off", shown), "light.gate": ("off", shown),
+                     "light.den": ("off", shown),
+                     "timer.hall": (was, {**running, "finishes_at": "2026-03-01T06:00:30+00:00"}),
+                     "timer.desk": ("active", {**running, "finishes_at": "2026-03-01T06:00:40+00:00"})})
+    timers = dict.fromkeys(("hall", "desk"), {"duration": "0:02:00"})
+    setup = {"helpers": {"timer": {"yaml": {"timer": timers}, "storage": None}}}
+
+    def when(name, events, actions):
+        hall = {"trigger": "event", "event_data": {"entity_id": "timer.hall"}}
+        return {"id": name, "alias": name, "actions": actions,
+                "triggers": [{**hall, "event_type": f"timer.{e}"} for e in events]}
+    den = {"light.den": {"state": "on", "attributes": {}, "removed": []}}
+    outside = {"action": "light.toggle", "target": {"entity_id": ["light.porch", "light.gate"]}}
+    sandbox = await started({**seeded, "at": "2026-03-01T06:00:00+00:00"}, "UTC", setup, integrations=["light"],
+                            automations=[
+                                when("off", ["finished"], [{"action": "light.turn_off", "target": {
+                                    "entity_id": "light.hall"}}]),
+                                when("moved", ["restarted", "cancelled", "paused"], [{"repeat": {
+                                    "count": 9, "sequence": [outside]}}])])
+
+    async def next_turn(h):
+        heard = []
+        for kind in ("started", "restarted", "cancelled", "paused", "finished"):
+            h.bus.async_listen(f"timer.{kind}", lambda event, kind=kind: heard.append((event.data["entity_id"], kind)))
+        await observe(h, {"at": "2026-03-01T06:01:00+00:00"}, [{"timer.hall": move, **den} for move in moves])
+        return heard, *(h.states.get(e) for e in ("timer.hall", "light.hall", "light.den", "light.porch"))
+    try:
+        heard, *found, porch = await sandbox.run(next_turn)
+        assert [kind for entity_id, kind in heard if entity_id == "timer.hall"] == told
+        assert ("timer.desk", "finished") in heard and [s.state for s in found] == [timer, light, "on"]
+        assert "light.den" not in {c["entity_id"] for c in sandbox.commands}
+        if light == "on":
+            assert {c["entity_id"] for c in sandbox.changes} == {"timer.desk"}
+            assert porch.state == ("on" if told else "off")
+            assert timer != "active" or found[0].attributes["finishes_at"] == UNTIL["finishes_at"]
     finally:
         await sandbox.stop()
     assert effect_guards == []

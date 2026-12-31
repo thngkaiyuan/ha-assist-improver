@@ -14,11 +14,9 @@ import pytest_asyncio
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from custom_components.assist_improver import recorder as recorder_module
-from custom_components.assist_improver.cases import recording_turns
 from custom_components.assist_improver.digest import READINGS_SHOWN, build_digest, kept, machinery, requests
 from custom_components.assist_improver.exploration import SessionView
 from custom_components.assist_improver.recorder import SAVE_EVERY, Recorder, _frozen
-from custom_components.assist_improver.simulation import recorded_transitions
 from homeassistant.core import Context
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.storage import Store
@@ -209,8 +207,7 @@ def test_the_views_read_the_kept_changes_machinery_left_out_readings_last():
     lamp = next(c for c in digest["relevant_entities"] if c["entity_id"] == "light.lamp")  # Only its brightness moved.
     assert [(c["old"], c["new"], c["attributes_changed"]) for c in lamp["changes_during_session"]] == [
         ("on", "on", ["brightness"])]
-    turns = recording_turns(record, replay=False)
-    assert "conversation.fixture" not in [t["entity_id"] for t in recorded_transitions(record, turns[0])]
+    assert "conversation.fixture" not in [c["entity_id"] for c, _ in view.during(1)]
 
 
 def test_a_views_upfront_size_stays_bounded_with_2000_readings():

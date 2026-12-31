@@ -10,7 +10,8 @@ import json
 
 import pytest
 
-from recordings import REPLAY_ENTITIES, TARGET, at_home, bind_agent, make_recording, recorded_today, replay
+from recordings import (REPLAY_ENTITIES, TARGET, at_home, bind_agent, make_recording, moves, recorded_today,
+                        replay)
 from custom_components.assist_improver.cases import recording_turns, replay_readiness
 from custom_components.assist_improver.simulate import Trial, after_plan, before_plan, planned, setup_for
 import pytest_asyncio
@@ -85,7 +86,7 @@ async def test_the_replay_without_a_change_reproduces_through_the_users_openrout
         assert "Recorded template" in request["messages"][0]["content"]  # Its instructions, in what HA builds now.
     assert "LIVE_VALUE" not in json.dumps(transport.requests)
     assert dict(agent.entry.subentries["fixture-openrouter"].data) == live_options
-    assert [t["new"] for s in result["steps"] for t in s["transitions"]] == ["off", "on", "off", "on"]
+    assert [t["new"] for s in result["steps"] for t in moves(s["changes"])] == ["off", "on", "off", "on"]
     assert hass.states.get(TARGET).state == "LIVE_VALUE" and effect_guards == []
     assert record == original
 
@@ -103,7 +104,7 @@ async def test_the_replay_with_the_change_runs_through_the_users_openrouter_assi
     setup, _, _ = setup_for(EXPOSE, record, today, hass)
     result = await Trial(hass, after_plan(before, setup, []), record, today, setup=setup).run()
     assert result["status"] == "done", result
-    pressed = [t["new"] for t in result["steps"][0]["transitions"] if t["entity_id"] == TARGET]
+    pressed = [t["new"] for t in moves(result["steps"][0]["changes"]) if t["entity_id"] == TARGET]
     assert pressed == ["off", "on"] and len(transport.requests) == 5
     for request in transport.requests:
         assert request["model"] == PROFILE["model"]
