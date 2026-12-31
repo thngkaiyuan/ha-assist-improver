@@ -403,8 +403,8 @@ async def test_each_role_reads_what_heard_each_request_and_the_room_its_in_or_th
 @pytest.mark.asyncio
 async def test_the_roles_are_pointed_to_what_fixes_a_request_home_assistant_answered(home):
     """No assistant's instructions or household line reaches it: its names, areas and exposure do, and the room of what
-    heard it. What its voice assistant is set to hear shows a language no name fixes. A lamp Assist can't see is first
-    one to expose."""
+    heard it. What its voice assistant is set to hear shows a language no name fixes in a spoken request. A lamp Assist
+    can't see is first one to expose."""
     async_expose_entity(home.hass, "conversation", "light.porch_lamp", False)
     await home.said("turn on the desk lamp", at="Study")
     view = SessionView(record := await home.over())
@@ -412,7 +412,8 @@ async def test_the_roles_are_pointed_to_what_fixes_a_request_home_assistant_answ
     assert ReadAssistantInstructions(sessions).run(session=record["id"]) == {
         "note": f"Session {record['id']} shows no assistant's instructions: no AI answered it, or its recording doesn't "
                 "say which.", "as_recorded": {"pipeline": record["turns"][0]["pipeline"]}}
-    for told in ("A request that names no room is taken to be in the room of the device that heard it", "isn't set to hear"):
+    for told in ("A request that names no room is taken to be in the room of the device that heard it",
+                 "No name or sentence fixes a spoken request in a language its voice assistant isn't set to hear"):
         assert told in GENERATOR_INSTRUCTIONS and told in REVIEWER_INSTRUCTIONS
     assert capabilities(view, "light.porch_lamp", {"light.porch_lamp": {"exposed": False}})["assist_can"] == (
         "nothing: it isn't exposed (expose it, or have a script control it)")
