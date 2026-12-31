@@ -226,7 +226,8 @@ async def test_a_turns_answer_from_the_worker_process_carries_what_a_replay_keep
         hass, provider_process, monkeypatch):
     """Each turn's answer crosses from the worker with all a replay keeps of it (simulate.Trial._turn): the words the
     turn added and its reply, the provider's usage, the watched devices' attributes, the turn's own
-    changes, commands, calls beyond the home and what wasn't simulated, its call log, and the home after it."""
+    changes, commands, calls beyond the home and what wasn't simulated, and its call log. So does the home's living on
+    to the next one (Trial._lives_on): what the requests did meanwhile, and the home then."""
     await assist_home(hass, REPLAY_ENTITIES)
     record = prepared_recording()
     agent, client = await bind_agent(hass, record, PROFILE)
@@ -241,11 +242,11 @@ async def test_a_turns_answer_from_the_worker_process_carries_what_a_replay_keep
     try:
         agent_id = await home.load_assistant()
         first = await home.turn(one, agent_id, home.id)
+        then = await home.observe(two["source"], {})
         second = await home.turn(two, agent_id, home.id)
     finally:
         await home.stop()
-    kept = {"content", "reply", "usage", "attributes", "changes", "commands", "outside", "actions", "unemulated",
-            "home"}
+    kept = {"content", "reply", "usage", "attributes", "changes", "commands", "outside", "actions", "unemulated"}
     assert kept <= set(first) and kept <= set(second)
     assert [m["role"] for m in first["content"]] == ["assistant", "tool_result", "assistant"]
     assert first["content"][-1]["content"] == first["reply"]["speech"]["plain"]["speech"] == "Done."
@@ -257,7 +258,8 @@ async def test_a_turns_answer_from_the_worker_process_carries_what_a_replay_keep
                                  "answer": "not simulated"}] and first["unemulated"] == ["notify.mobile_app_phone"]
     assert [a["action"] for a in first["actions"]] == [
         "homeassistant.turn_off", "switch.turn_off", "notify.mobile_app_phone"]
-    assert first["home"][TARGET]["state"] == second["home"][TARGET]["state"] == "off"
+    assert then["home"][TARGET]["state"] == "off" and then["changes"] == []
+    assert first["caused"].items() <= then["caused"].items() <= second["caused"].items()
     # Turn 2's lists are its own: nothing of turn 1's.
     assert second["content"][-1]["content"] == second["reply"]["speech"]["plain"]["speech"] == "Ok."
     assert second["changes"] == second["commands"] == second["outside"] == []

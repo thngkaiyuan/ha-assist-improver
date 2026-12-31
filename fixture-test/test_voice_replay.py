@@ -235,7 +235,7 @@ async def test_a_sentences_automation_a_change_adds_answers_in_the_ais_place(
     for step in with_change["steps"]:
         assert step["output"][-1]["agent_id"] == "sentence_trigger" and step["external_calls"] == []
         assert [(m["old"], m["new"]) for m in moves(step["changes"])] == [("on", "off"), ("off", "on")]
-        assert {c["by"] for c in step["changes"] if c["entity_id"] == TARGET} == {"assistant"}
+        assert {(c["by"], c.get("reading")) for c in step["changes"]} == {("assistant", None)}
     assert len(without["usage"]["events"]) == len(client.requests) and with_change["usage"]["events"] == []
 
 

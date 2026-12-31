@@ -105,7 +105,7 @@ class SandboxHome:
                                        template=template)
 
     async def observe(self, source, moves):
-        await self.sandbox.call("observe", source=source, moves=moves)
+        return await self.sandbox.call("observe", source=source, moves=moves)
 
     async def snapshot(self):
         """The sandbox's home now (sandbox.snapshot): its states, the replay's changes, commands and what it spoke."""

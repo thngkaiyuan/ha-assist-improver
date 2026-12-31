@@ -4,7 +4,7 @@ event loop of its own, so graph tests stay plain functions. Built as kit.py's im
 closes each world after its test, and a stand-in's call off its tool's schema fails it then."""
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 import shutil
 import tempfile
 
@@ -103,10 +103,13 @@ class World:
         (recordings.as_kept). Finished, it ended now; going on, it's the recorder's live recording of it, until its
         chat session ends (ends)."""
         from recordings import as_kept
+        from custom_components.assist_improver.simulation import ended
+        from .corpus import shift
         self.conversations[talk.said] = talk
         record, recorder = as_kept(self.hass, talk.record), self.runtime.recorder
         now = utcnow().isoformat()
         if going_on:  # As Recorder.capture keeps a conversation it records, under its chat session's id.
+            shift(record, utcnow() - datetime.fromisoformat(ended(record)["at"]))  # It's happening now.
             record.update(conversation_id=f"conversation-{record['id']}", status="active", started=now,
                           last_activity=now, events=[])
             recorder.keys[record["conversation_id"]], recorder.sessions[record["id"]] = record["id"], record

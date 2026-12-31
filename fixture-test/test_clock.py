@@ -116,7 +116,7 @@ async def test_triggers_the_sun_templates_and_timers_agree_with_the_virtual_cloc
         assert began < rising < began + timedelta(days=1)  # The sun on the conversation's day.
 
         await tool(home, "intent__HassStartTimer", minutes=10)
-        await home.observe({"at": (START + timedelta(minutes=2)).isoformat()}, [])
+        await home.observe({"at": (START + timedelta(minutes=2)).isoformat()}, {})
         [running] = await left(home)
         assert 600 - 120 <= running <= 600 - 120 + 30
         world = await home.snapshot()
@@ -126,13 +126,13 @@ async def test_triggers_the_sun_templates_and_timers_agree_with_the_virtual_cloc
 
         await tool(home, "intent__HassPauseTimer")
         [running] = await left(home)  # What the pause kept: it runs in real time till then, so a second may go.
-        await home.observe({"at": (START + timedelta(minutes=5)).isoformat()}, [])
+        await home.observe({"at": (START + timedelta(minutes=5)).isoformat()}, {})
         assert await left(home) == [running]  # Paused: three minutes on, the same time left.
         await tool(home, "intent__HassIncreaseTimer", minutes=5)
         assert await left(home) == [running + 300]
         await tool(home, "intent__HassUnpauseTimer")
         later = max(rising, START + timedelta(minutes=20)) + timedelta(minutes=1)  # Past the timer's end and sunrise.
-        await home.observe({"at": later.isoformat()}, [])
+        await home.observe({"at": later.isoformat()}, {})
         assert await left(home) == []  # It ended on the way.
         world = await home.snapshot()
         fired = datetime.fromisoformat(world["attributes"]["automation.at_sunrise"]["last_triggered"])
@@ -162,6 +162,52 @@ async def test_a_scripts_delay_passes_at_once_as_the_sandbox_settles(hass, real_
         assert began + timedelta(minutes=10) <= await now_in(home) < began + timedelta(minutes=11)
     finally:
         await home.stop()
+
+
+@pytest.fixture
+def a_minute(monkeypatch):
+    """A worker's call may take a minute, not ten: far more than any here needs, and less than the waits in them."""
+    from custom_components.assist_improver import worker
+    monkeypatch.setattr(worker, "CALL_SECONDS", 60)
+
+
+@pytest.mark.asyncio
+async def test_a_proposed_scripts_check_sees_past_its_wait_and_ends_one_that_never_does(hass, real_worker, a_minute):
+    """Two scripts proposed for pressing the relay (off, then on), each run alone (DETAILS P6.9.2): one waits a quarter
+    of an hour in between, and reaches the goal; the other waits for what never comes, and its check says that, and
+    what it did before."""
+    from test_evidence import TODAY, act, hypothesis, script, sessions
+    from custom_components.assist_improver.evidence import Evidence
+    press = lambda name, wait: script(name, act("switch.turn_off"), wait, act("switch.turn_on"))  # noqa: E731
+    both = hypothesis(press("later", {"delay": {"minutes": 15}}), press("never", {"wait_for_trigger": [
+        {"trigger": "state", "entity_id": TARGET, "to": "unavailable"}]}))
+    evidence = Evidence(sessions()[0], TODAY)
+    [fact] = await evidence.implementation(both, evidence.setup(both))
+    assert fact["reaches_goal"] and fact["reached_by"] == ["script.later"], fact
+    [[later], [never]] = (alone["runs"] for alone in fact["each_script_alone"])
+    assert later == {"script": "script.later", "devices_changed": [
+        "script.later: off→on", f"{TARGET}: on→off", f"{TARGET}: off→on"]}
+    assert never["devices_changed"] == ["script.never: off→on", f"{TARGET}: on→off"]
+    assert never["error"].startswith("still running a day later")
+
+
+@pytest.mark.asyncio
+async def test_recorded_calls_replay_without_waiting_for_a_script_still_waiting(hass, real_worker, a_minute):
+    """Assist ran the household's script that waits a quarter of an hour as a tool, which waits for it, and in a later
+    turn turned it on, which doesn't: each recorded call resolves as it did, in no time, those after them too."""
+    from custom_components.assist_improver.evidence import replay_calls
+    record = conversation()
+    called = [c for m in record["chat_log"]["content"] for c in m.get("tool_calls") or []]
+    called[0].update(tool_name="script__slow", tool_args={})
+    called[1].update(tool_args={"name": "Slow"})
+    for turn in record["turns"]:
+        turn["source"]["exposure"]["script.slow"] = True
+    scripts = {"slow": {"alias": "Slow", "sequence": [{"delay": {"minutes": 15}}, *porch()]}}
+    found = await replay_calls(record, recorded_today(record, scripts=scripts, automations=[]))
+    assert [(turn, tool, result.get("acted_on")) for turn, tool, _, result in found] == [
+        (1, "script__slow", None), (3, "intent__HassTurnOn", ["script.slow"]),
+        (4, "intent__HassTurnOff", [TARGET]), (4, "intent__HassTurnOn", [TARGET])]
+    assert not any("error" in result for *_, result in found), found
 
 
 def toggling(name, *triggers, **more):
@@ -319,7 +365,7 @@ async def test_a_two_turn_replay_keeps_turn_ones_chat_log_and_runs_turn_two_at_i
     assert "Toggle the fixture relay." in history and "Done." in history  # Turn 1, in turn 2's chat log.
     one, two = (step["home"] for step in found["steps"])
     assert second <= stamped(two) < second + timedelta(seconds=30)
-    assert PORCH not in one and two[PORCH]["state"] == "on"
+    assert one[PORCH]["state"] == two[PORCH]["state"] == "on"  # Each turn's home as the next one came.
     fired = datetime.fromisoformat(two["automation.between"]["attributes"]["last_triggered"])
     assert first + timedelta(minutes=5) <= fired < first + timedelta(minutes=5, seconds=1)
     assert "automation.later" not in two
@@ -380,6 +426,27 @@ async def test_a_ten_minute_script_delay_settles_in_a_replay(hass, monkeypatch, 
     found, _ = await replayed(hass, monkeypatch, record, relay_off(call("script__slow")), through=1, scripts=scripts)
     assert time.monotonic() - began < 60 and found["status"] == "reproduced", found.get("error")
     assert found["steps"][0]["home"][PORCH]["state"] == "on"
+
+
+@pytest.mark.asyncio
+async def test_a_script_still_waiting_as_the_next_turn_comes_waits_on_through_it(hass, monkeypatch, provider_process):
+    """Assist starts the household's script that waits ten minutes, then switches the porch on. Turn 2 comes a minute
+    before that and switches the porch off: the replay says it at its recorded time, the script still waiting, and the
+    porch comes on after it, as at home, before turn 3."""
+    record = conversation(timedelta(minutes=9), timedelta(minutes=10))
+    scripts = {"slow": {"alias": "Slow", "sequence": [{"delay": {"minutes": 10}}, *porch()]}}
+    for turn in record["turns"]:
+        turn["source"]["exposure"] |= {"script.slow": True, PORCH: True}
+    found, _ = await replayed(hass, monkeypatch, record, [
+        *relay_off(call("intent__HassTurnOn", name="Slow")),
+        [call("intent__HassTurnOff", name="Fixture porch", domain=["switch"])], [{"type": "text", "text": "Ok."}]],
+        through=2, scripts=scripts)
+    assert found["status"] == "reproduced", found.get("error")
+    second, (one, two) = datetime.fromisoformat(record["turns"][1]["source"]["at"]), found["steps"]
+    assert second <= datetime.fromisoformat(two["output"][0]["created"]) < second + timedelta(seconds=30)
+    assert one["home"]["script.slow"]["state"] == "on" and PORCH not in one["home"]
+    assert [c["new"] for c in two["changes"] if c["entity_id"] == PORCH] == ["on"]
+    assert two["home"][PORCH]["state"] == "on"
 
 
 @pytest.mark.asyncio

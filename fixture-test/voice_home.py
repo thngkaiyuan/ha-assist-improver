@@ -3,6 +3,8 @@ run for real, offline, with the recorder listening: only the AI behind the voice
 stood in."""
 
 import asyncio
+import itertools
+import math
 
 import pytest_asyncio
 from homeassistant.components import assist_pipeline, conversation, light
@@ -134,17 +136,20 @@ class Home:
         self.recorder = Recorder(hass)
         await self.recorder.start()
 
-    def jam(self, name, error=None):
-        """This lamp fails from now on, with an error, or by not answering."""
+    def jam(self, name, error=None, times=math.inf):
+        """This lamp fails the next times it's asked, with an error, or by not answering."""
+        tries = itertools.count(1)
+
         async def jammed():
-            raise error or HomeAssistantError("The lamp didn't answer")
+            if next(tries) <= times:
+                raise error or HomeAssistantError("The lamp didn't answer")
         self.lamps[name].before = jammed
 
     async def has(self, domain, configured):
         """An integration as the household configured it: its scripts, say."""
         assert await async_setup_component(self.hass, domain, {domain: configured})
         await self.hass.async_block_till_done()
-        for entity_id in self.hass.states.async_entity_ids("script"):
+        for entity_id in self.hass.states.async_entity_ids(("script", "light")):
             async_expose_entity(self.hass, "conversation", entity_id, True)
 
     async def said(self, words, *, at=None, conversation_id=None, pipeline_id=None, told=None):

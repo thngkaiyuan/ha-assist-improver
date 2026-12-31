@@ -1,5 +1,7 @@
 """Facts from HA's own engine about a hypothesis: implementation, regressions, capabilities."""
 
+import asyncio
+
 import pytest
 
 from recordings import SCRIPT, TARGET, make_recording, recorded_today, relay_renamed
@@ -68,6 +70,23 @@ async def test_what_the_home_does_by_itself_while_a_script_runs_is_never_the_scr
     assert fact["reaches_goal"] is False and effect_guards == []
     assert alone["runs"] == [{"script": "script.waits", "devices_changed": ["script.waits: off→on",
                                                                             "script.waits: on→off"]}]
+
+
+@pytest.mark.asyncio
+async def test_a_script_that_sets_the_home_going_for_ever_is_stopped_and_said_so(hass, effect_guards, monkeypatch):
+    """An automation toggles the relay whenever it changes, so a script turning it off never stops acting."""
+    from custom_components.assist_improver import evidence as module
+    monkeypatch.setattr(module, "GAP_SECONDS", 3)  # Real seconds it gets.
+    record = make_recording()
+    again = {"id": "again", "alias": "Again", "mode": "queued", "actions": [act("switch.toggle")],
+             "triggers": [{"trigger": "state", "entity_id": TARGET}]}
+    evidence = Evidence(sessions()[0], recorded_today(record, scripts={}, automations=[again]))
+    off = hypothesis(script("a_off", act("switch.turn_off")))
+    async with asyncio.timeout(60):
+        [fact] = await evidence.implementation(off, evidence.setup(off))
+    [run] = fact["each_script_alone"][0]["runs"]
+    assert "3 s of running it here" in run["error"] and f"{TARGET}: on→off" in run["devices_changed"]
+    assert effect_guards == []
 
 
 @pytest.mark.asyncio

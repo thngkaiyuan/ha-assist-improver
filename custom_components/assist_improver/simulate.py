@@ -31,7 +31,7 @@ from .cases import (CaseError, calls_in, digest, recording_turns, replay_readine
                     transcript)
 from .changes import apis_now, setup_from_changes
 from .const import DOMAIN, STORAGE_VERSION, TESTED_PROVIDERS
-from .digest import _clip, _naming, kept, requests
+from .digest import _clip, _naming, kept, requests_of
 from .exploration import session_view
 from .failures import closing
 from .instructions import is_edit, live, ran_with, target
@@ -39,8 +39,9 @@ from .replay import SandboxHome, today as setup_today
 from .sandbox import seeded
 from .serialization import plain
 from .settings import role_model
-from .simulation import (BETWEEN_TURNS, BY_ASSISTANT, assist_settings, assist_transitions, entry, its_own,
-                         moved_by_others, per_entity, same_effects, same_settings, setting_off, told)
+from .simulation import (BETWEEN_TURNS, BY_ASSISTANT, assist_settings, assist_transitions, causes, ended, entry,
+                         failed_on, its_own, moved_by_others, per_entity, same_effects, same_settings, setting_off,
+                         soon, told)
 from .snapshot import assist_config, at_moment, on_today, renamed, renaming
 from .trace import span
 
@@ -643,8 +644,7 @@ class Trial:
                 self.session = await session_view(self.hass, self.recording, setup=False)
             # The devices the recorded Assist changed itself, in any turn, their state or a setting: what a before is
             # judged on.
-            self.mine = {c["entity_id"] for turn in turns
-                         for c in assist_transitions(self.session.during(turn["number"]), self.session.caused)} | {
+            self.mine = {c["entity_id"] for c in assist_transitions(self.session.log, self.session.caused)} | {
                 e for turn in turns for e in assist_settings(self.session, turn)}
             said = self.branch - 1  # The turns before the branch: the baseline's (DETAILS P6.2).
             carried = [s for s in self.baseline["steps"] if s["turn"] <= said] if said else []
@@ -657,18 +657,17 @@ class Trial:
                 await home.carry(carried)
                 entry["said"], entry["steps"] = [s["turn"] for s in carried], deepcopy(carried)
                 entry["verdicts"] = before_the_branch(self.baseline.get("verdicts"), self.branch)
+            then = [*turns, {"number": len(turns) + 1, "source": ended(self.recording)}]
             for turn in turns[said:self.through]:
                 number = saying = turn["number"]
                 if number > 1:
+                    await self._lives_on(turn)
                     if self.after and not await self._needed(number):
                         continue
-                    # Others moved things in the home between the recorded turns.
-                    await home.observe(turn["source"], [moved_by_others(self.session, turns, t)
-                                                        for t in turns[said:number]])
-                said = number
                 if not await self._turn(turn):
                     break
             else:
+                await self._lives_on(then[self.through])
                 entry["status"] = "done" if self.after else "reproduced"
         except asyncio.CancelledError:  # A cancelled run still closes its sandbox.
             entry["status"] = "cancelled"
@@ -715,6 +714,26 @@ class Trial:
         """What the home did in this replay so far, as measures judge it."""
         return measures.replay_view(self.turns, self.session, self.entry["steps"])
 
+    async def _lives_on(self, turn):
+        """The home lives on to a recorded turn's time (or the recording's end: simulation.ended), others moving what
+        they moved there since the turn before. What the replay's requests do meanwhile is its last turn's."""
+        step = self.entry["steps"][-1]
+        found = await self.home.observe(turn["source"], moved_by_others(self.session, self.turns, turn))
+        self._did(step, found)
+        if not self.after:
+            step["home"] = found["home"]  # Where a test may branch from.
+
+    def _did(self, step, found):
+        """Keep with a step what the home did (found: its changes, and what caused all of them so far), and who made
+        each (simulation.told): [(change, as told)]."""
+        steps, asked = self.entry["steps"], {i for i, how in found["caused"].items() if how == 0}  # Its requests.
+        made = [entry(c, step["turn"], kept(c, asked)) for c in found["changes"]]
+        step["changes"] += made
+        told([c for s in steps for c in s["changes"]], {s["turn"]: {
+            **self.turns[s["turn"] - 1], "messages": s["output"], "actions": s["actions"]} for s in steps},
+            self.turns[0]["source"], found["caused"])
+        return list(zip(found["changes"], made))
+
     async def _turn(self, turn):
         """Replay one turn and keep it as a step; False when the before's turn didn't go as recorded."""
         number, home = turn["number"], self.home
@@ -731,42 +750,48 @@ class Trial:
             raise HomeAssistantError(((found["reply"].get("speech") or {}).get("plain") or {}).get("speech") or "error")
         if not new or new[-1].get("role") != "assistant" or not new[-1].get("content") or new[-1].get("tool_calls"):
             raise CaseError("The assistant didn't finish this turn")
-        steps, said = self.entry["steps"], requests(self.recording)
         step = {"turn": number, "input": turn["messages"][0]["content"], "reply": new[-1]["content"], "output": new,
-                "changes": [entry(c, number, kept(c, said)) for c in found["changes"]],
-                "external_calls": external, "actions": found["actions"], "commands": found["commands"],
+                "changes": [], "external_calls": external, "commands": found["commands"],
+                "actions": [{k: v for k, v in a.items() if k != "context"} for a in found["actions"]],  # New each run.
                 "outside": found["outside"], "not_simulated": found["unemulated"]}
         self.entry["said"].append(number)
-        steps.append(step)
-        told([c for s in steps for c in s["changes"]], {s["turn"]: {
-            **self.turns[s["turn"] - 1], "messages": s["output"], "actions": s["actions"]} for s in steps},
-            self.turns[0]["source"], found["caused"])
+        self.entry["steps"].append(step)
+        did = self._did(step, found)
         if self.after:
             return True
         # The conversation goes as it went (DETAILS P6.6.1): the devices the recorded Assist changed get the same
-        # effects from its request, however the model phrased its calls: their states, the settings the recorded Assist
-        # set on them (simulation.same_settings), as the request left them, and each command that failed at home failing
-        # again. It may vary elsewhere (a question, another device): kept as notes.
-        expected = assist_transitions(self.session.during(number), self.session.caused)
+        # effects from the turn's request, however the model phrased its calls: their states and the settings it set on
+        # them (simulation.same_settings), at least those by soon after the reply (the rest may come after the replay's
+        # turn), and each device that failed at home by then failing again (failed_on). It may vary elsewhere (a
+        # question, another device): kept as notes.
+        log, by = self.session.log, soon(turn)
+        at_home, replayed = causes((c for c, _ in log), requests_of(turn)), {**turn, "actions": found["actions"]}
+        expected = assist_transitions(log, at_home)
+        least = assist_transitions([(c, made) for c, made in log if c["at"] <= by], at_home)
         # An intent that passes no context on may do what an action did at home: its result counts on that device.
-        did, moved = list(zip(found["changes"], step["changes"])), {t["entity_id"] for t in expected}
-        caused = found["caused"] | {c["new"]["context"]["id"]: 0 for c, made in did
-                                    if made["by"] == BY_ASSISTANT and c["entity_id"] in moved}
-        mine, attributes = self.mine, found["attributes"] | {
+        moved = {t["entity_id"] for t in expected}
+        caused = causes(found["changes"], requests_of(replayed) | {
+            i for c, made in did if made["by"] == BY_ASSISTANT and c["entity_id"] in moved
+            and (i := c["new"]["context"]["id"]) not in found["caused"]})
+        attributes = found["attributes"] | {
             c["entity_id"]: c["new"]["attributes"] for c, _ in did if its_own(c, caused)}
-        actual_by, expected_by = (per_entity(setting_off(m)) for m in (assist_transitions(did, caused), expected))
-        asked, source = assist_settings(self.session, turn), turn["source"]
-        failed = lambda actions: {e for a in actions or [] if happened.at_home(a)  # noqa: E731
-                                  for e in happened.named(a["action"], a.get("data") or {}, source)}
-        step.update(home=found["home"], recorded_transitions=expected,  # Its home: where a test may branch from.
-                    matched=all(same_effects(actual_by.get(e, []), expected_by.get(e, [])) for e in mine)
-                    and all(same_settings(e.split(".", 1)[0], settings, attributes.get(e) or {},
-                                          targets.shown(source, e)) for e, settings in asked.items())
-                    and failed(turn.get("actions")) <= failed(found["actions"]),
+        actual_by, expected_by, least_by = (
+            per_entity(setting_off(m)) for m in (assist_transitions(did, caused), expected, least))
+        differ = {e for e in {*actual_by, *expected_by} if not same_effects(
+            actual_by.get(e, []), expected_by.get(e, []), len(least_by.get(e, [])))}
+        later = (x["at"] for x in turn["actions"] or (c for c, _ in log if its_own(c, at_home)) if x.get("at", "") > by)
+        asked, source = [assist_settings(self.session, turn, at) for at in (by, *later)], turn["source"]
+        failed = failed_on({**turn, "actions": [a for a in turn["actions"] or [] if a.get("at", "") <= by]},
+                           self.recording.get("state_changes", []))
+        again = failed_on(replayed, found["changes"])
+        step.update(recorded_transitions=expected,
+                    matched=not differ & self.mine
+                    and all(any(same_settings(e.split(".", 1)[0], settings.get(e) or {}, attributes.get(e) or {},
+                                              targets.shown(source, e)) for settings in asked) for e in {*asked[-1]})
+                    and failed.keys() <= again.keys(),
                     differences_elsewhere={e: {"replay": [list(c) for c in actual_by.get(e, [])],
                                                "recorded": [list(c) for c in expected_by.get(e, [])]}
-                                           for e in sorted((set(actual_by) | set(expected_by)) - mine)
-                                           if not same_effects(actual_by.get(e, []), expected_by.get(e, []))})
+                                           for e in sorted(differ - self.mine)})
         if not step["matched"]:
             self.entry["status"] = "not_reproducible"
         return step["matched"]
@@ -904,6 +929,10 @@ async def test(hass, entry, runtime, rid, goals, hypothesis):
     # The test branches from the baseline where the change has to make the difference (DETAILS P6.2).
     branch = measures.branch(goals, b, base["home"], aside, {
         k: [a["turn"] for a in v["answers"] if a["shows"]] for k, v in heard_before.items()})
+    for turn in reversed(turns[:branch - 1]):  # It starts with nothing underway: not after a request with more to do.
+        own = causes((c for c, _ in session.log), requests_of(turn))
+        if any(its_own(c, own) for c, _ in session.log if c["at"] > turns[branch - 1]["source"]["at"]):
+            branch = turn["number"]
     if any(m["agent_id"] != before["agent_id"] for s in without["steps"] if s["turn"] < branch for m in s["output"]):
         branch = 1  # Home Assistant answered one itself: what "it" means to its commands isn't in the chat log.
     with_change = await _settled(hass, replays, after_plan(before, setup, goals, aside, model, branch), recording,

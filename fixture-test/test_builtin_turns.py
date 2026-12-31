@@ -16,11 +16,14 @@ from homeassistant.core import Context, callback
 from test_touchpoints import _gone
 from voice_home import home, log  # noqa: F401 - home is a fixture.
 from custom_components.assist_improver import replay, touchpoints
+from custom_components.assist_improver.digest import requests_of
 
 
 def requests(turn):
-    """The contexts a turn's calls were made under, in order."""
-    return list(dict.fromkeys(a["context"]["id"] for a in turn["actions"]))
+    """The contexts a turn's calls were made under, in order: its requests, as every reader tells them."""
+    found = list(dict.fromkeys(a["context"]["id"] for a in turn["actions"]))
+    assert requests_of(turn) == {*found}
+    return found
 
 
 def turning(on, lamp):
@@ -110,7 +113,7 @@ async def test_an_actions_turn_keeps_its_request_and_that_no_voice_assistant_hea
     home.hass.bus.async_fire("message", {}, context=message)
     turn, = await home.turns("bot")
     assert log(turn) == turning("on", "light.desk_lamp") and "heard_by" not in turn and "pipeline" not in turn
-    assert {a["context"]["parent_id"] for a in turn["actions"]} == {message.id}
+    assert {a["context"]["parent_id"] for a in turn["actions"]} == {message.id} and len(requests(turn)) == 1
 
 
 @pytest.mark.asyncio

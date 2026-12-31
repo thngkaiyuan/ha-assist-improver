@@ -4,15 +4,17 @@ call comes, before its chat log says a tool was called, several at once, and ans
 
 import asyncio
 import gc
+import math
 
 import pytest
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.humidifier import DATA_COMPONENT, HumidifierEntity
 from homeassistant.components.vacuum import DATA_COMPONENT as VACUUMS, StateVacuumEntity, VacuumEntityFeature
+from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
-from recordings import bind_agent, before, moves, prepared_recording, replay
+from recordings import bind_agent, before, prepared_recording, replay
 from voice_home import home  # noqa: F401 - home is a fixture.
 
 ASKED = "tell me a joke"  # Nothing Home Assistant answers itself: the AI's.
@@ -141,15 +143,31 @@ async def test_a_call_keeps_its_own_error_where_its_tool_says_another_went_wrong
     assert call["error"].startswith("Area mapping is not configured")
 
 
-@pytest.mark.parametrize("step, script_failed", [
-    ({"variables": {"x": "{{ 1 / 0 }}"}}, [("script.story", "ZeroDivisionError: division by zero", "TemplateError")]),
-    (turn_on("desk", data={"brightness": "dim"}), [])])  # Data the action's schema refuses: never announced.
 @pytest.mark.asyncio
-async def test_what_goes_wrong_between_a_scripts_calls_is_no_steps_error(home, step, script_failed):
-    """The hall lamp came on before it."""
-    await story(home, "hall", step)
+async def test_a_failing_step_of_a_script_another_ran_is_neither_scripts_error(home):
+    """Nor has the error words, only a type."""
+    await home.has("script", {"story": {"alias": "Story time", "sequence": [{"action": "script.lights"}]},
+                              "lights": {"sequence": [turn_on("porch")]}})
+    home.jam("Porch lamp", TimeoutError())
     turn = await answered(home, STORY)
-    assert [a["action"] for a in turn["actions"]] == ["script.story", "light.turn_on"] and failed(turn) == script_failed
+    assert [a["action"] for a in turn["actions"]] == ["script.story", "script.lights", "light.turn_on"]
+    assert failed(turn) == [("light.turn_on", "light.porch_lamp", "TimeoutError", "TimeoutError")]
+
+
+BROKEN = {"variables": {"x": "{{ 1 / 0 }}"}}
+WENT_WRONG = ("script.story", "ZeroDivisionError: division by zero", "TemplateError")
+
+
+@pytest.mark.parametrize("steps, marked", [
+    (["hall", BROKEN], [WENT_WRONG]),
+    ([turn_on("porch", continue_on_error=True), BROKEN], [WENT_WRONG, SILENT]),
+    (["hall", turn_on("desk", data={"brightness": "dim"})], [])])  # Data its schema refuses: never announced.
+@pytest.mark.asyncio
+async def test_what_goes_wrong_between_a_scripts_calls_is_no_steps_error(home, steps, marked):
+    await story(home, *steps)
+    home.jam("Porch lamp")
+    turn = await answered(home, STORY)
+    assert [a["action"] for a in turn["actions"]] == ["script.story", "light.turn_on"] and failed(turn) == marked
 
 
 @pytest.mark.asyncio
@@ -169,12 +187,49 @@ async def test_a_turn_that_breaks_off_is_no_calls_error(home):
     assert [a["action"] for a in turn["actions"]] == ["light.turn_on"] and failed(turn) == []
 
 
+def script(*steps):
+    return {"script": {"story": {"alias": "Story time", "sequence": list(steps)}}}
+
+
+EVERY = [f"light.{room}_lamp" for room in ("desk", "hall", "porch")]
+MOOD = {"template": [{"light": [{"name": "Mood light", "unique_id": "mood", "turn_on": [turn_on("porch")],
+                                 "turn_off": [], "state": "{{ is_state('light.porch_lamp', 'on') }}"}]}]}
+
+
+@pytest.mark.parametrize("has, calls, times, at_home, again", [
+    ({}, [ALL], math.inf, [SILENT], [SILENT]),
+    ({}, [PORCH, PORCH], 1, [SILENT], []),  # It came on as Assist asked again.
+    (script(turn_on("porch", continue_on_error=True), turn_on("porch")), [STORY], 1, [SILENT], []),
+    (script({"action": "light.turn_on", "target": {"entity_id": EVERY}}), [STORY], math.inf,
+     [("light.turn_on", *EVERY, *SILENT[2:])], [("light.turn_on", *EVERY, *SILENT[2:])]),  # The others came on.
+    (script({"action": "light.turn_on", "target": {"area_id": "porch"}}), [STORY], math.inf,
+     [("light.turn_on", *SILENT[2:])], [("light.turn_on", *SILENT[2:])]),
+    # An action of another integration's own, which a replay doesn't simulate.
+    (script({"action": "acme.effect", "target": {"entity_id": "light.porch_lamp"}}), [STORY], math.inf,
+     [("acme.effect", "light.porch_lamp", *SILENT[2:])], [("acme.effect", "light.porch_lamp", *SILENT[2:])]),
+    # A replay stands in for the light itself, which never calls its lamp.
+    (MOOD, [("intent__HassTurnOn", {"name": "Mood light"})], math.inf,
+     [("light.turn_on", "light.mood_light", *SILENT[2:]), SILENT],
+     [("light.turn_on", "light.mood_light", *SILENT[2:])]),
+])
 @pytest.mark.asyncio
-async def test_what_failed_at_home_fails_again_in_its_replay(home, monkeypatch):
-    """All the lamps asked for at once, the porch's not answering, while the AI's answer streams: replayed from its
-    recording, the same lamp fails, the others come on, and the conversation goes as it went."""
-    home.jam("Porch lamp")
-    await answered(home, ALL)
+async def test_what_failed_at_home_fails_again_in_its_replay_and_what_came_on_comes_on(home, monkeypatch, has, calls,
+                                                                                      times, at_home, again):
+    """The porch lamp doesn't answer (times) while the AI's answer streams, and someone works its switch afterwards,
+    which is none of the request's doing: replayed from its recording, the conversation goes as it went. What the
+    request left as it was, since it failed, fails again; a lamp it turned on all the same comes on."""
+    for domain, configured in has.items():
+        await home.has(domain, configured)
+    home.jam("Porch lamp", times=times)
+    porch = home.lamps["Porch lamp"]
+
+    async def effect(call):
+        await porch.before()
+    home.hass.services.async_register("acme", "effect", effect)
+    assert failed(await answered(home, *calls)) == at_home
+    porch.async_set_context(Context())
+    porch._attr_is_on = not porch.is_on
+    porch.async_write_ha_state()
     record, agent = {**await home.recording(), "status": "session_expired"}, home.ai.entity_id
     turn, = record["turns"]  # Its AI, stood in at home, is a provider's assistant in the replay (ScriptedProvider).
     turn["source"]["entities"][agent]["platform"] = "anthropic"
@@ -182,7 +237,9 @@ async def test_what_failed_at_home_fails_again_in_its_replay(home, monkeypatch):
     er.async_get(home.hass).async_remove(agent)
     _, client = await bind_agent(home.hass, record)
     client.blocks, client.slow = before(record), True
-    found = await (await replay(home.hass, monkeypatch, record)).run()
+    found = await (await replay(home.hass, monkeypatch, record, {"acme": {"effect": "none"}})).run()
     step, = found["steps"]
-    assert found["status"] == "reproduced" and failed(step) == [SILENT]
-    assert {t["entity_id"] for t in moves(step["changes"])} == {"light.desk_lamp", "light.hall_lamp"}
+    assert found["status"] == "reproduced" and step["differences_elsewhere"] == {} and failed(step) == again
+    came_on = lambda changes: {(c["entity_id"], c["new"]) for c in changes  # noqa: E731
+                               if c["entity_id"].startswith("light.")}
+    assert came_on(step["changes"]) == came_on(step["recorded_transitions"])

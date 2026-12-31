@@ -1125,7 +1125,7 @@ async def test_a_gap_whose_waits_cant_pass_at_once_takes_its_real_seconds_then_t
     try:
         await sandbox.run(keep_busy)
         began = time.monotonic()
-        await sandbox.run(lambda h: observe(h, {"at": turn}))
+        await sandbox.run(lambda h: observe(h, {"at": turn}, {}))
         assert 0.5 <= time.monotonic() - began < 5
         assert await sandbox.run(now) >= datetime.fromisoformat(turn).timestamp()
     finally:
@@ -1149,7 +1149,7 @@ async def test_others_move_on_a_helper_between_turns_goes_through_home_assistant
         moved = h.states.get("input_boolean.guest").state
         await h.services.async_call("input_boolean", "toggle", {"entity_id": "input_boolean.guest"}, blocking=True)
         return moved, h.states.get("input_boolean.guest").state
-    moves = [{"input_boolean.guest": {"state": "on", "attributes": {}, "removed": []}}]
+    moves = {"input_boolean.guest": {"state": "on", "attributes": {}, "removed": []}}
     try:
         await sandbox.run(lambda h: observe(h, {"at": "2026-03-01T06:01:00+00:00"}, moves))
         assert await sandbox.run(toggled) == ("on", "off")
@@ -1181,9 +1181,9 @@ async def test_a_timer_others_moved_between_turns_finishes_in_the_replay_only_if
         hass, effect_guards, was, moves, told, timer, light):
     """The hall's light goes off when its timer finishes, at 06:00:30 as the last turn found it running, and the next
     turn is at 06:01:00. Someone restarted, resumed, cancelled or paused the timer in between: the light stays on, the
-    timer tells only what it told at home, one running ends when it did there, and none of it is the replay's doing, nor
-    what it sets off (the porch and the gate). Left alone, it finishes once, by itself, as the desk's does. Another
-    device they moved (the den) is moved without a command, as ever."""
+    timer tells only what it told at home, which sets off what it did there (the porch), and one running ends when it
+    did there. Left alone, it finishes once, by itself, as the desk's does. Another device they moved (the den) is moved
+    without a command, as ever."""
     shown, running = {"supported_color_modes": ["onoff"]}, {"duration": "0:02:00", "remaining": "0:02:00"}
     seeded = home(**{"light.hall": ("on", shown), "light.porch": ("off", shown), "light.gate": ("off", shown),
                      "light.den": ("off", shown),
@@ -1209,7 +1209,8 @@ async def test_a_timer_others_moved_between_turns_finishes_in_the_replay_only_if
         heard = []
         for kind in ("started", "restarted", "cancelled", "paused", "finished"):
             h.bus.async_listen(f"timer.{kind}", lambda event, kind=kind: heard.append((event.data["entity_id"], kind)))
-        await observe(h, {"at": "2026-03-01T06:01:00+00:00"}, [{"timer.hall": move, **den} for move in moves])
+        for move in moves:
+            await observe(h, {"at": "2026-03-01T06:01:00+00:00"}, {"timer.hall": move, **den})
         return heard, *(h.states.get(e) for e in ("timer.hall", "light.hall", "light.den", "light.porch"))
     try:
         heard, *found, porch = await sandbox.run(next_turn)
@@ -1217,7 +1218,6 @@ async def test_a_timer_others_moved_between_turns_finishes_in_the_replay_only_if
         assert ("timer.desk", "finished") in heard and [s.state for s in found] == [timer, light, "on"]
         assert "light.den" not in {c["entity_id"] for c in sandbox.commands}
         if light == "on":
-            assert {c["entity_id"] for c in sandbox.changes} == {"timer.desk"}
             assert porch.state == ("on" if told else "off")
             assert timer != "active" or found[0].attributes["finishes_at"] == UNTIL["finishes_at"]
     finally:

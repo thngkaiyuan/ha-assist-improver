@@ -567,7 +567,7 @@ def recording(kind, number):
     began = datetime(2026, 1, 2, 8, tzinfo=UTC) + timedelta(days=ORDER.index(kind.name), hours=number)
     if kind.talk is None:
         record = json.loads(json.dumps(prepared_recording()).replace(FIRST, said))
-        _shift(record, began - datetime(2026, 1, 1, tzinfo=UTC))
+        shift(record, began - datetime(2026, 1, 1, tzinfo=UTC))
         _whole_household(record)
     else:
         record = _built(kind, said, began)
@@ -586,8 +586,8 @@ def recording(kind, number):
     return Conversation(record["id"], kind, said, record, number)
 
 
-def _shift(record, delta):
-    """Moves every time in the fixture recording by delta: each conversation happened at a time of its own."""
+def shift(record, delta):
+    """Moves every time in a recording by delta: each conversation happened at a time of its own."""
     def moved(value):
         return (datetime.fromisoformat(value) + delta).isoformat()
     for message in record["chat_log"]["content"]:
