@@ -130,7 +130,8 @@ async def test_words_said_to_the_voice_assistant_get_what_home_assistants_own_te
         hass, effect_guards, prefer_local):  # noqa: F811
     """Who answers, the words, what the lamps do and what the AI is asked (the device, the satellite, the language, what
     it's told besides, whose request it is): all as Home Assistant's own text entry has them, whether the voice
-    assistant tries Home Assistant's commands first or not. After an AI's question, the next words go to the AI."""
+    assistant tries Home Assistant's commands first or not. After an AI's question, the next words go to the AI. Said
+    to the AI alone, it's asked them the same."""
     voice = {**VOICE, "prefer_local_intents": prefer_local}
     said, asked, sandbox = await talk(SAID, voice=voice)
     typed, theirs, _ = await talk(SAID, typed=True, voice=voice)
@@ -143,6 +144,8 @@ async def test_words_said_to_the_voice_assistant_get_what_home_assistants_own_te
         assert said[1].lamps == ("on", "on") and said[2].lamps == ("off", "on") and said[4].lamps == ("off", "on")
     assert said[3].says == f"Sleep well from {SATELLITE}."
     assert ("ask me something", SPEAKER, SATELLITE, "en", "Be brief.", "alex") in asked
+    _, told, _ = await talk([SAID[5]], voice=None)
+    assert told == [("ask me something", SPEAKER, SATELLITE, "en", "Be brief.", "alex")]
 
 
 @pytest.mark.asyncio
@@ -156,6 +159,18 @@ async def test_a_sentences_automation_is_its_turns_doing_steps_after_a_delay_amo
     assert {c["entity_id"]: turn["caused"].get(c["new"]["context"]["id"]) for c in turn["changes"]
             if c["entity_id"].startswith("light.")} == {DESK: 0, HALL: 0}
     assert turn["usage"] == [] and effect_guards == []
+
+
+@pytest.mark.asyncio
+async def test_what_another_automation_on_the_sentence_first_does_after_the_answer_isnt_the_turns(
+        hass, effect_guards):  # noqa: F811
+    """As in a recording (DETAILS P8.2.10): one answers, and what the other does a minute on is its own doing."""
+    late = {**GOOD_NIGHT, "id": "late", "actions": GOOD_NIGHT["actions"][1:3]}
+    answers = {**GOOD_NIGHT, "id": "answers", "actions": [{"set_conversation_response": "Sleep well."}]}
+    [night], _, _ = await talk([("good night",)], home={**rooms(), "automations": [answers, late]})
+    [lamp] = [c for c in night.turn["changes"] if c["entity_id"] == HALL]
+    assert night.says == "Sleep well." and night.lamps == ("on", "on") and night.turn["actions"] == []
+    assert night.turn["caused"][lamp["new"]["context"]["id"]] is None and effect_guards == []
 
 
 @pytest.mark.asyncio
