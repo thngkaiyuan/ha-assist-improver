@@ -344,7 +344,7 @@ async def test_each_role_reads_who_answered_each_turn_and_what_failed_at_home_in
     home.ai.calls = [("script__story", {})]
     for words in ("turn on the desk lamp", "good night", "make it cosy"):
         await home.said(words, at="Study")
-    view = SessionView(await home.over())
+    view = SessionView(recording := await home.over())
     quick = triage.payload(view)["turns"]
     who = ["Home Assistant itself, not the AI", "an automation's sentence trigger, not the AI", "the AI"]
     failed = [{"action": "light.turn_on", "data": {"entity_id": ["light.porch_lamp"]},
@@ -354,3 +354,7 @@ async def test_each_role_reads_who_answered_each_turn_and_what_failed_at_home_in
         assert [(t["answered_by"], t.get("failed_at_home")) for t in read] == list(zip(who, (None, failed, failed)))
     assert ["assist_instructions" in t for t in quick] == [False, False, True]
     assert "provider_hosted" not in json.dumps(view.digest) and "hosted_tools_called" not in view.assistant_setup()
+    for message in recording["chat_log"]["content"]:  # Had the provider run the AI's call.
+        for call in message.get("tool_calls") or []:
+            call["external"] = True
+    assert SessionView(recording).assistant_setup()["hosted_tools_called"] == ["script__story"]

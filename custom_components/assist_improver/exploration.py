@@ -22,7 +22,7 @@ from homeassistant.util import dt as dt_util
 from . import happened
 from .actions import catalogue, controls, find_actions, operations
 from .browse import Results, sized
-from .cases import asked, calls_in, hosted, recording_turns
+from .cases import asked, calls_in, recording_turns
 from .digest import (_clip, _naming, _text, async_time_zone, build_digest, device_of, entity_card, filled, labelled,
                      readings, requests, time_zone)
 from .ha_tools import tools as ha_tools
@@ -365,7 +365,8 @@ class SessionView:
         return filled({"assistant": configs[0].get("title") if len(configs) == 1 else None,
                        "options": configs[0].get("options") if len(configs) == 1 else None,
                        "tools": prepared.get("tools"),
-                       "hosted_tools_called": sorted({c["tool_name"] for t in self.turns for c in hosted(t)}),
+                       "hosted_tools_called": sorted({s["calls"] for t in self.digest["turns"] for s in t["assistant"]
+                                                      if s.get("provider_hosted")}),
                        "pipeline": next((t["pipeline"] for t in self.recording.get("turns") or [] if t.get("pipeline")),
                                         None)})
 
