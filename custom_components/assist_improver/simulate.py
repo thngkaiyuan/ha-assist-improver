@@ -41,7 +41,7 @@ from .serialization import plain
 from .settings import role_model
 from .simulation import (BETWEEN_TURNS, BY_ASSISTANT, assist_settings, assist_transitions, causes, ended, entry,
                          failed_on, its_own, moved_by_others, per_entity, same_effects, same_settings, setting_off,
-                         soon, told)
+                         told)
 from .snapshot import assist_config, at_moment, on_today, renamed, renaming
 from .trace import span
 
@@ -623,7 +623,7 @@ class Trial:
         self.judge, self.states, self.facts = judge, {}, {}  # The judge's model; its answers so far.
         self.turns = recording_turns(recording)
         self.through = through or len(self.turns)
-        self.home, self.agent, self.session, self.mine = None, None, session, set()
+        self.home, self.agent, self.session, self.asked = None, None, session, {}
         self.conversation_id, self.usage = f"improver-replay-{uuid4()}", []  # In its sandbox only.
         self.unheard = False  # A turn the model finished reported no usage.
         self.entry = {"plan": deepcopy(plan), "recording_id": recording["id"], "at": utcnow().isoformat(),
@@ -642,15 +642,12 @@ class Trial:
                     raise CaseError("Cannot backfill missing historical identity")
             if self.session is None:
                 self.session = await session_view(self.hass, self.recording, setup=False)
-            # The devices the recorded Assist changed itself, in any turn, their state or a setting: what a before is
-            # judged on.
-            self.mine = {c["entity_id"] for c in assist_transitions(self.session.log, self.session.caused)} | {
-                e for turn in turns for e in assist_settings(self.session, turn)}
+            self.asked = {turn["number"]: assist_settings(self.session, turn) for turn in turns}
             said = self.branch - 1  # The turns before the branch: the baseline's (DETAILS P6.2).
             carried = [s for s in self.baseline["steps"] if s["turn"] <= said] if said else []
             self.home = home = SandboxHome(
                 self.hass, self.recording, turns[0], self.conversation_id, self.today, change=self.setup,
-                watch=sorted(self.mine),
+                watch={e for asked in self.asked.values() for e in asked},
                 start=carried[-1]["home"] if carried else None, at=turns[said]["source"].get("at"))
             self.agent = await home.load_assistant()
             if carried:
@@ -758,15 +755,16 @@ class Trial:
         did = self._did(step, found, number)
         if self.after:
             return True
-        # The conversation goes as it went (DETAILS P6.6.1): the devices the recorded Assist changed get the same
-        # effects from the turn's request, however the model phrased its calls: their states and the settings it set on
-        # them (simulation.same_settings), at least those by soon after the reply (the rest may come after the replay's
-        # turn), and each device that failed at home by then failing again (failed_on). It may vary elsewhere (a
-        # question, another device): kept as notes.
-        log, request, by = self.session.log, {request_of(turn)}, soon(turn)
+        # The conversation goes as it went (DETAILS P6.6.1): the devices the turn's request had changed, or set, by its
+        # reply (mine) get the same effects from it, however the model phrased its calls: their states and the settings
+        # it set on them (simulation.same_settings), at least those by then (its waits pass at once here, so it may be
+        # further along), and each device that had failed by then fails again (failed_on). It may vary elsewhere (a
+        # question, another device, what came later): kept as notes.
+        log, request, by, asked = self.session.log, {request_of(turn)}, turn["ended"], self.asked[number]
         at_home = causes((c for c, _ in log), request)
         expected = assist_transitions(log, at_home)
         least = assist_transitions([(c, made) for c, made in log if c["at"] <= by], at_home)
+        mine = {t["entity_id"] for t in least} | {e for e, stood in asked.items() if stood[0]}
         # An intent that passes no context on may do what an action did at home: its result counts on that device.
         moved = {t["entity_id"] for t in expected}
         caused = causes(found["changes"], request | {i for c, made in did if made["by"] == BY_ASSISTANT and (
@@ -777,19 +775,18 @@ class Trial:
             per_entity(setting_off(m)) for m in (assist_transitions(did, caused), expected, least))
         differ = {e for e in {*actual_by, *expected_by} if not same_effects(
             actual_by.get(e, []), expected_by.get(e, []), len(least_by.get(e, [])))}
-        later = (x["at"] for x in turn["actions"] or (c for c, _ in log if its_own(c, at_home)) if x.get("at", "") > by)
-        asked, source = [assist_settings(self.session, turn, at) for at in (by, *later)], turn["source"]
         failed = failed_on({**turn, "actions": [a for a in turn["actions"] or [] if a.get("at", "") <= by]},
                            self.recording.get("state_changes", []))
         again = failed_on({**turn, "actions": found["actions"]}, found["changes"])
         step.update(recorded_transitions=expected,
-                    matched=not differ & self.mine
-                    and all(any(same_settings(e.split(".", 1)[0], settings.get(e) or {}, attributes.get(e) or {},
-                                              targets.shown(source, e)) for settings in asked) for e in {*asked[-1]})
+                    matched=not differ & mine
+                    and all(any(same_settings(e.split(".", 1)[0], settings, attributes.get(e) or {},
+                                              targets.shown(turn["source"], e)) for settings in stood)
+                            for e, stood in asked.items())
                     and failed.keys() <= again.keys(),
                     differences_elsewhere={e: {"replay": [list(c) for c in actual_by.get(e, [])],
                                                "recorded": [list(c) for c in expected_by.get(e, [])]}
-                                           for e in sorted(differ - self.mine)})
+                                           for e in sorted(differ - mine)})
         if not step["matched"]:
             self.entry["status"] = "not_reproducible"
         return step["matched"]

@@ -4,7 +4,7 @@ replay compares itself with.
 Replays themselves run in a sandboxed HA instance (sandbox.py, replay.py).
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime
 import math
 from types import SimpleNamespace
 
@@ -15,7 +15,6 @@ from .happened import at_home, for_others
 from .standin import MOVERS, TARGETS, UNDERWAY, attribute_of, trigger_only
 
 FOLLOW_ON = 10  # Seconds within which a same-device change counts as a follow-on of an assistant change.
-RECENT = 5  # Seconds after a command that Home Assistant puts what its device reports down to it (soon).
 SETTLES = {(moving, end) for end, moving in UNDERWAY.items()}  # A mover on its way to an end, then there.
 # Who made a change (its "by"): Assist; its follow-on; a person signed in (told); someone else between a replay's
 # turns (measures.replay_view); anyone else.
@@ -193,12 +192,6 @@ def assist_transitions(log, caused):
     return [{k: c[k] for k in ("entity_id", "old", "new")} for c in assist_changes(log, caused) if c["old"] != c["new"]]
 
 
-def soon(turn):
-    """The moment (ISO) by which what a recorded turn's request did, its replay's turn has done too: RECENT seconds
-    after its reply. What came later may come after the replay's turn."""
-    return (datetime.fromisoformat(turn["ended"]) + timedelta(seconds=RECENT)).isoformat()
-
-
 def moved_by_others(view, turns, turn):
     """What others in the home moved between the recorded turn before this one and this one: each state and attribute
     this turn's snapshot shows otherwise than the turn before's left it, Assist's own changes on it: its_own, and a
@@ -310,29 +303,36 @@ def failed_on(turn, changes):
     return out
 
 
-def assist_settings(view, turn, by="~"):
-    """What the recorded Assist set on devices' settings in one turn, up to a moment (by: ISO), as a replay's are
-    compared with it (DETAILS P6.6.1): {entity: {setting: value}}, each setting named as its device shows it
-    (targets.target: a cover's position as current_position), as the turn's call log asked it (each call that didn't
-    fail, on the entities it names but a device's own follow-ons, its fields that name a setting: targets.known), else,
-    in a recording from before one was kept, each setting its own changes moved, as they left it. What a device reports
-    beyond what it was asked (the track a playlist it was asked to play is on) isn't Assist's doing."""
-    follow, out = follow_ons(turn), {}
+def assist_settings(view, turn):
+    """What the recorded Assist set on devices' settings in one turn, as a replay's are compared with it (DETAILS
+    P6.6.1): {entity: [{setting: value}]}, as they stood by its reply, then after each later call, each setting named
+    as its device shows it (targets.target: a cover's position as current_position), as the turn's call log asked it
+    (each call that didn't fail, on the entities it names but a device's own follow-ons, its fields that name a
+    setting: targets.known), else, in a recording from before one was kept, each setting its own changes moved, as they
+    left it. What a device reports beyond what it was asked (the track a playlist it was asked to play is on) isn't
+    Assist's doing."""
+    out = {}
+
+    def set_to(entity, at, settings):
+        if settings:
+            stood = out.setdefault(entity, [{}])
+            if at > turn["ended"]:
+                stood.append(dict(stood[-1]))
+            stood[-1].update(settings)
     if turn["actions"] is not None:
-        for action in (a for a in turn["actions"] if a.get("at", "") <= by):
+        follow = follow_ons(turn)
+        for action in (a for a in turn["actions"] if not a.get("error")):
             data = action.get("data") or {}
-            for entity in set() if action.get("error") else happened.named(action["action"], data, turn["source"]):
+            for entity in happened.named(action["action"], data, turn["source"]) - follow:
                 domain = entity.split(".", 1)[0]
-                if entity not in follow:
-                    out.setdefault(entity, {}).update({attribute_of(domain, k): v for k, v in data.items()
-                                                       if targets.known(domain, k)})
+                set_to(entity, action.get("at", ""), {attribute_of(domain, k): v for k, v in data.items()
+                                                      if targets.known(domain, k)})
     else:
-        log = [(change, made) for change, made in view.log if change["at"] <= by]
-        for change in assist_changes(log, causes((c for c, _ in log), {request_of(turn)})):
+        for change in assist_changes(view.log, causes((c for c, _ in view.log), {request_of(turn)})):
             settable = targets.settable(change["entity_id"].split(".", 1)[0])
-            out.setdefault(change["entity_id"], {}).update({k: new for k, (_, new) in (
+            set_to(change["entity_id"], change["at"], {k: new for k, (_, new) in (
                 change.get("attributes_changed") or {}).items() if k in settable and new is not None})
-    return {e: settings for e, settings in out.items() if settings}
+    return out
 
 
 def same_settings(domain, asked, attributes, found):

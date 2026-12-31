@@ -159,7 +159,7 @@ def test_a_replay_is_held_to_a_setting_its_request_moved_not_to_one_only_a_resul
         change["old"]["attributes"], change["new"]["attributes"] = {"brightness": 255}, {"brightness": 128}
     view = SessionView(record)
     assert by(record, KITCHEN, hall) == [BY_ASSISTANT] * 2
-    assert assist_settings(view, view.turns[0]) == {KITCHEN: {"brightness": 128}}
+    assert assist_settings(view, view.turns[0]) == {KITCHEN: [{"brightness": 128}]}
 
 
 def test_only_what_no_request_caused_is_done_between_a_replays_turns():
@@ -546,13 +546,13 @@ def at_home(record, *changes, call_log=True):
     or None for one that didn't answer; what caused it: turn 1's request (""), an automation it set off ("a"), one that
     set off ("ab"), turn 2's request ("2"), or None; the attributes it set). call_log: whether it keeps the calls."""
     record["turns"], first, second = record["turns"][:2], *record["turns"][:2]
+    said = (datetime.fromisoformat(second["source"]["at"]) + timedelta(seconds=10)).isoformat()
     record["chat_log"]["content"] = [m for m in record["chat_log"]["content"] if m.get("created", "") < (
         second["source"]["at"])] + [{"role": "assistant", "agent_id": "conversation.fixture", "content": "Ok.",
-                                     "created": second["source"]["at"]}]
+                                     "created": said}]
     states, (request, later) = deepcopy(first["source"]["states"]), (
         t["prepared"]["context"]["context"] for t in record["turns"])
-    said = datetime.fromisoformat(second["source"]["at"]) + timedelta(seconds=10)
-    record.update(state_changes=[], last_activity=said.isoformat())  # What comes later is recorded still.
+    record.update(state_changes=[], last_activity=said)  # What comes later is recorded still.
     for turn in record["turns"]:
         turn["actions"] = [] if call_log else None
     for seconds, entity_id, state, by, *attributes in ((2, TARGET, "off", ""), *changes):
@@ -599,12 +599,18 @@ def at_home(record, *changes, call_log=True):
                     act("switch.turn_on", FAN), trigger=OFF), None,
      [(180, MOTION, "off", None), (180.1, FAN, "on", "a")], [1, 2]),
     (300, automated(act("switch.turn_on", PUMP)), None, [(62, PUMP, None, "a")], [1]),
+    (0, [], [{"delay": 6.5}, act("switch.turn_on", FAN)],  # The next words come 6 seconds in.
+     [(2.1, "script.slow", "on", ""), (8.6, FAN, "on", ""), (8.7, "script.slow", "off", None)], [1]),
+    (30, [], [{"delay": 40}, act("switch.turn_off", TARGET)],
+     [(2.1, "script.slow", "on", ""), (37, TARGET, "on", "2"), (42.2, TARGET, "off", ""),
+      (42.3, "script.slow", "off", None)], [1]),
     (300, [], None, [(2.1, EVENING, "2026-03-01T06:00:12+00:00", ""), (2.2, FAN, "on", "")], [1, 2]),
     (300, [], None, [(2.1, TARGET, "on", "a")], None),
 ], ids=["there and back, for a minute", "a script run, for a minute", "for a minute, after what it set off",
         "for a minute, past the next words", "a wait, past the next words", "a script's wait, past the next words",
         "a script's wait, as the next words come", "a wait, over as the next turn's goes on", "a setting, for a minute",
         "a setting, set again after a wait", "waits for motion", "one that fails, for a minute",
+        "a short wait, past the next words", "a wait, over after the next request did the opposite",
         "a scene", "put back by an automation gone since"])
 @pytest.mark.parametrize("call_log", [True, False], ids=["", "no call log"])
 @pytest.mark.asyncio
@@ -652,9 +658,12 @@ async def test_what_a_request_does_late_is_its_own_whenever_it_comes(
 
 @pytest.mark.parametrize("gap, automations, steps, changes, asked, met", [
     (300, [], None, [(50, TARGET, "on", None), (307, TARGET, "off", "2")], (TARGET, "off"), "met"),
+    (300, [], [{"delay": 60}, act("text.set_value", "text.sign", value="{{ now().isoformat() }}")],
+     [(2.1, "script.slow", "on", ""), (62, "text.sign", "2026-03-01T06:01:12+00:00", ""),
+      (62.1, "script.slow", "off", None), (307, FAN, "on", "2")], (FAN, "on"), "met"),
     (300, automated(act("switch.turn_on", PUMP)), None, [(62, FAN, "on", "a")], (FAN, "on"), None),
 ], ids=["undone by someone, and asked again",
-        "a late step gone since"])
+        "a late step that writes the time", "a late step gone since"])
 @pytest.mark.asyncio
 async def test_a_change_that_does_nothing_is_never_better(hass, monkeypatch, effect_guards, gap, automations, steps,
                                                           changes, asked, met):
@@ -663,7 +672,7 @@ async def test_a_change_that_does_nothing_is_never_better(hass, monkeypatch, eff
     (DETAILS P6.2). A home that no longer comes to it (None) isn't tested."""
     record = conversation(timedelta(seconds=gap))
     for entity_id, state in ((FAN, "off"), (PUMP, "off"), (MOTION, "on"), ("script.slow", "off"),
-                             (PORCH, "off")):
+                             ("text.sign", "-"), (PORCH, "off")):
         device(record, entity_id, state)
     for turn in at_home(record, *changes)["turns"]:
         turn["source"]["exposure"][PORCH] = False
