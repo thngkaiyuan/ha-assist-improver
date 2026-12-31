@@ -36,7 +36,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
 from . import clock, standin
-from .cases import CaseError, asked, is_ai
+from .cases import HOME_ASSISTANT, CaseError, asked, is_ai
 from .const import DOMAIN
 from .digest import kept, requests_of
 from .happened import named
@@ -910,8 +910,9 @@ async def run_turn(hass, text, conversation_id, context, language, agent_id, dev
 
 async def _heard(hass, text, voice, added, **said):
     """Words said to a voice assistant (voice: its settings), by Home Assistant's public way in for voice devices, from
-    speech to answer, the speech engine a stand-in that hears the words (standin.EAR): the answer's response. A run Home
-    Assistant ended in an error has no answer: the words it left in the chat log (added) say why, where it did."""
+    speech to answer, the speech engine a stand-in that hears the words (standin.EAR): the answer's response. A run that
+    ended in an error has none. Where its AI wasn't asked (the turn's window is still open: _answered), the error Home
+    Assistant left in the chat log (added) is its own answer, though logged as its AI's."""
     from homeassistant.components import assist_pipeline, stt
     ran = {}
     hass.data[SANDBOX_KEY].words = text
@@ -929,7 +930,10 @@ async def _heard(hass, text, voice, added, **said):
         stt_stream=silence(), audio_settings=assist_pipeline.AudioSettings(is_vad_enabled=False),
         end_stage=assist_pipeline.PipelineStage.INTENT, **said)
     if error := ran.get(assist_pipeline.PipelineEventType.ERROR):
-        raise HomeAssistantError((added[-1].get("content") if added else None) or error["message"])
+        if not added or hass.loop.window is None:
+            raise HomeAssistantError((added[-1].get("content") if added else None) or error["message"])
+        added[-1]["agent_id"] = HOME_ASSISTANT
+        return {"response_type": "error"}
     return ran[assist_pipeline.PipelineEventType.INTENT_END]["intent_output"]["response"]
 
 

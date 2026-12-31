@@ -527,8 +527,9 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     improver doesn't claim a remote call was prevented. (MILESTONE-2.md; INSTALL.md; README.md)
   - **P6.2.13** A command or call the sandbox doesn't simulate never falls back to a real device or service: it's
     reported "not simulated", a limit of the test, never a made-up success. (PRODUCT-SPEC.md, 2026-10-21; INSTALL.md)
-  - **P6.2.14** A turn Home Assistant answered itself is said again as its AI's are, its answer an answer, a refusal or
-    an automation's silence too. One recorded before its call log was kept (P8.2.10) can't be replayed, and says so.
+  - **P6.2.14** A turn Home Assistant answered itself is said again as its AI's are, its answer an answer: a refusal, an
+    error (a command for a list the home doesn't have) or an automation's silence too. An AI's error is the machinery's
+    (P6.3.5). One recorded before its call log was kept (P8.2.10) can't be replayed, and says so.
   - **P6.2.15 Said to the voice assistant, whole.** A turn that came through a voice assistant is said to it again: the
     recorded words, device and satellite, by Home Assistant's own way in for voice devices, to the voice assistant as
     it's set up today, its language too (as recorded, if it's gone), its AI the replay's (P6.2.2). Home Assistant

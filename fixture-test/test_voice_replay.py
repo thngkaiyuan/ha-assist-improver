@@ -110,9 +110,9 @@ async def talk(turns, *, typed=False, voice=VOICE, home=None, setup=None, until=
         await sandbox.run(add)
         for number, (words, *asked) in enumerate(turns):
             turn = await sandbox.run(text if typed else said, words, number, *asked)
-            speech = turn["reply"]["speech"].get("plain", {}).get("speech")
+            speech = turn["reply"].get("speech", {}).get("plain", {}).get("speech")
             found.append(SimpleNamespace(by=turn["by"], says=speech, lamps=await sandbox.run(lamps), turn=turn,
-                                         response={k: turn["reply"][k] for k in ("response_type", "data")}))
+                                         response={k: turn["reply"].get(k) for k in ("response_type", "data")}))
         return found, ai.asked, sandbox
     finally:
         await sandbox.stop()
@@ -241,7 +241,7 @@ async def test_what_the_voice_assistant_hears_by_is_nowhere_in_the_home(hass, ef
 
 @pytest.mark.asyncio
 async def test_a_run_that_ends_in_an_error_says_why(hass, effect_guards, monkeypatch):  # noqa: F811
-    """What Home Assistant's own voice run gives up on is the machinery's fault, with its reason."""
+    """A run its AI broke is the machinery's fault, with its reason."""
     async def broken(self, user_input, chat_log):
         raise ValueError("The provider's integration broke")
     monkeypatch.setattr(Listening, "_async_handle_message", broken)
@@ -254,7 +254,7 @@ async def test_what_a_home_taught_home_assistants_commands_works_in_the_sandbox_
         hass, effect_guards):  # noqa: F811
     """Its custom sentence files, and the sentences and intents of its configuration.yaml. A file that holds no
     sentences is left out, as at home. One that stops all its commands there does here too: words no automation listens
-    for fail, with what Home Assistant says of it."""
+    for get what Home Assistant says of it, and never reach the AI."""
     helpers = {"conversation": {"yaml": {"conversation": {"intents": {"HassTurnOn": ["ignite [the] {name}"],
                                                                       "Quiet": ["hush now"]}}}},
                "intent_script": {"yaml": {"intent_script": {"Quiet": {"speech": {"text": "Hushed."}, "action": [
@@ -271,8 +271,9 @@ async def test_what_a_home_taught_home_assistants_commands_works_in_the_sandbox_
             **VOICE, "conversation_language": heard_in}}
         [night], _, _ = await talk([("good night",)], **broken)
         assert night.by == "sentence_trigger"
-        with pytest.raises(HomeAssistantError, match=why):
-            await talk([("turn on the hall lamp",)], **broken)
+        [failed], asked, _ = await talk([("turn on the hall lamp",)], **broken)
+        assert failed.by == conversation.HOME_ASSISTANT_AGENT and why in failed.turn["content"][-1]["content"]
+        assert failed.lamps == ("on", "off") and asked == []
     assert effect_guards == []
 
 

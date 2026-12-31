@@ -180,6 +180,19 @@ async def test_a_command_of_home_assistants_own_that_failed_fails_again(without_
 
 
 @pytest.mark.asyncio
+async def test_an_error_home_assistant_ends_a_turn_in_before_its_ai_is_asked_is_its_answer(home, provider):  # noqa: F811
+    """There's no Shopping List here, so its command has nothing to run; Home Assistant logs the error as its AI's."""
+    await home.with_a_provider(provider)
+    record = await had(home, provider, ([], [MILK, COSY]))
+    del provider.blocks[0]  # What the AI would say to the first: it's never asked.
+    plan, today = await simulate.planned(home.hass, record)
+    found = await simulate.Trial(home.hass, plan, record, today).run()
+    assert found["status"] == "reproduced", found["error"]
+    assert [(s["answered_by"], s["reply"]) for s in found["steps"]] == [(OURS, MILK[3]), (AI, "Done.")]
+    assert not provider.blocks
+
+
+@pytest.mark.asyncio
 async def test_with_a_change_the_voice_assistants_ai_answers_what_home_assistant_did(home, provider):  # noqa: F811
     """No AI answered the conversation, so its replays have the one its voice assistant has today: nothing asks it
     without the change, and it answers once the automation that got in its way is off."""
@@ -262,8 +275,12 @@ class Check:
 ANGLEPOISE = ("turn on the anglepoise", "Study", AI, "Done.", ["hall"])
 COSY = ("make it cosy", "Study", AI, "Done.", ["hall"])
 DESK = ("turn on the desk lamp", "Study", OURS, None, ["desk"])
+MILK = ("add milk to the shopping list", "Study", AI, "Error: Unknown intent HassShoppingListAddItem", [])
 CALL = "intent__HassTurnOn"
 CHECKS = {
+    "a request Home Assistant ends in an error": Check(
+        [MILK], [sentence(listens("List", "add {item} to the shopping list", lamp("on", "porch"), says("Added.")))],
+        [(1, MILK[0], [OURS], [SENTENCE, "porch"])]),
     "an alias takes what the AI did": Check(
         [ANGLEPOISE], [of("desk", aliases=["anglepoise"])], [(1, ANGLEPOISE[0], [AI], [OURS, "desk"])]),
     "the calls of an AI no longer asked aren't made": Check(
