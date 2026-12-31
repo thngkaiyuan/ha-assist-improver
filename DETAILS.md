@@ -505,8 +505,9 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     changes are left out. (MILESTONE-6.md)
   - **P6.2.9 Delays settle at once.** A script's delay runs its course, as it would at home, but in no time: while a
     turn's tool calls run and its result settles, the clock moves straight on to each next timer, never past the next
-    recorded turn's time (after the last turn, the conversation's end). Otherwise it runs at real speed. (Kai,
-    2026-10-23: "it's reproducing the actual behavior as a simulation should"; Kai, 2026-11-05: "time travel")
+    recorded turn's time (after the last turn, the conversation's end). Otherwise a replay runs at real speed. Code's
+    checks: P6.9.2. (Kai, 2026-10-23: "it's reproducing the actual behavior as a simulation should"; Kai, 2026-11-05:
+    "time travel")
   - **P6.2.10 No hindsight.** Later corrections, and outcomes reported afterwards, never enter the replayed
     assistant's starting context. (PRODUCT-SPEC.md, 2026-10-21; MILESTONE-2.md)
   - **P6.2.11** A replay keeps its own replies and the provider's own history between the recorded user turns,
@@ -622,6 +623,9 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   Calls that now resolve differently are signals to weigh, not proof of a regression. (Kai, 2026-10-23: "Sounds great,
   please go ahead"; DESIGN.md; MILESTONE-6.md)
   - **P6.9.1** Archived conversations take part in these checks. (P3.3)
+  - **P6.9.2** A script or call checked runs until it finishes, its waits passing at once (P6.2.9). One still running a
+    day later, or after half a minute of real time (it waits for what never comes, or never stops acting), is stopped;
+    the check says so, with what it did till then.
 - **P6.10 Simulate → Write up.** Simulate hands Write up, per conversation, its test (each goal's state before and with
   the change, and each root goal's turns) and the improvements those tests build (id, title, status, changes, test).
   (SPEC-CORE.md, 2026-10-26, rewritten per conversation; P3.2)
