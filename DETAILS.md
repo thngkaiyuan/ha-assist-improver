@@ -568,10 +568,13 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   - **P6.5.3** A fix that still needs a follow-up counts that turn. (MILESTONE-6.md; fixture-test/SPEC.md)
 - **P6.6 The baseline.** Before any change is tested, the conversation is replayed without it. (DESIGN.md,
   2026-10-25; MILESTONE-6.md)
-  - **P6.6.1** It reproduces when, on every turn, the devices the recorded Assist changed get the effects recorded
-    (their states, the settings it set on them as its calls asked, and a command that failed at home failing again),
-    however the model words its tool calls, and every goal code decides ends as in the conversation, in the same turns,
-    with side effects left on the same devices. (Kai, 2026-10-24: "The former sounds good"; MILESTONE-6.md; ROADMAP.md)
+  - **P6.6.1** It reproduces when, on every turn, Assist gives the devices its request changed at home the effects
+    recorded (their states, the settings it set on them as its calls asked, and a device that failed there, and that
+    its request left as it was, failing again), however the model words its tool calls, and every goal code decides
+    ends as in the conversation, in the same turns, with side effects left on the same devices. What the request
+    changed is what Home Assistant's contexts tie to it: a device only an action's result names may have moved by
+    itself (someone at its switch), so a replay isn't held to that, and it carries over between turns as others'
+    changes do (P6.2.8). (Kai, 2026-10-24: "The former sounds good"; MILESTONE-6.md; ROADMAP.md)
   - **P6.6.2** An objection (or a filing) the baseline doesn't show still open is set aside for that test: the
     friction didn't happen again, so it can't be told either way, and its turn is said (P6.4). So is a question the
     baseline answered otherwise at any reply of its run, with the steps and filing under it (a reply varies from run
@@ -991,11 +994,16 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     and listed after everything else, one line per entity. No state changes are recorded outside an open
     conversation. (INSTALL.md; fixture-test/SPEC.md; Kai, 2026-11-05: "give them a way to sift through the readings")
   - **P8.2.10** the action calls under the request: each call Home Assistant announces in the request's context chain
-    (an automation it set off included), inside the call it was made in, with a tool's error and its type on the call
-    that failed (inside a script, the last call before the error). An error Home Assistant raised before announcing
-    any call (an unknown action, data its schema refused) goes on none. Not attributed to its call: a refusal inside a
-    parallel or continue_on_error step. A call a device makes in the task handling a call (a light group's calls to its
-    lights) is kept as the request's own, not inside that call. (Kai, 2026-11-05)
+    (an automation it set off included), inside the call it was made in, with the error it ended in itself, its words
+    and type, whatever Assist was told of it: a script's failing step, one lamp of several, one that gives up after
+    Home Assistant said it was done. A device whose own action failed (a template light's, a light group's) has the
+    error too, beside the call inside it; a script has only one of its own (a template's), not its failing step's. An
+    error raised before announcing any call (an unknown action, data its schema refused, a name that matches nothing)
+    goes on none. Not kept: the error of a call made in the task its turn is answered in, which may end in one for
+    reasons of its own (the provider dropped); of one made without waiting for it (turn_on, by Home Assistant's
+    humidifier tool); and of one whose caller deals with it (Home Assistant's call_action tool, which only tells the
+    AI). A call an action makes in the task handling it (an integration's own action calling another) is kept beside
+    that call, not inside it. (Kai, 2026-11-05)
 - **P8.3** Gaps are explicit.
   - **P8.3.1** A recording that started mid-conversation says so. (fixture-test/SPEC.md)
   - **P8.3.2** A reply that relied on the provider's own history, which Home Assistant doesn't record, is marked for
@@ -1439,9 +1447,13 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   reading. A button's last press or a script running is never one: it keeps no state to reach (P9.7.6). (Kai,
   2026-10-26: "1. yes"; 2026-11-02; PRODUCT-SPEC.md, 2026-10-25)
   - **P9.12.1** Code derives it, not the model. (PRODUCT-SPEC.md, 2026-10-25; LABELS.md)
-  - **P9.12.2** Only Assist's own change counts. A device's own follow-on isn't one. A signed-in person's later change
-    to a device Assist acted on is theirs: never counted or labelled as Assist's. (SPEC-CORE.md S2, 2026-10-26;
-    FINDINGS.md #58)
+  - **P9.12.2** Only Assist's own change counts, told by one rule in a conversation and in its replays: what its
+    requests so far did or, down any chain, set off, as Home Assistant's contexts link them; else one that nothing
+    explains, on an entity an action's result says it acted on, but never a sensor's new value. What the home does by
+    itself isn't Assist's, nor is a device's own follow-on. A signed-in person's later change to a device Assist acted
+    on is theirs: never counted or labelled as Assist's. (SPEC-CORE.md S2, 2026-10-26; FINDINGS.md #58; Kai,
+    2026-12-30: "go back to why we need that list of changes, and make sure we're using the best/cleanest/most
+    maintainable way to achieving those outcomes")
   - **P9.12.3** A device whose start state was unknown or unavailable never counts, in a new analysis or one kept from
     before. (Kai, 2026-10-26; fixture-test/SPEC.md)
   - **P9.12.4** It counts on the goal whose turn made the change. (PRODUCT-SPEC.md, 2026-10-25)
@@ -1613,10 +1625,11 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   holds its devices (their ids, areas and names kept) and entities as their registry entries have them. Home Assistant
   checks each command (its fields, the device's features, options and ranges), and the stand-in reports back the way
   the device would: a field to its attribute, a command to its state, a mover through its in-between state (P6.2.7). A
-  command it can't report back is "not simulated"; one that failed at home fails the same way, with its recorded error.
-  This includes commands through Home Assistant's own intents. Gaps: a template asking by integration
-  (`integration_entities('<domain>')`) finds nothing; a scene made with `scene.create` before the replay starts, or
-  before a test's branch, sets each device as it is then, since Home Assistant doesn't say what it sets.
+  command it can't report back is "not simulated"; one on a device that failed in that turn at home, and that its
+  request left as it was, fails the same way, with its recorded error. This includes commands through Home Assistant's
+  own intents. Gaps: a template asking by integration (`integration_entities('<domain>')`) finds nothing; a scene made
+  with `scene.create` before the replay starts, or before a test's branch, sets each device as it is then, since Home
+  Assistant doesn't say what it sets.
   (fixture-test/SPEC.md; ROADMAP.md)
 - **P11.5** Physical positions aren't simulated: a door's motion counts as done when its command succeeds. Only where
   the improvement involves a garage, door or gate cover, a valve, a lock or an alarm panel (by its domain and a cover's

@@ -16,6 +16,7 @@ from functools import partial
 from hashlib import sha256
 import logging
 from uuid import uuid4
+from weakref import WeakSet, ref
 
 import probatio
 from homeassistant.const import (EVENT_CALL_SERVICE, EVENT_HOMEASSISTANT_STOP, EVENT_STATE_CHANGED,
@@ -23,13 +24,14 @@ from homeassistant.const import (EVENT_CALL_SERVICE, EVENT_HOMEASSISTANT_STOP, E
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.debounce import Debouncer
+from homeassistant.helpers.intent import IntentError
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util.dt import utcnow
 
 from . import targets, touchpoints
 from .cases import CLOSED
-from .happened import uncalled
+from .happened import for_others, uncalled
 from .retention import pack, unpack
 from .const import DOMAIN, SAVE_DELAY, STORAGE_VERSION, VERSION
 from .digest import kept
@@ -48,7 +50,7 @@ PIPELINE_SELECT = ("pipeline", "pipeline_n")  # A voice device's Assistant selec
 CARRIES = {"created": "chat_log", "updated": "chat_log", "content_added": "content"}
 SCENE_RELOADED = "scene_reloaded"  # homeassistant.components.scene's EVENT_SCENE_RELOADED: its scenes were reloaded.
 # The action call whose handler is running, where Actions heard it: (the actions it went in, its index, its context's
-# ID, the task it was called in, the call it's under).
+# ID, the task it was called in, the call it's under, last: [the index of the last call made in that task]).
 _CALLING: ContextVar[tuple | None] = ContextVar(f"{DOMAIN}_calling", default=None)
 
 
@@ -56,13 +58,15 @@ class Actions:
     """The action calls under requests (DETAILS P8.2.10): each call Home Assistant announces (EVENT_CALL_SERVICE) in a
     request's context chain (its context, or one whose parent is in the chain: an automation it set off), kept with
     the turn of that request as {at, action, data, context}, and under: the call it was made inside, in the same
-    context (a template light's own action under the light's call). A handler that starts a task (a script, a template
-    light's action) passes it what its own task holds (_CALLING): a call in that new task is inside the call before
+    context (a template light's own action under the light's call). A handler that starts a task (a script; any
+    device's action) passes it what its own task holds (_CALLING): a call in that new task is inside the call before
     it. A call a handler makes in its own task can't be told from its caller's next call: it's kept as coming after
-    the call, not inside it (a light group's calls to its lights)."""
+    the call, not inside it (an integration's own action calling another). Each keeps the error it ended in itself,
+    its words and type (error, error_type), by how the task it was made in ends (_mark)."""
 
     def __init__(self):
         self.chains = {}  # Context ID -> (recording ID, the actions of the turn whose request's chain it's in).
+        self.turns = WeakSet()  # The tasks turns are answered in: how one ends says nothing of the calls made in it.
 
     def watch(self, key, request_id, actions):
         self.chains[request_id] = (key, actions)
@@ -77,41 +81,43 @@ class Actions:
         if (chain := self.chains.get(context.id) or self.chains.get(context.parent_id or "")) is None:
             return None
         key, actions = self.chains.setdefault(context.id, chain)
-        task, calling, under = asyncio.current_task(), _CALLING.get(), None
+        task, calling, under, last = asyncio.current_task(), _CALLING.get(), None, None
         if calling is not None and calling[0] is actions and calling[2] == context.id:
-            under = calling[1] if calling[3] is not task else calling[4]
+            under, last = (calling[1], None) if calling[3]() is not task else calling[4:]
+        if last is None:
+            last = []
+            if task not in self.turns:  # One made for this call, or for the tool that makes it.
+                task.add_done_callback(partial(_mark, actions, last))
+        last[:] = [len(actions)]
         actions.append({"at": plain(event.time_fired), "action": f"{event.data.get('domain')}.{event.data.get('service')}",
                         "data": plain(event.data.get("service_data") or {}), "context": plain(context),
                         **({"under": under} if under is not None else {})})
-        _CALLING.set((actions, len(actions) - 1, context.id, task, under))
+        _CALLING.set((actions, len(actions) - 1, context.id, ref(task), under, last))
         return key
 
 
-def _tool_error(content):
-    """The error an Assist tool call ended in, as Home Assistant's chat log keeps its result ({data, error}): its words
-    and the type of what was raised (None where the result doesn't name one); None for none. Its words may echo the
-    model's (a lone surrogate): what no store writes in them is taken as its text."""
-    result = content.get("result") if content.get("role") == "tool_result" else None
-    if not isinstance(result, dict) or not result.get("error"):
-        return None
-    data = writable(result.get("data") or {})
-    raised = data.get("error") if isinstance(data.get("error"), str) else None
-    return data.get("error_text") or raised or "error", raised
+def _mark(actions, last, task):
+    """A task calls were made in is done: an error it ended in is its last call's, with its words and type (DETAILS
+    P8.2.10), but not a script's (happened.for_others) where a call inside it has the same already (its failing step),
+    nor where Home Assistant raised it with no call announced (happened.uncalled)."""
+    # Not task.exception(): that counts as having dealt with the error, and Home Assistant logs those no one has.
+    err = task._exception  # None too if cancelled.
+    while isinstance(err, IntentError):  # An intent's own words, for the error its call ended in or for no call's.
+        err = err.__context__
+    if err is None or uncalled(kind := type(err).__name__):
+        return
+    call, error, inside = actions[last[0]], {"error": writable(str(err)) or kind, "error_type": kind}, {last[0]}
+    for n, action in enumerate(actions):
+        if action.get("under") in inside:
+            inside.add(n)
+    if not for_others(call) or not any(error.items() <= actions[n].items() for n in inside):
+        actions[last[0]] = call | error  # A new entry: a save may be copying the old one.
 
 
-def acted(actions, content, since):
-    """A turn's call log as Assist calls tools and one ends in an error: the action that failed is the last called
-    since its tools were called (inside a script, the script's own failing step; DETAILS P8.2.10), kept with the
-    error's words and type (error_type); none did when Home Assistant raised it before announcing any call
-    (happened.uncalled: data its schema refused, an unknown action). since: the log's length when they were (None:
-    none called yet); its new value."""
-    if content.get("role") == "assistant" and content.get("tool_calls"):
-        return len(actions)
-    if (error := _tool_error(content)) and since is not None and len(actions) > since:
-        if not uncalled(error[1]):  # A new entry: a save may be copying the old one.
-            actions[-1] = {**actions[-1], "error": error[0], **({"error_type": error[1]} if error[1] else {})}
-        return len(actions)
-    return since
+def change_record(event):
+    """A state change as a log keeps it, whole and with its context: a conversation's and its replay's alike."""
+    return {"at": plain(event.time_fired), "entity_id": event.data["entity_id"],
+            "old": state_record(event.data.get("old_state")), "new": state_record(event.data.get("new_state"))}
 
 
 def _frozen(session):
@@ -247,7 +253,6 @@ class Recorder:
         self.on_forgotten = None  # Awaited with a forgotten recording's ID: what was derived from it goes too.
         self.ignored = set()  # Conversations not kept (not Assist's, or deleted while going): never recorded again.
         self.actions = Actions()  # The action calls under each turn's request.
-        self.tooled = {}  # Recording ID -> how many actions its turn had when Assist last called a tool.
         # The to-do items, read ahead (snapshot.refresh) a moment after a list changes, never inside a turn.
         self.todo_later = Debouncer(hass, _LOGGER, cooldown=1, immediate=False,
                                     function=partial(refresh, hass, ("todo",)))
@@ -423,7 +428,7 @@ class Recorder:
         for key in keys:
             if key not in self.dirty and self.sessions[key]["status"] != "active":
                 self.sessions.pop(key)
-                for held in (self.logs, self.sampled, self.saved, self.answering, self.tooled):
+                for held in (self.logs, self.sampled, self.saved, self.answering):
                     held.pop(key, None)
                 self.actions.drop(key)
 
@@ -501,12 +506,11 @@ class Recorder:
         content = data.get("content", {})
         turn_added = kind == "content_added" and content.get("role") == "user"
         self._pin(key, _agent(content, data.get("chat_log")))
-        if session["turns"] and kind == "content_added":
-            self._acted(key, session["turns"][-1], content)
         if turn_added:  # The home as the user's words came: read now, serialized off the event loop.
             with span("recorder.snapshot", recording_id=key):  # On the event loop: watched.
                 read = taken(self.hass, moment=not session["turns"])  # The moment once, in the first turn.
             session["turns"].append(turn := {"user": plain(content)})
+            self.actions.turns.add(asyncio.current_task())
             task = self.hass.async_create_task(self._serialized(key, turn, read), "assist_improver_snapshot")
             self.sourcing.add(task)
             task.add_done_callback(self.sourcing.discard)
@@ -638,9 +642,6 @@ class Recorder:
         if self.on_filed_closed is not None:
             self.on_filed_closed(key)
 
-    def _acted(self, key, turn, content):
-        self.tooled[key] = acted(turn.get("actions") or [], content, self.tooled.get(key))
-
     @callback
     def on_call(self, event):
         if not self.running:
@@ -680,9 +681,7 @@ class Recorder:
         watching = [s for s in self.sessions.values() if s["status"] == "active"]
         if not watching:
             return
-        change = {"at": plain(event.time_fired), "entity_id": event.data["entity_id"],
-                  "old": state_record(event.data.get("old_state")),
-                  "new": state_record(event.data.get("new_state"))}
+        change = change_record(event)
         if kept(change, cut=own_models(self.hass)) is None:  # The improver's own AI Tasks (P8.1.4).
             return
         for session in watching:
@@ -714,7 +713,7 @@ class Recorder:
 
     def _drop(self, key):
         """What's kept in memory of a recording going for good, its conversation's ID among it."""
-        for held in (self.sessions, self.logs, self.sampled, self.saved, self.answering, self.tooled):
+        for held in (self.sessions, self.logs, self.sampled, self.saved, self.answering):
             held.pop(key, None)
         self.actions.drop(key)
         self.dirty.discard(key)

@@ -77,7 +77,7 @@ async def test_the_sandbox_keeps_what_the_recorder_keeps_the_voice_assistants_ma
             await hass.async_block_till_done()
             return home_now(hass)
         home = await sandbox.run(turn)
-        assert [t["entity_id"] for t in sandbox.transitions] == ["ai_task.household", "light.porch"]
+        assert [t["entity_id"] for t in sandbox.changes] == ["ai_task.household", "light.porch"]
         assert set(home) == {"ai_task.household", "light.porch"} and effect_guards == []
     finally:
         await sandbox.stop()
@@ -103,11 +103,11 @@ async def test_scripts_and_automations_run_in_the_sandbox(hass, effect_guards):
 
 
 async def logged(hass, action, data=None):
-    """A call made under a request of its own, with the call log a sandbox keeps of a turn (sandbox._call_log)."""
+    """A call made under a request of its own, with the call log a sandbox keeps of a turn (sandbox.run_turn)."""
     context = Context()
-    with sandbox_module._call_log(hass, {}, context.id) as actions:
-        await hass.services.async_call(*action.split("."), data or {}, blocking=True, context=context)
-        await hass.async_block_till_done()
+    hass.data[sandbox_module.SANDBOX_KEY].actions.watch(None, context.id, actions := [])
+    await hass.services.async_call(*action.split("."), data or {}, blocking=True, context=context)
+    await hass.async_block_till_done()
     return actions
 
 

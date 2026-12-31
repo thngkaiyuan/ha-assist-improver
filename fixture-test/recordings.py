@@ -19,6 +19,13 @@ PROFILE = {"chat_model": "fixture-no-model", "prompt": "Recorded template",
            "web_fetch": True, "prompt_caching": "prompt", "recommended": False}
 
 
+def moves(changes):
+    """The changes of a state among these: a conversation's or a sandbox's log, or a replay step's entries."""
+    state = lambda s: s["state"] if isinstance(s, dict) else s  # noqa: E731
+    return [{"entity_id": c["entity_id"], "old": state(c["old"]), "new": state(c["new"])} for c in changes
+            if state(c["old"]) != state(c["new"])]
+
+
 def make_recording():
     """Toggle the fixture relay (off), ask about the press script, turn it back on, then off and on again."""
     clock = datetime(2026, 1, 1, tzinfo=UTC)

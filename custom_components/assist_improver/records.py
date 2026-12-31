@@ -30,8 +30,8 @@ class ActionCall(TypedDict, total=False):
     data: dict  # Its service data.
     context: dict  # id, parent_id, user_id.
     under: int  # The call it was made inside: its index in the turn's actions.
-    error: str  # A tool's error, on the call that failed: its words.
-    error_type: str  # The type of what was raised, where the tool's result names one.
+    error: str  # The error it ended in, if it did: its words.
+    error_type: str  # Its type: the exception's name.
 
 
 class Turn(TypedDict, total=False):
@@ -305,7 +305,7 @@ class ReplayEntry(TypedDict, total=False):
     usage: dict | None
     said: list[int]
     steps: list[dict]  # Each turn said (a test's before its branch: its baseline's): turn, input, reply, output,
-    # transitions, brightness, external_calls, a baseline's home after it (sandbox.moved), ...
+    # changes (simulation.told), external_calls, a baseline's home after it (sandbox.moved), ...
     verdicts: dict  # {digest of the goals judged: model, answers {goal's content digest: [{turn, shows, why}]},
     #   usage}: the judge's, on whether its Assist turns show what the household objected to.
 

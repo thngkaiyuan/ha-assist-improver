@@ -624,13 +624,13 @@ def test_a_broadcast_whose_satellite_was_unavailable_reached_nothing_though_its_
             {"role": "tool_result", "tool_call_id": "b", "tool_name": "HassBroadcast", "tool_result": {
                 "data": {"success": [{"id": VOICE}]}}}]
     replayed = measures.replay_view(recording_turns(record), view, [
-        {"turn": 1, "transitions": [], "output": []}, {"turn": 2, "transitions": [], "output": sent}])
+        {"turn": 1, "changes": [], "output": []}, {"turn": 2, "changes": [], "output": sent}])
     goals = measures.goals_of({"turns": 2, "goals": [SPOKEN, {"turn": 2, "summary": "Again", "kind": "step",
                                                               "serves": 1}]})
     assert measures.judge(goals, replayed, [1, 2], {})["goals"]["1:0"] == "unmet"
     record["turns"][1]["source"]["states"][VOICE]["state"] = "idle"  # Control: there as the turn began, it's met.
     replayed = measures.replay_view(recording_turns(record), view_of(record), [
-        {"turn": 1, "transitions": [], "output": []}, {"turn": 2, "transitions": [], "output": sent}])
+        {"turn": 1, "changes": [], "output": []}, {"turn": 2, "changes": [], "output": sent}])
     assert measures.judge(goals, replayed, [1, 2], {})["goals"]["1:0"] == "met"
 
 
@@ -662,7 +662,7 @@ async def test_the_judge_at_analysis_hears_what_the_recorded_broadcast_reached_a
     record["state_changes"].append({"entity_id": SPEAKER, "at": turns[0]["source"]["at"], "old": {
         "state": "idle", "attributes": {"volume_level": 0.2}}, "new": {"state": "idle", "attributes": {
             "volume_level": 0.5}, "context": {"id": context}}})
-    turn = simulate._recorded_turn(record, recording_turns(record, replay=False), 1)
+    turn = simulate._recorded_turn(view_of(record), 1)
     assert f"{SPEAKER}: volume_level 0.2 → 0.5" in turn[4]["home_did"]["changed"]  # Its settings, though not its state.
 
 
@@ -678,7 +678,8 @@ def test_the_judge_hears_every_setting_a_change_moved_whole_and_long_call_data_c
     long = "word " * 100
     did = simulate._home_did([], [{"action": "light.turn_on", "data": {"entity_id": lamp, "flash": long}},
                                   {"action": "light.turn_off", "data": {}, "error": long}],
-                             {"states": {}}, [{"entity_id": lamp, "old": "off", "new": "on", "attributes_changed": moved}])
+                             {"states": {}}, [{"entity_id": lamp, "old": "off", "new": "on", "by": "assistant",
+                                             "attributes_changed": moved}])
     [change] = did["changed"]
     assert change.startswith(f"{lamp}: off → on, ") and "color_mode" not in change
     assert all(f"{k} {old} → {new}" in change for k, (old, new) in moved.items() if k != "color_mode")
@@ -691,13 +692,12 @@ def test_the_judge_at_analysis_hears_that_a_recorded_turn_ran_a_script_whose_doi
     so a recorded turn that ran one says so where the judge reads what the home did: nothing spoken there isn't nothing
     done. A turn that ran no script says nothing of one."""
     from custom_components.assist_improver import simulate
-    from custom_components.assist_improver.cases import recording_turns
     scripted = broadcast("bcast-scripted", (), "script__say_it")
-    turn = simulate._recorded_turn(scripted, recording_turns(scripted, replay=False), 1)
+    turn = simulate._recorded_turn(view_of(scripted), 1)
     assert turn[4] == {"home_did": {"ran_scripts": ["script__say_it: what it did isn't recorded, beyond any change "
                                                     "listed"]}}
     plain = broadcast("bcast-unscripted", (VOICE,))
-    assert "ran_scripts" not in simulate._recorded_turn(plain, recording_turns(plain, replay=False), 1)[4]["home_did"]
+    assert "ran_scripts" not in simulate._recorded_turn(view_of(plain), 1)[4]["home_did"]
 
 
 def test_a_turn_that_kept_no_call_log_is_told_from_one_whose_call_log_is_empty_wherever_it_is_read():
@@ -708,19 +708,22 @@ def test_a_turn_that_kept_no_call_log_is_told_from_one_whose_call_log_is_empty_w
     from custom_components.assist_improver import simulate
     from custom_components.assist_improver.cases import recording_turns
     from custom_components.assist_improver.digest import build_digest
-    from custom_components.assist_improver.simulation import assist_settings
+    from custom_components.assist_improver.simulation import assist_settings, named
     untold = broadcast("bcast-log", (), "script__say_it")
     turn = recording_turns(untold, replay=False)[0]
     untold["state_changes"].append({"entity_id": SPEAKER, "at": turn["source"]["at"], "old": {
         "state": "idle", "attributes": {"volume_level": 0.2}}, "new": {"state": "idle", "attributes": {
             "volume_level": 0.5}, "context": {"id": turn["prepared"]["context"]["context"]["id"]}}})
+    turned_down = deepcopy(untold["state_changes"][-1])  # By someone, at once.
+    turned_down["old"], turned_down["new"] = turned_down["new"], {**turned_down["old"], "context": NO_ONE}
+    untold["state_changes"].append(turned_down)
     empty = deepcopy(untold)
     empty["turns"][0]["actions"] = []
     views = view_of(untold), view_of(empty)
     assert [v.actions for v in views] == [{1: None}, {1: []}]
-    assert [v._named(1) for v in views] == [None, set()]
-    assert [assist_settings(r, recording_turns(r)[0]) for r in (untold, empty)] == [{SPEAKER: {"volume_level": 0.5}}, {}]
-    home_did = [simulate._recorded_turn(r, recording_turns(r, replay=False), 1)[4]["home_did"] for r in (untold, empty)]
+    assert [named(v.turns[0]) for v in views] == [None, set()]
+    assert [assist_settings(v, v.turns[0]) for v in views] == [{SPEAKER: {"volume_level": 0.5}}, {}]
+    home_did = [simulate._recorded_turn(v, 1)[4]["home_did"] for v in views]
     assert "ran_scripts" in home_did[0] and "ran_scripts" not in home_did[1]
     assert build_digest(untold) == build_digest(empty)
 

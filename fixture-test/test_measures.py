@@ -4,6 +4,7 @@ what the home did, and how two replays compare."""
 from types import SimpleNamespace
 
 from custom_components.assist_improver import measures
+from custom_components.assist_improver.simulation import causes, entry, told
 
 LAMP, FAN, HEATER, PORCH = "light.lamp", "switch.fan", "switch.heater", "light.porch"
 
@@ -14,7 +15,8 @@ def view(start, *moves):
     for n, (entity, old, new, turn, *by) in enumerate(moves):
         changes.setdefault(entity, []).append({"at": f"2026-01-01T09:00:{n:02d}+00:00", "during_turn": turn,
                                                "old": old, "new": new, "by": by[0] if by else "assistant"})
-    return SimpleNamespace(source={"states": {e: {"state": s} for e, s in start.items()}}, changes=changes)
+    return SimpleNamespace(source={"states": {e: {"state": s} for e, s in start.items()}}, changes=changes, log=[],
+                           caused={})
 
 
 def state(turn, entity, value, serves=None, summary="", **extra):
@@ -243,14 +245,24 @@ def recorded_turns(*states):
             for n, s in enumerate(states, 1)]
 
 
+def went(turns, *changes):
+    """A replay's steps, a turn each, with what its request changed: (entity, old, new[, attributes, before and after])."""
+    steps = []
+    for turn, (entity, old, new, *attributes) in zip(turns, changes):
+        was, now = attributes or ({}, {})
+        change = {"entity_id": entity, "at": turn["source"]["at"], "old": {"state": old, "attributes": was}, "new": {
+            "state": new, "attributes": now, "context": turn["prepared"]["context"]["context"]}}
+        steps.append({"turn": turn["number"], "changes": told(
+            [entry(change, turn["number"])], {turn["number"]: {**turn, "messages": []}}, turn["source"],
+            causes([], {turn["prepared"]["context"]["context"]["id"]}))})
+    return steps
+
+
 def test_a_replays_view_holds_its_own_changes_and_brightness_and_what_people_did_to_untouched_devices():
     turns = recorded_turns({LAMP: "on", PORCH: "off"}, {LAMP: "on", PORCH: "on"})
     recorded = view({}, (PORCH, "off", "on", 1, "person"), (LAMP, "on", "on", 1))
-    recorded.recording = {"state_changes": []}
-    steps = [{"turn": 1, "changes": [{"entity_id": LAMP, "old": "on", "new": "on",
-                                      "attributes_changed": {"brightness": [0, 255]}}]},
-             {"turn": 2, "changes": [{"entity_id": FAN, "old": "off", "new": "on"}]}]
-    home = measures.replay_view(turns, recorded, steps)
+    home = measures.replay_view(turns, recorded, went(turns, (LAMP, "on", "on", {"brightness": 0}, {"brightness": 255}),
+                                                      (FAN, "off", "on")))
     assert home.changes[LAMP][0]["attributes_changed"] == {"brightness": [0, 255], "brightness_pct": [0, 100]}
     assert home.changes[FAN][0]["during_turn"] == 2 and home.changes[PORCH][0]["by"] == "person"
 
@@ -261,14 +273,11 @@ def test_a_replays_view_holds_what_others_moved_between_turns_on_a_device_assist
     step is unmet as in the conversation, not met by a lamp that stayed on only in the view."""
     turns = recorded_turns({LAMP: "off"}, {LAMP: "off"})
     recorded = view({LAMP: "off"}, (LAMP, "off", "on", 1), (LAMP, "on", "off", 1, "person"), (LAMP, "off", "on", 2))
-    recorded.recording = {"state_changes": [
-        {"entity_id": LAMP, "at": "2026-01-01T09:00:01+00:00", "old": {"state": "off"},
-         "new": {"state": "on", "context": {"id": "turn-1"}}},
-        {"entity_id": LAMP, "at": "2026-01-01T09:00:30+00:00", "old": {"state": "on"},
-         "new": {"state": "off", "context": {"id": "someone"}}}]}
-    steps = [{"turn": 1, "changes": [{"entity_id": LAMP, "old": "off", "new": "on"}]},
-             {"turn": 2, "changes": [{"entity_id": LAMP, "old": "off", "new": "on"}]}]
-    home = measures.replay_view(turns, recorded, steps)
+    recorded.log = [({"entity_id": LAMP, "at": made["at"], "old": {"state": made["old"]},
+                      "new": {"state": made["new"], "context": {"id": made["by"]}}}, made)
+                    for made in recorded.changes[LAMP][:2]]
+    recorded.caused = {"assistant": 0}
+    home = measures.replay_view(turns, recorded, went(turns, (LAMP, "off", "on"), (LAMP, "off", "on")))
     assert [(c["during_turn"], c["new"], c["by"]) for c in home.changes[LAMP]] == [
         (1, "on", "assistant"), (1, "off", "someone else, between turns"), (2, "on", "assistant")]
     goals = measures.goals_of({"turns": 2, "goals": [state(1, LAMP, "on"), step(2, 1)]})
@@ -387,7 +396,6 @@ def test_a_replays_call_log_tells_what_a_script_spoke_so_a_script_that_spoke_not
     speaker = "media_player.speaker"
     turns = recorded_turns({speaker: "idle"})
     recorded = view({speaker: "idle"})
-    recorded.recording = {"state_changes": []}
     ran = [{"role": "assistant", "tool_calls": [{"id": "c1", "tool_name": "script__dinner_call", "tool_args": {}}]},
            {"role": "tool_result", "tool_call_id": "c1", "tool_name": "script__dinner_call", "tool_result": {}}]
     said = lambda *words: [{"turn": 1, "changes": [], "output": ran, "actions": [  # noqa: E731
@@ -408,7 +416,6 @@ def test_a_chime_or_a_legacy_engines_say_announces_whatever_it_carries():
     speaker, chime = "media_player.speaker", "media-source://media_source/local/chime.mp3"
     turns = recorded_turns({speaker: "idle"})
     recorded = view({speaker: "idle"})
-    recorded.recording = {"state_changes": []}
     action = {"turn": 1, "summary": "Dinner", "kind": "action", "outcome": "announce", "entity_ids": [speaker]}
     goals = measures.goals_of({"turns": 1, "goals": [action]})
     for call, judged in (
