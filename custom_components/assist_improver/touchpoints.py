@@ -40,7 +40,7 @@ _EXPOSE = ("homeassistant.components.homeassistant.exposed_entities:async_expose
            ("hass", "assistant", "entity_id", "should_expose"))
 TOUCHPOINTS = {
     # Recording: how the recorder hears Assist (and what its events carry: recorder.CARRIES), and what a recording
-    # keeps of the home. A replay's sandbox hears its turn's tool calls so (sandbox._tool_windows).
+    # keeps of the home. A replay's sandbox hears its turn's tool calls so (sandbox._answered).
     "chat_log_subscribe": Touchpoint(f"{_CHAT_LOG}:async_subscribe_chat_logs", "recording",
                                      "recorder.py, sandbox.py", ("hass", "callback_func")),
     "chat_log_events": Touchpoint(f"{_CHAT_LOG}:ChatLogEventType", "recording", "recorder.py, sandbox.py",

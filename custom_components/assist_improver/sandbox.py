@@ -12,8 +12,8 @@ it.
 
 The sandbox runs on one clock (clock.py, DETAILS P6.2.5): seeded as the home at a recorded turn's moment, it starts
 then, and moves on to each later turn's recorded time before that turn (advance), timers due on the way firing at
-their times. Inside a turn the clock runs at real speed, but while the turn's tool calls run and its result settles
-(windows, snapshot), waits pass at once: a script's delay, a timed automation due before the next recorded turn.
+their times. Inside a turn the clock runs at real speed, but while it waits on Home Assistant (_answered) and its result
+settles (snapshot), waits pass at once: a script's delay, a timed automation due before the next recorded turn.
 """
 
 import asyncio
@@ -53,7 +53,7 @@ EXECUTOR_WORKERS = 64  # Threads for Home Assistant's blocking jobs, as its own 
 TEARDOWN_TIMEOUT = 5  # Seconds the tasks left when a sandbox ends get to finish cancelling, as Home Assistant gives them.
 SANDBOX_LOG_LIMIT = 200
 # Real seconds the gap before a recorded turn may take (advance), a turn that still waits when the next one came
-# (_windows), or a script or call that code checks (evidence._finished): well inside a worker call's limit, and far more
+# (_answered), or a script or call that code checks (evidence._finished): well inside a worker call's limit, and far more
 # than their waits need while they pass at once (an automation's whole week of runs every 30 s takes about 9).
 GAP_SECONDS = 30
 # Integrations a sandbox sets up for real (DETAILS P11.8), besides homeassistant, intent and llm (start), the storage
@@ -126,38 +126,25 @@ async def advance(hass, at):
 
 
 @asynccontextmanager
-async def _windows(hass, cap):
-    """A turn's time, in a sandbox's loop: it gives what makes the turn's windows (clock.Window, never past cap), each
-    open while the turn waits on Home Assistant. What it still waits for once nothing more can happen before cap gets
-    GAP_SECONDS real seconds; then the turn is one that wasn't finished."""
-    loop = hass.loop
-
-    def window():
-        opened = clock.Window(loop, cap)
-        opened.settled.add_done_callback(lambda _: loop.call_later(
-            GAP_SECONDS, lambda: loop.window is opened and limit.reschedule(loop.time())))
-        return opened
-    try:
-        async with asyncio.timeout(None) as limit:
-            yield window
-    except TimeoutError:
-        if not limit.expired():  # The provider's own.
-            raise
-        raise CaseError("The assistant didn't finish this turn") from None
-
-
-@contextmanager
-def _tool_windows(hass, conversation_id, window):
-    """In a sandbox's loop, while a turn runs: a window (window makes one: _windows) from each assistant message with
-    tool calls Home Assistant runs being added to the conversation's chat log (its stream has ended) until the last of
-    their results is (the next model call starts there). It gives what's added after the person's words."""
+async def _answered(hass, conversation_id, agent_id, actions, cap):
+    """In a sandbox's loop, while a turn is answered: what it adds to the conversation's chat log after the person's
+    words. Its waits pass at once (clock.Window), never past cap, while they're Home Assistant's: until its AI
+    (agent_id) is asked, if ever, each call a sentence's automation makes, in a context of its own, going in the turn's
+    call log (actions); then from each of the AI's messages with tool calls Home Assistant runs (its stream has ended)
+    until the last of their results (the next model call starts there). A turn that still waits once nothing more can
+    happen before cap gets GAP_SECONDS real seconds, then it's one that wasn't finished."""
     subscribe, events = resolve("chat_log_subscribe"), resolve("chat_log_events")
-    open_, added = {}, []  # "window" and the "calls" whose results it waits for, while one is open.
+    loop, log, added, running = hass.loop, hass.data[SANDBOX_KEY].actions, [], set()  # running: the tool calls.
 
-    def close():
-        if open_:
-            open_.pop("window").__exit__()
-            open_.clear()
+    def wait():
+        window = loop.window = clock.Window(loop, cap)
+        window.settled.add_done_callback(lambda _: loop.call_later(
+            GAP_SECONDS, lambda: loop.window is window and limit.reschedule(loop.time())))
+
+    @callback
+    def ai_asked(_):  # Its entity's state says when.
+        log.settled(None)
+        loop.window = None
 
     def heard(chat, kind, data):
         if chat != conversation_id or kind != events.CONTENT_ADDED:
@@ -165,21 +152,31 @@ def _tool_windows(hass, conversation_id, window):
         content = plain(data.get("content") or {})
         if content.get("role") != "user":
             added.append(content)
-        if content.get("role") == "assistant":
-            if calls := {c["id"] for c in content.get("tool_calls") or [] if not c.get("external")}:
-                close()
-                open_.update(window=window().__enter__(), calls=calls)
-        elif content.get("role") == "tool_result" and open_:
-            open_["calls"].discard(content.get("tool_call_id"))
-            if not open_["calls"]:
-                close()
+        if calls := {c["id"] for c in content.get("tool_calls") or [] if not c.get("external")}:
+            running.update(calls)
+            wait()
+        elif content.get("tool_call_id") in running:
+            running.remove(content["tool_call_id"])
+            if not running:
+                loop.window = None
     with relied_on("chat_log_subscribe"):
-        unsubscribe = subscribe(hass, heard)
+        unsubscribe = [subscribe(hass, heard)]
+    if is_ai(agent_id):
+        unsubscribe.append(async_track_state_change_event(hass, agent_id, ai_asked))
+    log.asked(None, actions)
+    wait()
     try:
-        yield added
+        async with asyncio.timeout(None) as limit:
+            yield added
+    except TimeoutError:
+        if not limit.expired():  # The provider's own.
+            raise
+        raise CaseError("The assistant didn't finish this turn") from None
     finally:
-        unsubscribe()
-        close()
+        log.settled(None)
+        loop.window = None
+        for stop in unsubscribe:
+            stop()
 
 
 STATS = {"started": 0, "start_seconds": 0.0, "slowest_start": 0.0, "assistants": 0, "assistant_seconds": 0.0,
@@ -888,28 +885,26 @@ async def run_turn(hass, text, conversation_id, context, language, agent_id, dev
     """One turn, said as at home at the recorded turn's time, in its context (its id made here, where the recording names
     none): to the voice assistant that heard it (voice: its settings today, replay.voice_of), whole, Home Assistant
     deciding who answers (_heard); else, and where the AI had just asked something, to the household's assistant loaded
-    here, or Home Assistant's own agent (agent_id: load_assistant's). Home Assistant opens the chat log,
-    the assistant renders its prompt, builds its tools, asks its model and runs each tool call here, at once, as it
-    comes, waits inside them passing at once (_tool_windows), never past until (the next recorded turn's time, ISO;
-    None: none). Its answer: what the turn added to the chat log after the person's words (each as HA gives it), the
-    watched entities' attributes after, the turn's call log (each action it set off, a script's own among them, as
-    recorded at home: recorder.Actions), and once everything the turn set off has run or until came (snapshot), the
-    home's changes, commands and calls beyond it (outside), and what of it wasn't simulated (unemulated), the turn's
-    own; and what caused the changes so far (caused: simulation.causes)."""
+    here, or Home Assistant's own (agent_id: replay.SandboxHome.load_assistant's). Home Assistant opens the chat log, the
+    assistant renders its prompt, builds its tools, asks its model and runs each tool call here, at once, as it comes,
+    its waits passing at once (_answered), never past until (the next recorded turn's time, ISO; None: none). Its answer:
+    what the turn added to the chat log after the person's words (each as HA gives it), the watched entities' attributes
+    after, the turn's call log (each action it set off, a script's own among them, as recorded at home:
+    recorder.Actions), and once everything the turn set off has run or until came (snapshot), the home's changes,
+    commands and calls beyond it (outside), and what of it wasn't simulated (unemulated), the turn's own; and what caused
+    the changes so far (caused: simulation.causes)."""
     from homeassistant.components import conversation
     from homeassistant.core import Context
     from homeassistant.helpers import chat_session
     sandbox = hass.data[SANDBOX_KEY]
     marks, ai_asked, request = {k: len(getattr(sandbox, k)) for k in MARKED}, sandbox.asked, Context(**context)
     sandbox.actions.watch(None, request.id, actions := [])  # As a recording keeps them (DETAILS P8.2.10).
-    async with _windows(hass, _epoch(until)) as window:
-        with chat_session.async_get_chat_session(  # Its owner: whoever says the turn (async_converse).
-                hass, sandbox.conversations.get(conversation_id, conversation_id), context=None) as session, \
-                _tool_windows(hass, session.conversation_id, window) as added, \
-                _until_asked(hass, agent_id, actions, window()):
-            sandbox.conversations[conversation_id] = session.conversation_id
-            said = {"conversation_id": session.conversation_id, "context": request, "device_id": device_id,
-                    "satellite_id": satellite_id}
+    with chat_session.async_get_chat_session(  # Its owner: whoever says the turn (async_converse).
+            hass, sandbox.conversations.get(conversation_id, conversation_id), context=None) as session:
+        sandbox.conversations[conversation_id] = session.conversation_id
+        said = {"conversation_id": session.conversation_id, "context": request, "device_id": device_id,
+                "satellite_id": satellite_id}
+        async with _answered(hass, session.conversation_id, agent_id, actions, _epoch(until)) as added:
             if voice and not ai_asked:
                 reply = await _heard(hass, text, {**voice, "conversation_engine": agent_id}, added, **said,
                                      conversation_extra_system_prompt=extra_system_prompt)
@@ -918,33 +913,12 @@ async def run_turn(hass, text, conversation_id, context, language, agent_id, dev
                                                            extra_system_prompt=extra_system_prompt)
                 reply, sandbox.asked = result.response.as_dict(), ai_asked and result.continue_conversation
     found = await snapshot(hass, watch, until)
-    sandbox.requests |= requests_of({"prepared": {"context": {"context": context}}, "actions": actions})
+    sandbox.requests |= requests_of({"prepared": {"context": {"context": request.as_dict()}}, "actions": actions})
     return {"content": added, "reply": plain(reply), "attributes": plain(found["attributes"]),
             **{k: plain(found[k][marks[k]:]) for k in marks if k != "unsimulated"},
             "actions": list(actions),
             "caused": causes(sandbox.changes, sandbox.requests),  # What moved between turns can act in a later one.
             "unemulated": found["unsimulated"][marks["unsimulated"]:]}
-
-
-@contextmanager
-def _until_asked(hass, agent_id, actions, window):
-    """While a turn is Home Assistant's own to answer, until its AI (agent_id) is asked, if ever: its waits pass at once
-    (window), and each call a sentence's automation makes, in a context of its own, goes in the turn's call log
-    (actions)."""
-    sandbox = hass.data[SANDBOX_KEY]
-
-    @callback
-    def ai_asked(_):  # Its entity's state says when.
-        sandbox.actions.settled(None)
-        window.__exit__()
-    sandbox.actions.asked(None, actions)
-    unsubscribe = async_track_state_change_event(hass, [agent_id] if is_ai(agent_id) else [], ai_asked)
-    try:
-        with window:
-            yield
-    finally:
-        unsubscribe()
-        sandbox.actions.settled(None)
 
 
 async def _heard(hass, text, voice, added, **said):
