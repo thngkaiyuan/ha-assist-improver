@@ -467,10 +467,11 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     Assist could have known then. (PRODUCT-SPEC.md, 2026-10-21)
 - **P6.2** A baseline replays the whole conversation. A test branches from it at the first turn of the earliest root
   goal with trouble (P6.8) not set aside (P6.6.2), or an earlier turn the baseline shows an objection in (P6.1.9), or
-  whose request did more later on (a script in a delay): what's still running doesn't carry over, nor does a timer
-  Assist itself set. The turns before are the baseline's, its replies, history and home after them, timers and when a
-  script or automation last ran included, never said again. (Kai, 2026-11-05: "the fix must branch its counterfactual
-  from that baseline, instead of replaying the conversation from scratch", superseding Kai, 2026-10-26)
+  the last one before it that began with nothing underway, whoever set it off (a script in a delay, an automation's
+  wait): what is doesn't carry over, nor does a timer Assist itself set. The turns before are the baseline's, its
+  replies, history and home after them, timers and when a script or automation last ran included, never said again.
+  (Kai, 2026-11-05: "the fix must branch its counterfactual from that baseline, instead of replaying the conversation
+  from scratch", superseding Kai, 2026-10-26)
   - **P6.2.1 Accuracy first.** A replay is the conversation as it would happen in the household's setup today
     (P6.2.4). (Kai, 2026-10-26: "Simulation accuracy comes first."; Kai, 2026-11-05: "The concept is to replay just
     the conversation, as it would happen in the user's HA setup today.")
@@ -503,7 +504,8 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     with a change or without: what its own requests do meanwhile counts in the turn it came in, said or not. Of the
     recorded changes, only other people's carry over, each through what holds it: a device's stand-in, or Home
     Assistant itself as a scene sets a state (a helper's value, an automation on or off); what a scene can't set (the
-    sun, a script running) goes on as the sandbox runs it. (MILESTONE-6.md)
+    sun, a script running) goes on as the sandbox runs it. A test makes those just before its first turn itself, so
+    what they set off runs in it. (MILESTONE-6.md)
   - **P6.2.9 Delays settle at once.** A script's delay runs its course, as it would at home, but in no time: while a
     turn's tool calls run and its result settles, the clock moves straight on to each next timer, never past the next
     recorded turn's time (after the last turn, the conversation's end). Otherwise a replay runs at real speed. Code's

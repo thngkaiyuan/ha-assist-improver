@@ -1162,7 +1162,8 @@ async def test_others_move_on_a_helper_between_turns_goes_through_home_assistant
         return moved, h.states.get("input_boolean.guest").state
     moves = {"input_boolean.guest": {"state": "on", "attributes": {}, "removed": []}}
     try:
-        await sandbox.run(lambda h: observe(h, {"at": "2026-03-01T06:01:00+00:00"}, moves))
+        found = await sandbox.run(lambda h: observe(h, {"at": "2026-03-01T06:01:00+00:00"}, moves))
+        assert "input_boolean.guest" not in found["home"]  # A test that branches here makes the move itself.
         assert await sandbox.run(toggled) == ("on", "off")
     finally:
         await sandbox.stop()

@@ -192,6 +192,17 @@ def assist_transitions(log, caused):
     return [{k: c[k] for k in ("entity_id", "old", "new")} for c in assist_changes(log, caused) if c["old"] != c["new"]]
 
 
+def underway(log, at):
+    """Whether something was underway in the home at a moment (ISO), whoever set it off: a change of the conversation's
+    log ([(change, as told)]) from then on carries a context, or a parent, that one before it carried (a script's late
+    step, what an automation does after its wait)."""
+    before, since = set(), set()
+    for change, _ in log:
+        context = (change["new"] or {}).get("context") or {}
+        (since if change["at"] >= at else before).update((context.get("id"), context.get("parent_id")))
+    return bool(before & since - {None})
+
+
 def moved_by_others(view, turns, turn):
     """What others in the home moved between the recorded turn before this one and this one: each state and attribute
     this turn's snapshot shows otherwise than the turn before's left it, Assist's own changes on it: its_own, and a

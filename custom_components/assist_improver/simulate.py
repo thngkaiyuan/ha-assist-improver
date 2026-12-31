@@ -41,7 +41,7 @@ from .serialization import plain
 from .settings import role_model
 from .simulation import (BETWEEN_TURNS, BY_ASSISTANT, assist_settings, assist_transitions, causes, ended, entry,
                          failed_on, its_own, moved_by_others, per_entity, same_effects, same_settings, setting_off,
-                         told)
+                         told, underway)
 from .snapshot import assist_config, at_moment, on_today, renamed, renaming
 from .trace import span
 
@@ -934,13 +934,12 @@ async def test(hass, entry, runtime, rid, goals, hypothesis):
         setup, tested, provider = setup_for(hypothesis, recording, today, hass)
     except CaseError as err:
         raise Untestable(str(err)) from err
-    # The test branches from the baseline where the change has to make the difference (DETAILS P6.2).
+    # The test branches from the baseline where the change has to make the difference, or at the last turn before that
+    # began with nothing underway (DETAILS P6.2).
     branch = measures.branch(goals, b, base["home"], aside, {
         k: [a["turn"] for a in v["answers"] if a["shows"]] for k, v in heard_before.items()})
-    for turn in reversed(turns[:branch - 1]):  # It starts with nothing underway: not after a request with more to do.
-        own = causes((c for c, _ in session.log), {request_of(turn)})
-        if any(its_own(c, own) for c, _ in session.log if c["at"] > turns[branch - 1]["source"]["at"]):
-            branch = turn["number"]
+    while branch > 1 and underway(session.log, turns[branch - 1]["source"]["at"]):
+        branch -= 1
     with_change = await _settled(hass, replays, after_plan(before, setup, goals, aside, model, branch), recording,
                                  today, goals=goals, setup=setup, aside=aside, judge=model, session=session,
                                  baseline=without)

@@ -962,13 +962,15 @@ async def observe(hass, source, moves):
     done here but for its waits: those, like a script's still waiting, go on into the turn, as at home. A device's
     stand-in takes its move itself (standin.StandIn.hold), what another integration here holds takes it through Home
     Assistant (_reproduce), and a state nothing holds is set as it moved. What the replay's own requests did meanwhile
-    (changes), what caused the changes so far (caused; run_turn), and the home now, as it moved from the start."""
+    (changes), what caused the changes so far (caused; run_turn), and the home before those moves, as it moved from the
+    start: a test that branches here makes them itself, and what they set off runs in it too."""
     from homeassistant.core import Context, State
     sandbox, held = hass.data[SANDBOX_KEY], []
     before = len(sandbox.changes)
     await _move_timers(hass, moves)
     await advance(hass, source.get("at"))
     _run_at(hass, source)
+    home = moved(sandbox.moment, home_now(hass))
     for entity_id, move in moves.items():
         if (current := hass.states.get(entity_id)) is None:
             continue
@@ -985,7 +987,7 @@ async def observe(hass, source, moves):
     await hass.loop.settle(hass.loop.clock.now(), until=hass.async_block_till_done())
     caused = causes(sandbox.changes, sandbox.requests)
     return {"changes": plain([c for c in sandbox.changes[before:] if its_own(c, caused)]), "caused": caused,
-            "home": moved(sandbox.moment, home_now(hass))}
+            "home": home}
 
 
 async def _move_timers(hass, moves):
