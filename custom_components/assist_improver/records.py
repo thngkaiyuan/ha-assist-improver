@@ -95,7 +95,7 @@ class Goal(TypedDict, total=False):
     improvement: str | None  # Conduct: an applied improvement that makes Assist do what they objected to.
     reached: bool | None  # Code's verdict from the recording (a fact's: the judge's, answered).
     answered: dict  # Fact: the judge's verdict on the reply that ends its run of steps: turn, gives, why.
-    home_couldnt: str | bool  # An unmet root goal the home couldn't reach: failed, or unavailable (True before).
+    home_couldnt: str | bool  # An unmet root or part the home couldn't reach: failed, or unavailable (True before).
     user_chose: list[dict]
 
 

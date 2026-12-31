@@ -14,6 +14,7 @@ from test_clock import START, at, call, conversation, moved, relay_off, replayed
 from test_spec_what_counts_as_trouble import FRIDGE, NO_ONE, RELAY, home, with_device
 from test_simulate import KITCHEN, PORCH, hass, kitchen, pressed, recording, run, setup  # noqa: F401 - hass: a fixture.
 from custom_components.assist_improver import happened, measures, simulate
+from custom_components.assist_improver.analyzer import reached, side_effects_left
 from custom_components.assist_improver.cases import calls_in, recording_turns
 from custom_components.assist_improver.exploration import SessionView
 from custom_components.assist_improver.replay import SandboxHome
@@ -98,9 +99,9 @@ def test_a_sensors_value_is_never_assists_by_a_result_alone():
 
 
 def test_a_follow_on_comes_within_ten_seconds_of_assists_own_change():
-    """A blind Assist set opening reports it's open, and the relay's own light goes off with it: follow-ons nine seconds
-    on, not eleven. A follow-on doesn't extend that: what comes within ten seconds of it is too late for Assist's own.
-    A person's change is theirs, however soon."""
+    """The relay's own light goes off with it: a follow-on nine seconds on, not eleven. A follow-on doesn't extend that:
+    what comes within ten seconds of it (a blind that got there reporting so again) is too late for Assist's own. A
+    person's change is theirs, however soon."""
     blind, light, alex = "cover.blind", "switch.relay_light", {"id": "app", "parent_id": None, "user_id": "alex"}
     for seconds, who in ((9, BY_FOLLOW_ON), (11, NOBODY)):
         record = with_device(home("follow01", [SAID]), blind, "closed", (4, "opening", "assistant"),
@@ -108,7 +109,26 @@ def test_a_follow_on_comes_within_ten_seconds_of_assists_own_change():
         with_device(record, light, "on", (5, "on", alex), (4 + seconds, "off", ITSELF), (4 + seconds + 5, "on", ITSELF))
         for entity in (RELAY, light):
             record["turns"][0]["source"]["entities"][entity]["device_id"] = "relay-device"
-        assert by(record, blind, light) == [BY_ASSISTANT, who, NOBODY, BY_PERSON, who, NOBODY]
+        assert by(record, blind, light) == [BY_ASSISTANT, BY_FOLLOW_ON, NOBODY, BY_PERSON, who, NOBODY]
+
+
+def test_a_move_assist_started_is_its_own_to_the_end_however_long_it_takes_and_one_someone_else_started_isnt():
+    """A blind Assist set opening reports where it is on its way, and a minute later that it's open: Assist opened it.
+    The relay's own shade, which set off with the relay, gets there too. Someone then closes the blind at the wall, and
+    opens it again: theirs, all the way."""
+    blind, shade = "cover.blind", "cover.relay_shade"
+    slow = [(4, "opening", "assistant"), (30, "opening", ITSELF), (64, "open", ITSELF)]
+    record = with_device(home("slow0001", [SAID]), blind, "closed", *slow)
+    with_device(record, shade, "closed", (5, "opening", ITSELF), (70, "open", ITSELF))
+    for entity in (RELAY, shade):
+        record["turns"][0]["source"]["entities"][entity]["device_id"] = "relay-device"
+    assert by(record, blind, shade) == [BY_ASSISTANT, NOBODY, BY_FOLLOW_ON, BY_FOLLOW_ON, BY_FOLLOW_ON]
+    view = SessionView(record)
+    assert reached(view, {"turn": 1, "kind": "state", "entity_id": blind, "state": "open"})
+    assert {"entity_id": blind, "start": "closed", "end": "open", "turn": 1} in side_effects_left(view, [])
+    record = with_device(home("slow0002", [SAID]), blind, "closed", *slow, *(
+        (at, state, NO_ONE) for at, state in ((100, "closing"), (160, "closed"), (200, "opening"), (260, "open"))))
+    assert by(record, blind)[3:] == [NOBODY] * 4
 
 
 def test_what_comes_of_assists_change_less_directly_is_assists_only_carrying_it_through_in_its_turn():

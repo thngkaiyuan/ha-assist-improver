@@ -53,7 +53,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SHIPPED = "custom_components/"
 MAINTAINER = {"kai"}
 # Generic too: words the 1934 word list lacks, the AI providers and models the project names, and its own names.
-VOCABULARY = {"app", "dryer", "homeassistant", "inc", "llc", "ltd", "plugin", "ssh", "wifi", "xyz",
+VOCABULARY = {"app", "cpu", "dhcp", "download", "dryer", "firmware", "homeassistant", "inc", "internet", "llc", "ltd",
+              "plugin", "ssh", "wifi", "xyz",
               "anthropic", "claude", "haiku", "deepseek", "google", "openai", "openrouter", "hacs", "thngkaiyuan"}
 WORDS = Path("/usr/share/dict/words")
 NAMES = Path("/usr/share/dict/propernames")

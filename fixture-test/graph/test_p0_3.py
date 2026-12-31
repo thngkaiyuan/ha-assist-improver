@@ -8,8 +8,8 @@ sub-goal, has a state that says what happened to it.
 """
 
 from household import (BOTH_DOORS, FILED, FRICTION, GOAL_STATES, HEATER_LEFT_OFF, LOOKED_UP, NESTED, NO_GAIN,
-                       OBJECTED_AND_FILED, THANKS_AND_NOTE, TROUBLE_IN_THE_MIDDLE, TWO_TIMES, UNCLEAR, UNMET,
-                       UNMET_BESIDE_INDETERMINATE, Household)
+                       OBJECTED_AND_FILED, ONE_DOOR_OF_BOTH, THANKS_AND_NOTE, TROUBLE_IN_THE_MIDDLE, TWO_TIMES,
+                       UNCLEAR, UNMET, UNMET_BESIDE_INDETERMINATE, Household)
 from spec_graph import refines
 
 
@@ -231,6 +231,31 @@ def test_any_goal_root_or_sub_goal_is_met_if_assist_reached_it_unmet_if_it_misse
 
 def in_tree(goal, root):
     return goal == root or goal.root == root
+
+
+@refines("test_any_goal_root_or_sub_goal_is_met_if_assist_reached_it_unmet_if_it_missed_and_indeterminate_while_unclear")
+def test_a_request_for_both_doors_that_opened_one_is_trouble_for_the_other_and_gets_a_fix():
+    """Assist opened the door the analysis names first and left the other, asked for at the same time: that door's own
+    goal is unmet, so the conversation has trouble and goes on, and a fix that opens both meets it. Control: with both
+    opened, there's no trouble."""
+    home = Household()
+    talk = home.converse(ONE_DOOR_OF_BOTH)
+    home.run()
+    tree = home.analysis(talk)
+    [root] = tree.roots
+    [other] = [goal for goal in tree.goals if goal != root]
+    assert (root.state, other.state) == ("met", "unmet") and home.place(talk).stage == "Your review"
+    [improvement] = home.improvements(talk)
+    test = improvement.test
+    assert test.before.goals_met == {root} and test.after.goals_met == {root, other}
+    assert test.gains == {"goals met"}
+
+    home = Household()
+    talk = home.converse(BOTH_DOORS)
+    home.run()
+    tree = home.analysis(talk)
+    assert {goal.state for goal in tree.goals} == {"met"} and home.improvements(talk) == []
+    assert home.place(talk).stage != "Your review"
 
 
 def analysed_with(kind, behaviour):

@@ -80,10 +80,11 @@ def told(changes, turns, source, caused):
     change set off) or, named only by Assist's results, after the turn's reply: else it's someone's, putting it back.
 
     Its follow-on is what a device Assist called does with its own actions, under the same request (follow_ons: a
-    template light's helper), and a change by no one signed in, within FOLLOW_ON seconds of Assist's last on the same
-    physical device, that only carries that through: on an entity Assist changed (ever before it), the state it set,
-    reported again or settling (a blind opening, then open), with nothing it set set back; on another, the device's own
-    reaction (a fan's climate turning off with it). Anything else is someone's, a correction above all."""
+    template light's helper); a change by no one signed in that ends a move Assist or its follow-on started (a blind
+    opening, then open), however long it took; and one, within FOLLOW_ON seconds of Assist's last on the same physical
+    device, that only carries that through: on an entity Assist changed (ever before it), the state it set, reported
+    again or settling, with nothing it set set back; on another, the device's own reaction (a fan's climate turning off
+    with it). Anything else is someone's, a correction above all."""
     since = lambda c, at: (datetime.fromisoformat(c["at"]) - datetime.fromisoformat(at)).total_seconds()  # noqa: E731
     # Whether the log names its requests: not a recording from before identity capture.
     known = any(how == 0 for how, _ in caused.values())
@@ -94,6 +95,7 @@ def told(changes, turns, source, caused):
         for n, t in turns.items()}
     before = SimpleNamespace(inside=(), named=None, acted=())  # The first turn.
     assisted, last = {}, {}  # What Assist changed so far: {entity: _Assisted}, {physical device, or entity: when last}.
+    mover = {}  # {entity: who last changed its state}; its own reports on its way (its position) leave it moving.
     for c in changes:
         entity, turn = c["entity_id"], said.get(c["during_turn"], before)
         device = ((source.get("entities") or {}).get(entity) or {}).get("device_id") or entity
@@ -106,12 +108,14 @@ def told(changes, turns, source, caused):
             elif how and direct is not None and (
                     direct < how or how == 2 and turn.replied and since(c, turn.replied) > 0) and not own.carries(c):
                 c["by"] = NOBODY
-            if c["by"] == NOBODY and (at := last.get(device)) and since(c, at) <= FOLLOW_ON and (
-                    not own or own.carries(c)):
+            if c["by"] == NOBODY and ((c["old"], c["new"]) in SETTLES and mover.get(entity) in ASSISTANT or (
+                    at := last.get(device)) and since(c, at) <= FOLLOW_ON and (not own or own.carries(c))):
                 c["by"] = BY_FOLLOW_ON
         if c["by"] == BY_ASSISTANT:
             assisted.setdefault(entity, _Assisted()).add(c, how, turn.named)
             last[device] = c["at"]
+        if c["old"] != c["new"]:
+            mover[entity] = c["by"]
     return changes
 
 

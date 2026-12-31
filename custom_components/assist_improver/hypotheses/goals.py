@@ -1,7 +1,7 @@
 """What a session's analysis says, read the ways the roles need it: its friction by goal, the devices a goal names,
 the session as a script, and what Assist can do with a device."""
 
-from ..analyzer import couldnt, root_turn, top_level
+from ..analyzer import asked_at_once, couldnt, root_turn, top_level
 from ..measures import note_labels
 
 def short(recording_id):
@@ -30,12 +30,13 @@ FRICTION_KINDS = {  # What each kind of friction means, for the roles that read 
 
 def friction(analysis):
     """The friction in one analysed session, by the turn where it happened: extra turns (with the sub-goals they
-    served; a note, after the turns said, is one when it asks again for what a goal didn't get), goals left unmet and
-    asks, side effects left (code-derived) and what the household objected to (conduct goals)."""
+    served; a note, after the turns said, is one when it asks again for what a goal didn't get), goals left unmet (of
+    several devices asked for at once, each one missed) and asks, side effects left (code-derived) and what the
+    household objected to (conduct goals)."""
     goals = analysis.get("goals", [])
     out = []
-    for goal in top_level(goals):  # Assist guessed or missed what the user wanted (DETAILS P9.11.4).
-        if goal.get("reached") is False and goal["kind"] != "ask":
+    for goal in goals:  # Assist guessed or missed what the user wanted (DETAILS P9.11.4).
+        if goal.get("reached") is False and goal["kind"] != "ask" and asked_at_once(goals, goal):
             out.append({"turn": goal["turn"], "kind": "unmet", "summary": goal["summary"],
                         **({"home_couldnt": HOME_COULDNT[couldnt(goal["home_couldnt"])]}
                            if goal.get("home_couldnt") else {}),
@@ -130,7 +131,7 @@ def scenario(analysis, view):
         started = [{**{k: v for k, v in g.items() if k not in ("turn", "answered", "home_couldnt")},
                     **({"home_couldnt": HOME_COULDNT[couldnt(g["home_couldnt"])]} if g.get("home_couldnt") else {}),
                     **({"why": g["answered"]["why"]} if g.get("answered") and g.get("reached") is False else {})}
-                   for g in top_level(goals) if g["turn"] == n and g["kind"] != "ask"]
+                   for g in goals if g["turn"] == n and g["kind"] != "ask" and asked_at_once(goals, g)]
         if started:
             turn["goals_started"] = started
         asks = [{"left_open": g.get("entity_ids", []), "summary": g["summary"], "user_chose": g.get("user_chose", [])}

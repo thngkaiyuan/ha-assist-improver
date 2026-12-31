@@ -7,6 +7,7 @@ validate have both stamps: in a real run a proposer collected each stamp on a di
 import probatio
 
 from .cases import digest
+from .hypotheses.goals import HOME_COULDNT
 from .hypotheses.schema import _HYPOTHESIS, verdict
 from .hypotheses.tools import StampTool
 from .simulate import Untestable
@@ -55,6 +56,8 @@ def _open(goal, found):
         shown = next((a for a in (found or {}).get("answers") or [] if a["shows"]), None)
         return (f"Assist's reply in turn {shown['turn']} still does what the household objected to "
                 f"(\u201c{goal.get('quote')}\u201d): {shown['why']}") if shown else "still does what they objected to"
+    if goal.get("home_couldnt"):
+        return HOME_COULDNT[goal["home_couldnt"]]
     return {"step": "what it asked for again wasn't done before it was said",
             "wrap-up": "something of its goal was still open when it was said"}.get(goal.get("kind"),
                                                                                 "Assist didn't reach it")

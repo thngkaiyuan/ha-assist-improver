@@ -1464,11 +1464,11 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     decides based on the content of these announcements (eg audio/text that's going to be translated to speech), but
     just stub them out (passthru) for now, because it's undecided whether parsing the contents to match user intent is
     a worthy cost or not.")
-  - **P9.10.6** The home couldn't do a root goal when, in every turn its tree took, its command failed at home (a call
-    of the turn's call log on its device ended in an error, which a replay's sandbox gives again, P11.4; not Home
-    Assistant refusing it as invalid, such as a value out of the device's range, which is Assist's) or its device was
-    unavailable. That's context for an unmet goal, not a state of its own: the analysis, a test's record, the
-    editor's input and the review say which.
+  - **P9.10.6** The home couldn't do a root goal, or a part asked for at once with it (each device judged on its own),
+    when, in every turn the root's tree took, its command failed at home (a call of the turn's call log on its device
+    ended in an error, which a replay's sandbox gives again, P11.4; not Home Assistant refusing it as invalid, such as a
+    value out of the device's range, which is Assist's) or its device was unavailable. That's context for an unmet goal,
+    not a state of its own: the analysis, a test's record, the editor's input and the review say which.
 - **P9.11 Trouble.** Trouble is any of four: extra turns, unmet goals, side effects left, and the household's feedback
   on how Assist behaved. Each kind flows through every stage, from the analysis to Your review. (Kai, 2026-10-26:
   "let's make sure it plumbs/flows its way correctly down the pipeline all the way through"; PRODUCT-SPEC.md,
@@ -1479,7 +1479,9 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     turn of the goal it serves; a sub-goal never stands in for a goal. (LABELS.md; ROADMAP.md; README)
   - **P9.11.3** A clarification Assist could have avoided (asking what the household's setup already shows) is an
     extra turn of the same goal. (Kai, 2026-10-22: "turn 2 is part of the same journey, an avoidable extra step")
-  - **P9.11.4** An unmet goal is one Assist didn't meet: it guessed or missed what the user wanted. (DESIGN.md)
+  - **P9.11.4** An unmet goal is one Assist didn't meet: it guessed or missed what the user wanted. Of several things
+    asked for at once (P2.3.1), each one missed is trouble, in its own words, on the turn that asked, whichever the
+    analysis has as the root goal and whichever as its parts. (DESIGN.md)
   - **P9.11.5** An analysis that finds no trouble sends the conversation to Your household as No trouble found.
     (SPEC-CORE.md §1)
 - **P9.12 Side effects left.** A side effect left is a device Assist changed that no goal asked for, and that Assist
@@ -1491,10 +1493,11 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     requests so far did or, down any chain, set off, as Home Assistant's contexts link them; else one that nothing
     explains, on an entity an action's result says it acted on, but never a sensor's new value. What the home does by
     itself isn't Assist's, nor is a device's own follow-on, nor an automation it set off putting a device back
-    (P9.12.5), though a replay has to put it back too (P6.6.1). A signed-in person's later change to a device Assist
-    acted on is theirs: never counted or labelled as Assist's. (SPEC-CORE.md S2, 2026-10-26; FINDINGS.md #58; Kai,
-    2026-12-30: "go back to why we need that list of changes, and make sure we're using the best/cleanest/most
-    maintainable way to achieving those outcomes")
+    (P9.12.5), though a replay has to put it back too (P6.6.1). Where a move Assist started ends (a blind opening, then
+    open) is where Assist left the device, however long it takes; a move someone else started since is theirs. A
+    signed-in person's later change to a device Assist acted on is theirs: never counted or labelled as Assist's.
+    (SPEC-CORE.md S2, 2026-10-26; FINDINGS.md #58; Kai, 2026-12-30: "go back to why we need that list of changes, and
+    make sure we're using the best/cleanest/most maintainable way to achieving those outcomes")
   - **P9.12.3** A device whose start state was unknown or unavailable never counts, in a new analysis or one kept from
     before. (Kai, 2026-10-26; fixture-test/SPEC.md)
   - **P9.12.4** It counts on the goal whose turn made the change. (PRODUCT-SPEC.md, 2026-10-25)
@@ -1734,9 +1737,11 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   - **P12.1.5** The editor is told what each test showed, and asked to say so, e.g. "no longer changes {device} (it
     stays {state})", "no longer does what you pointed out: “{their words}”"; and what it didn't, never to be written as
     fixed: "still does what you pointed out: “{their words}”", "the home couldn't do it: {device} was unavailable when
-    asked" (or "{device} failed", P9.10.6), "still not done: {goal}". What's fixed and what's open come only from these,
-    never from the replies. (TEXT-REVIEW.md, 2026-10-25; Kai, 2026-10-29: words on judgement; the household's broadcast
-    revision, 2026-10-30)
+    asked" (or "{device} failed", P9.10.6), "still not done: {goal}", each for a part asked for at once with a goal too.
+    A goal is now met when it or such a part newly is, and nothing of it is missed any more; until then, what's newly
+    done is "part of the goal now met: {goal}". What's fixed and what's open come only from these, never from the
+    replies. (TEXT-REVIEW.md, 2026-10-25; Kai, 2026-10-29: words on judgement; the household's broadcast revision,
+    2026-10-30)
   - **P12.1.6** The editor is told when an improvement's tests made Assist's replies longer (P6), and never calls it
     briefer. (TEXT-REVIEW.md, 2026-10-25; fixture-test/SPEC.md)
   - **P12.1.7** No model writes why an improvement is safe: code states it (P12.3). (DESIGN.md)
@@ -1764,8 +1769,8 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     wrong and what changes are folded below (P14.12.2). (Kai, 2026-10-24: "Users should easily be able to get 'what's
     in it for them', and 'why it's safe'"; DESIGN.md; Kai, 2026-10-30: the order)
   - **P12.2.5** What you get is counted in goals, turns and side effects: "{n} new thing(s) Assist can do" (goals now
-    met), the turns it saves and "{n} unwanted change(s) avoided" (side effects gone). (TEXT-REVIEW.md, 2026-10-25;
-    DESIGN.md)
+    met, P12.1.5), the turns it saves and "{n} unwanted change(s) avoided" (side effects gone). (TEXT-REVIEW.md,
+    2026-10-25; DESIGN.md)
   - **P12.2.6** The page reads like a code-review diff viewer, benefits first. (Kai, 2026-10-24: "the visual should
     follow that of code review diff viewers")
   - **P12.2.7** No section lists again what the line under the headline counts (P14.12.3); top-level outcomes are
@@ -2900,7 +2905,9 @@ words, those words are the requirement; elsewhere the behaviour lives in its own
   - **P17.21.3** A Before & after row's result chips: "goal now met" · "{a} → {b} turns" · "improved" · "side effect
     gone" / "side effects gone" · "follows your feedback", one chip each. After them, an amber "{n} still open" chip
     (how many Still open lines close its After), bubble "Something you pointed out still happened in a reply with this
-    change.", or the set-aside bubble when none did. A goal the home couldn't do either way (P9.10.6) reads "{goal}: the
+    change.", or the set-aside bubble when none did. The row names each goal the change helped by what's newly met of
+    it: the goal itself, or else its parts asked for at once ("Fan on", where the lamp was done already); the goal where
+    nothing is. Whatever was asked for at once that the home couldn't do either way (P9.10.6) is named too: "{goal}: the
     home couldn't do it ({device} was unavailable)", or "({device} failed)" where its command failed at home.
     (TEXT-REVIEW.md, Kai approved 2026-10-25; Kai, 2026-10-26: "Approved"; Kai, 2026-10-29: words on judgement)
   - **P17.21.4** A test that made Assist wordier gets an amber "Says more" chip after its result, bubble "Assist's

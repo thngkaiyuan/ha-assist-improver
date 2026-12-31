@@ -1280,6 +1280,108 @@ def test_the_editor_is_never_told_a_turn_count_that_didnt_change():
     assert result() == "done before you had to ask again: Open both garage doors"
 
 
+@pytest.mark.parametrize("named", [("Lamp", "Fan"), ("Fan", "Lamp")], ids=["lamp first", "fan first"])
+def test_a_test_names_what_it_fixed_of_devices_asked_for_at_once_whichever_the_analysis_names_first(home, named):
+    """The lamp and the fan asked on at once, the first one named the root goal. The review's row, its chip and count,
+    and the editor's result say what's newly on, not what was on already; the goal is met once neither is missed; and
+    one the home couldn't turn on says so beside the other. With nothing newly on, the goal is itself."""
+    from custom_components.assist_improver import editor, panel
+    from custom_components.assist_improver.improvements import row
+    for name in ("Lamp", "Fan", "Pump"):
+        home.hass.states.async_set(f"switch.{name.lower()}", "off", {"friendly_name": name})
+
+    def shown(before, after, named=named, down=None, said=("Both on",)):
+        """A test's (row in the review, its chips, the editor's result, how many new things) by what was on without the
+        change, and with it; down: what was unavailable."""
+        test = tested(said=said, replies=("Done.",) * len(said), after=("Done.",), validated=True)
+        test["judged"] = {f"1:{n}": {"summary": f"{name} on", "turn": 1, "root": "1:0", "kind": "state",
+                                     "devices": [f"switch.{name.lower()}"],
+                                     **({"home_couldnt": "unavailable"} if name == down else {})}
+                          for n, name in enumerate(named)}
+        for side, on in (("before", before), ("after", after)):
+            test[side]["goals"] = {f"1:{n}": "met" if name in on else "unmet" for n, name in enumerate(named)}
+        item = {**proposal(home), "test": test, "cause": "C", "status": "awaiting_review", "created": "1",
+                "decisions": [], "application": None, "history": []}
+        review, told = panel.review(item, ([], [], []), hass=home.hass), row(test)
+        assert told["summary"] == "; ".join(g["goal"] for g in told["goals"])
+        assert told["newly_met"] == ([told["summary"]] if review["enabled"] else [])
+        [tested_on] = review["tests"]
+        return (tested_on["summary"], tested_on["result"],
+                editor.payload(item, editor.entity_names(home.hass, item))["tested"][0]["result"], review["enabled"])
+    met = (["goal now met"], "goal now met (it went unmet before)", 1)
+    first = f"{named[0]} on"
+    assert shown({"Lamp"}, {"Lamp", "Fan"}) == ("Fan on", *met)  # The lamp was on already.
+    assert shown({named[0]}, {"Lamp", "Fan", "Pump"}, (*named, "Pump")) == (f"{named[1]} on; Pump on", *met)
+    assert shown((), {"Lamp", "Fan"}) == (first, *met)
+    assert shown((), {"Fan"}) == (
+        "Fan on", ["improved"], "part of the goal now met: Fan on; still not done: Lamp on", 0)
+    assert shown((), {"Lamp"}, down="Fan") == (
+        "Lamp on; Fan on: the home couldn't do it (Fan was unavailable)", ["improved"],
+        "part of the goal now met: Lamp on; the home couldn't do it: Fan was unavailable when asked", 0)
+    assert shown({"Lamp", "Fan"}, {"Lamp", "Fan"}, said=("Both on", "Again")) == (
+        first, ["2 \u2192 1 turns"], "1 turn(s) instead of 2", 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asked", [("light.hall", "lock.front"), ("lock.front", "light.hall")],
+                         ids=["the light first", "the lock first"])
+async def test_an_improvement_involves_every_device_of_the_request_it_helped_whichever_the_analysis_names_first(
+        home, asked):
+    """The hall light and the front door's lock asked for at once, only the lock missed, fixed by a household line: it
+    lists both devices, so its review says a lock's motion isn't simulated (DETAILS P11.5), and another conversation
+    about the lock finds it. One about something the change didn't help isn't in it."""
+    from custom_components.assist_improver.improvements import Improvements, moves
+    line = [{"kind": "preference", "for": "everyone", "text": "Lock up means the front door's lock."}]
+    test = tested(said=("Hall light on and lock up",), replies=("Done.",))
+    test["judged"] = {f"1:{n}": {"summary": e, "turn": 1, "root": "1:0", "kind": "state", "devices": [e]}
+                      for n, e in enumerate(asked)}
+    test["judged"]["2:2"] = {"summary": "Fan on", "turn": 2, "root": "2:2", "kind": "state", "devices": ["fan.den"]}
+    test["before"]["goals"] = {f"1:{n}": "unmet" if e == "lock.front" else "met" for n, e in enumerate(asked)}
+    test["after"]["goals"] = {f"1:{n}": "met" for n in range(len(asked))}
+    test["hypothesis"]["changes"] = line
+    improvements = Improvements(home.hass, None)
+    built = improvements.items[await improvements.build_for(
+        {"title": "Lock up", "cause": "C", "changes": line}, test, "s1000000conversation", 1)]
+    assert built["devices"] == ["light.hall", "lock.front"] and moves(home.hass, built)
+
+
+def test_only_what_was_asked_for_at_once_is_not_done_or_makes_a_goal_newly_met():
+    """A repair of a later turn and a step are no part of the request; an action is. The repair newly done is only part
+    of the goal, which stays named by itself."""
+    from custom_components.assist_improver.improvements import row
+    test = tested("Relay off", said=("Relay off, and say so", "Again"), after=("Done.",), validated=True)
+    for key, turn, kind in (("1:1", 1, "action"), ("2:2", 2, "state"), ("2:3", 2, "step"), ("1:4", 1, "conduct")):
+        test["judged"][key] = {"summary": key, "turn": turn, "root": "1:0", "devices": [], "kind": kind}
+        test["before"]["goals"][key] = test["after"]["goals"][key] = "unmet"
+    assert row(test)["unmet"] == ["1:1"]
+    test["before"]["goals"]["1:1"] = test["after"]["goals"]["1:1"] = test["after"]["goals"]["2:2"] = "met"
+    shown = row(test)
+    assert (shown["summary"], shown["newly_met"], shown["parts_met"]) == ("Relay off", [], ["2:2"])
+
+
+def test_a_change_to_a_device_or_a_room_is_named_as_home_assistant_names_it_and_by_its_id_when_its_gone(home):
+    """The editor and the review read the device moved and the room it moves to by their names in Home Assistant's
+    registries now (a name the household gave the device first), never an ID it knows better."""
+    from custom_components.assist_improver import editor, panel
+    hass = home.hass
+    moved = {"kind": "registry", "device_id": home.device, "area_id": home.study}
+    text = lambda change: panel._change_text(change, "Assist", hass)  # noqa: E731
+    assert text(moved) == "Move “Front light” to “Study”"
+    dr.async_get(hass).async_update_device(home.device, name_by_user="Hall lamp")
+    assert text({**moved, "name_by_user": "Den lamp"}) == "Rename “Hall lamp” “Den lamp”; Move “Hall lamp” to “Study”"
+    assert text({**moved, "area_id": None}) == "Move “Hall lamp” to no area"
+    entity = {"kind": "registry", "entity_id": "light.front", "area_id": home.study}
+    assert text(entity) == "Move light.front to “Study”"  # The editor names it (entity_names).
+    assert text({"kind": "registry", "area_id": home.study, "aliases": ["den"]}) == "Give “Study” the alias “den”"
+    assert text({**moved, "device_id": "gone", "area_id": "gone_too"}) == "Move gone to gone_too"
+    assert panel._change_text(moved, "Assist") == f"Move {home.device} to {home.study}"  # Without Home Assistant.
+    item = {**proposal(home, changes=[moved]), "cause": "C", "status": "declined", "created": "1", "decisions": [],
+            "application": None, "history": []}
+    told = editor.payload(item, editor.entity_names(hass, item), hass=hass)["changes"]
+    listed = [c["name"] for c in panel.review(item, ([], [], []), hass=hass)["changes"]]
+    assert told == listed == ["Move “Hall lamp” to “Study”"]
+
+
 @pytest.mark.asyncio
 async def test_written_copy_names_the_improvement_and_safety_is_stated_by_code(home, monkeypatch):
     from custom_components.assist_improver import editor, panel
