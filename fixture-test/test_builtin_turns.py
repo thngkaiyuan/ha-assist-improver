@@ -188,10 +188,11 @@ async def test_a_built_in_command_that_fails_marks_the_call_that_failed(home):
 @pytest.mark.asyncio
 async def test_a_mixed_conversation_keeps_every_turn_the_same_way(home):
     """A built-in command, the AI's turn, then a built-in command again: each keeps what heard it, its own request and
-    its own calls; the AI's, what it was given too, which says the same request and device."""
+    its own calls; the AI's, what it was given too, which says the same request and device, and what the request told it
+    besides."""
     asked = [await home.said("turn on the desk lamp", at="Study")]
     home.ai.calls = [("intent__HassTurnOn", {"name": "Hall lamp"}), ("intent__HassTurnOff", {"name": "Desk lamp"})]
-    asked.append(await home.said("I'm off to the hall", at="Study"))
+    asked.append(await home.said("I'm off to the hall", at="Study", told="The speaker asked where they're off to."))
     asked.append(await home.said("turn off the hall lamp", at="Hall"))
     turns = await home.turns()
     assert [log(t) for t in turns] == [
@@ -204,6 +205,7 @@ async def test_a_mixed_conversation_keeps_every_turn_the_same_way(home):
     assert ["prepared" in t for t in turns] == [False, True, False]
     given = turns[1]["prepared"]["context"]
     assert (given["context"]["id"], given["device_id"]) == (asked[1].id, home.speakers["Study"])
+    assert turns[1]["prepared"]["extra_system_prompt"] == "The speaker asked where they're off to."
 
 
 @pytest.mark.asyncio

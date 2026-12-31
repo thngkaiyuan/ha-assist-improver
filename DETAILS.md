@@ -971,8 +971,9 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
 - **P8.2** Each turn in the conversation records:
   - **P8.2.1** the user's words, Assist's replies, and Assist's tool calls paired with their results. (INSTALL.md;
     MILESTONE-1.md)
-  - **P8.2.2** what Assist was given: its prepared prompt as rendered, its tool definitions, and whether it read the
-    household knowledge. (INSTALL.md; fixture-test/SPEC.md)
+  - **P8.2.2** what Assist was given: its prepared prompt as rendered, what the request told it besides (why a speaker
+    started the conversation, say), its tool definitions, and whether it read the household knowledge. (INSTALL.md;
+    fixture-test/SPEC.md)
   - **P8.2.3** which assistant answered, unambiguously, with all its settings (its conversation subentry's data,
     whole), and the voice assistant each turn ran through. (TEXT-REVIEW.md 2026-10-25; MILESTONE-1.md;
     fixture-test/SPEC.md; Kai, 2026-11-05)

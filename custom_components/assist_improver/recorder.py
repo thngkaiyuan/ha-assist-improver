@@ -571,7 +571,8 @@ class Recorder:
             metadata = {"context": plain(api.llm_context), "api_id": api.api.id,
                         "api_prompt": api.api_prompt, "tools": [],
                         "provider_config": answering(provider_config(self.hass, api.llm_context.platform),
-                                                     self.answering.get(key))}
+                                                     self.answering.get(key)),
+                        "extra_system_prompt": active.extra_system_prompt}
             for tool in api.tools:
                 metadata["tools"].append({"name": tool.name, "description": tool.description,
                     "integration": tool.integration,

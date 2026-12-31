@@ -57,7 +57,8 @@ class AI(conversation.ConversationEntity):
     calls = ()
 
     async def _async_handle_message(self, user_input, chat_log):
-        await chat_log.async_provide_llm_data(user_input.as_llm_context("test"), "assist", None, None)
+        await chat_log.async_provide_llm_data(user_input.as_llm_context("test"), "assist", None,
+                                              user_input.extra_system_prompt)
 
         async def saying(*deltas):
             for delta in ({"role": "assistant"}, *deltas):
@@ -146,9 +147,10 @@ class Home:
         for entity_id in self.hass.states.async_entity_ids("script"):
             async_expose_entity(self.hass, "conversation", entity_id, True)
 
-    async def said(self, words, *, at=None, conversation_id=None, pipeline_id=None):
+    async def said(self, words, *, at=None, conversation_id=None, pipeline_id=None, told=None):
         """Words said to a voice assistant, in the app or to a room's speaker (at), as Home Assistant runs each: the
-        app's as its user, a speaker's as no one. The request's context. In the conversation going, or a named one."""
+        app's as its user, a speaker's as no one; told: what the request tells the AI besides. The request's context. In
+        the conversation going, or a named one."""
         context = Context(user_id=None if at else "alex")
         with async_get_chat_session(self.hass, conversation_id or self.conversation_id, context=None) as session:
             run = assist_pipeline.PipelineRun(
@@ -158,7 +160,7 @@ class Home:
             await assist_pipeline.PipelineInput(
                 run=run, session=session, intent_input=words, device_id=self.speakers.get(at),
                 satellite_id=at and f"assist_satellite.{at.lower()}",
-                conversation_extra_system_prompt=None).execute(validate=True)
+                conversation_extra_system_prompt=told).execute(validate=True)
         if conversation_id is None:
             self.conversation_id = session.conversation_id
         return context

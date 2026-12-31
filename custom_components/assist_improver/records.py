@@ -40,7 +40,9 @@ class Turn(TypedDict, total=False):
     # The home (snapshot.py): at and states; the first turn's, the whole moment too (registries, config, exposure,
     # scripts, automations, scenes, to-do items, household knowledge).
     source: dict
-    prepared: dict  # api_id, api_prompt, tools, provider_config (its subentry's data whole), context.
+    # api_id, api_prompt, tools, provider_config (its subentry's data whole), context, extra_system_prompt (what the
+    # request's own device or action told the AI besides).
+    prepared: dict
     # What heard it, where it came through a voice assistant: device_id, satellite_id (both None: the app or a browser),
     # language.
     heard_by: dict
