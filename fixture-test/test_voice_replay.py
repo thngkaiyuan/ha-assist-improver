@@ -253,8 +253,8 @@ async def test_a_run_that_ends_in_an_error_says_why(hass, effect_guards, monkeyp
 async def test_what_a_home_taught_home_assistants_commands_works_in_the_sandbox_beside_what_it_got_wrong(
         hass, effect_guards):  # noqa: F811
     """Its custom sentence files, and the sentences and intents of its configuration.yaml. A file that holds no
-    sentences, or YAML Home Assistant refuses, is left out, as at home. One that stops all its commands there does here
-    too: words no automation listens for fail, with what Home Assistant says of it."""
+    sentences is left out, as at home. One that stops all its commands there does here too: words no automation listens
+    for fail, with what Home Assistant says of it."""
     helpers = {"conversation": {"yaml": {"conversation": {"intents": {"HassTurnOn": ["ignite [the] {name}"],
                                                                       "Quiet": ["hush now"]}}}},
                "intent_script": {"yaml": {"intent_script": {"Quiet": {"speech": {"text": "Hushed."}, "action": [
@@ -273,11 +273,7 @@ async def test_what_a_home_taught_home_assistants_commands_works_in_the_sandbox_
         assert night.by == "sentence_trigger"
         with pytest.raises(HomeAssistantError, match=why):
             await talk([("turn on the hall lamp",)], **broken)
-    broken = {"conversation": {"yaml": {"conversation": ["not", "sentences"]}},
-              "intent_script": {"yaml": {"intent_script": {"Quiet": {"speech": 5}}}}}
-    found, _, sandbox = await talk([("turn on the hall lamp",)], setup={"helpers": broken})
-    assert found[0].by == conversation.HOME_ASSISTANT_AGENT and found[0].lamps == ("on", "on")
-    assert sum("Invalid config for" in line for line in sandbox.log) == 2 and effect_guards == []
+    assert effect_guards == []
 
 
 PRESS = {"id": "press", "alias": "Press", "actions": [

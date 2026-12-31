@@ -472,18 +472,6 @@ def _as_left(domain, settings):
     return {**(settings or {}), "restore": True} if domain in ("counter", "timer") else settings
 
 
-async def _accepted(hass, domain, yaml):
-    """The home's part of configuration.yaml for one of its integrations (yaml), a counter's and a timer's restore on
-    (_as_left), where Home Assistant accepts it: one broken since the home started is logged, and goes on without it."""
-    from homeassistant.config import async_process_component_and_handle_errors
-    from homeassistant.loader import async_get_integration
-    config = {k: {i: _as_left(domain, s) for i, s in items.items()} if isinstance(items, dict) else items
-              for k, items in (yaml or {}).items()}
-    accepted = config and await async_process_component_and_handle_errors(
-        hass, config, await async_get_integration(hass, domain))
-    return config if accepted else {domain: {}}
-
-
 def seed_options(today, turn):
     """What today's setup (replay.setup_now's) says the sandbox needs for a recorded request: the request's device when
     it runs timers, and whether Assist can file the conversation."""
@@ -508,6 +496,7 @@ async def seed(hass, *, person=None, timer_device=None, filing=False, scripts=No
     from homeassistant.components.intent import async_register_timer_handler
     from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
     from homeassistant.core import CoreState
+    from .llm import REPLAYED_FILING
     expose = resolve("sandbox_exposure")  # No public API exposes an entity, nor runs HA without starting it.
     resolve("running_state")
     sandbox = hass.data[SANDBOX_KEY]
@@ -534,19 +523,17 @@ async def seed(hass, *, person=None, timer_device=None, filing=False, scripts=No
     platforms = {p.value for p in Platform}
     # The home's own scenes and helpers come before the stand-ins: Home Assistant sets an integration up once, so one a
     # stand-in's entity brought in would never get the home's. And before _outside, which would take their actions.
+    # The improver after conversation, which it depends on: Assist asks what's set up for its tools.
     helpers = setup.get("helpers") or {}
-    wanted = [d for d in dict.fromkeys(("conversation", "sun", "scene", *helpers, *PLATFORMS, "assist_pipeline"))
-              if d not in hass.config.components]
+    wanted = [d for d in dict.fromkeys(("conversation", "sun", "scene", *helpers, *PLATFORMS, "assist_pipeline",
+                                        *([DOMAIN] if filing else ()))) if d not in hass.config.components]
+    hass.data[REPLAYED_FILING] = filing
     for domain in wanted:
-        conf = {"scene": source.get("scenes")} if domain == "scene" else await _accepted(
-            hass, domain, helpers[domain].get("yaml")) if domain in helpers else {}
+        yaml = (helpers.get(domain) or {}).get("yaml") or {}
+        conf = {"scene": source.get("scenes")} if domain == "scene" else {
+            key: {i: _as_left(domain, settings) for i, settings in items.items()} for key, items in yaml.items()}
         if not await set_up(hass, domain, conf) and domain not in PLATFORMS:  # Home Assistant goes on without those.
             raise RuntimeError(f"The sandbox could not set up {domain}")
-    if filing:  # After the home's own: it depends on conversation, which would come in without the home's sentences.
-        from .llm import REPLAYED_FILING
-        hass.data[REPLAYED_FILING] = True
-        if not await set_up(hass, DOMAIN):  # Assist asks the platforms of set-up integrations.
-            raise RuntimeError("The sandbox could not set up the improver")
     # Set as it was too: one with a value of its own to start at (initial) started there.
     await _reproduce(hass, _known(source, [d for d in wanted if d.startswith("input_")]))
     await hass.async_block_till_done()  # Home Assistant adds the home's scenes after their setup has answered.
