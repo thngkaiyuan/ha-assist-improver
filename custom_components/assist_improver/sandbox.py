@@ -53,8 +53,8 @@ EXECUTOR_WORKERS = 64  # Threads for Home Assistant's blocking jobs, as its own 
 TEARDOWN_TIMEOUT = 5  # Seconds the tasks left when a sandbox ends get to finish cancelling, as Home Assistant gives them.
 SANDBOX_LOG_LIMIT = 200
 # Real seconds the gap before a recorded turn may take (advance), a turn that still waits when the next one came
-# (_answered), or a script or call that code checks (evidence._finished): well inside a worker call's limit, and far more
-# than their waits need while they pass at once (an automation's whole week of runs every 30 s takes about 9).
+# (_answered), or a script or call that code checks (evidence._finished): well inside a worker call's limit, and far
+# more than their waits need while they pass at once (an automation's whole week of runs every 30 s takes about 9).
 GAP_SECONDS = 30
 # Integrations a sandbox sets up for real (DETAILS P11.8), besides homeassistant, intent and llm (start), the storage
 # and YAML helpers the home has (setup_now's), the entity domains (PLATFORMS, and the stand-ins' own), and the improver
@@ -869,17 +869,15 @@ MARKED = ("changes", "commands", "outside", "unsimulated")  # A turn's own lists
 
 async def run_turn(hass, text, conversation_id, context, language, agent_id, device_id=None, satellite_id=None,
                    extra_system_prompt=None, voice=None, watch=(), until=None):
-    """One turn, said as at home at the recorded turn's time, in its context (its id made here, where the recording names
-    none): to the voice assistant that heard it (voice: its settings today, replay.voice_of), whole, Home Assistant
-    deciding who answers (_heard); else, and where the AI had just asked something, to the household's assistant loaded
-    here, or Home Assistant's own (agent_id: replay.SandboxHome.load_assistant's). Home Assistant opens the chat log, the
-    assistant renders its prompt, builds its tools, asks its model and runs each tool call here, at once, as it comes,
-    its waits passing at once (_answered), never past until (the next recorded turn's time, ISO; None: none). Its answer:
-    what the turn added to the chat log after the person's words (each as HA gives it), the watched entities' attributes
-    after, the turn's call log (each action it set off, a script's own among them, as recorded at home:
-    recorder.Actions), and once everything the turn set off has run or until came (snapshot), the home's changes,
-    commands and calls beyond it (outside), and what of it wasn't simulated (unemulated), the turn's own; and what caused
-    the changes so far (caused: simulation.causes)."""
+    """One turn, said as at home at the recorded turn's time, in its context (its id made here, where the recording
+    names none): to the voice assistant that heard it (voice: its settings today, replay.voice_of), Home Assistant
+    deciding who answers (_heard); where none did, or its AI had just asked something, to the household's assistant
+    loaded here, or Home Assistant's own (agent_id). Its waits pass at once (_answered), never past until (the next
+    recorded turn's time, ISO; None: none). Its answer: what it added to the chat log after the person's words (each as
+    HA gives it), the watched entities' attributes after, its call log (each action it set off, a script's own among
+    them: recorder.Actions), and once everything it set off has run or until came (snapshot), the home's changes,
+    commands and calls beyond it (outside), what of it wasn't simulated (unemulated), and what caused the changes so far
+    (caused: simulation.causes)."""
     from homeassistant.components import conversation
     from homeassistant.core import Context
     from homeassistant.helpers import chat_session

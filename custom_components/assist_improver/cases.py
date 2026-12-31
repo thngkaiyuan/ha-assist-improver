@@ -42,13 +42,13 @@ def asked(turn):
 
 
 def user_of(recording):
-    """Who spoke in a conversation: the first signed-in user its turns name, or None. One Home Assistant answered without
-    calling anything names none."""
+    """Who spoke in a conversation: the first signed-in user its turns name, or None. One Home Assistant answered
+    without calling anything names none."""
     return next((user for t in recording.get("turns") or [] if (user := asked(t)["context"]["user_id"])), None)
 
 
 def hosted(turn):
-    """The calls a turn's AI had its provider run (a web search). Home Assistant marks its own commands' the same way."""
+    """The calls a turn's AI had its provider run (a web search). Home Assistant marks its own commands' so too."""
     return [c for c in turn["calls"] if c.get("external")] if is_ai(turn["answered_by"]) else []
 
 

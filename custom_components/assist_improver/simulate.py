@@ -205,7 +205,7 @@ def setup_for(hypothesis, recording, today, hass):
         raise CaseError("The idea has no changes to test.")
     turn = recording_turns(recording)[0]
     source, config = at_moment(today["home"], turn["source"]), today["provider"]
-    if not config and any(map(household_line, hypothesis["changes"])):  # Accepted, it would have no reader.
+    if not config and any(map(household_line, hypothesis["changes"])):  # It couldn't be accepted.
         raise CaseError("No AI answers this conversation, so nothing reads a household line: leave it out.")
     scripts = source.get("scripts") or {}
     setup = setup_from_changes(hypothesis["changes"], source=source,
