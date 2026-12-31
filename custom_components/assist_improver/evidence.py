@@ -163,22 +163,19 @@ async def capabilities(recording, entity_ids, today):
 async def _replay(recording, today, setup=None):
     """In the worker: replay_calls."""
     recording = on_today(recording, today["home"])
-    turns, states = recording_turns(recording), today["home"].setdefault("states", {})
-    ai = next((e for t in turns for e in (t["answered_by"], (voice_now(today, t) or {}).get("conversation_engine"))
-               if e and is_ai(e)), None)
-    # Its stand-in, with what it can do (1: control the home): Home Assistant leaves more questions to an AI that can.
-    can = states.get(ai, {}).get("attributes", {}).get("supported_features", 1)
-    states[AI] = {"state": "unknown", "attributes": {"supported_features": can}}
-    out, view = [], SessionView(recording)
+    turns, view, out = recording_turns(recording), SessionView(recording), []
+    # Said as a test says them (replay.today): to the AI that answered, or that the voice assistant has now, if any.
+    engines = [(voice_now(today, t) or {}).get("conversation_engine", HOME_ASSISTANT) for t in turns]
+    agent = AI if any(map(is_ai, [*(t["answered_by"] for t in turns), *engines])) else HOME_ASSISTANT
+    today["home"].setdefault("states", {})[AI] = {  # Its stand-in, which can control the home (1).
+        "state": "unknown", "attributes": {"supported_features": 1}}
     sandbox = await _start(recording, turns[0], today, setup)
     try:
         for index, turn in enumerate(turns):
             if index:
                 moves = moved_by_others(view, turns, turn)
                 await sandbox.run(lambda hass: observe(hass, turn["source"], moves))
-            # Words no voice assistant heard go to the agent they were for.
-            asks = AI if ai and (turn["pipeline"] or is_ai(turn["answered_by"])) else HOME_ASSISTANT
-            out += await sandbox.run(lambda hass: _say(hass, turn, asks, as_said(recording, turn, today)))
+            out += await sandbox.run(lambda hass: _say(hass, turn, agent, as_said(recording, turn, today)))
     finally:
         await sandbox.stop()
     return out

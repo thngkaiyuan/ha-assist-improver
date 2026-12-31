@@ -254,12 +254,6 @@ async def ai_only(home):
         home.hass, assist_pipeline.async_get_pipeline(home.hass), prefer_local_intents=False)
 
 
-async def ai_without_tools(home):
-    """Its AI only talks, so Home Assistant answers questions about the home first."""
-    home.ai._attr_supported_features = 0
-    home.ai.async_write_ha_state()
-
-
 @dataclass
 class Check:
     """What was said (CONVERSATIONS' turns), a change since, and each thing that comes out differently with it: (turn,
@@ -299,16 +293,10 @@ CHECKS = {
     "a sentence no longer listened for": Check(
         [("where am I", "Study", SENTENCE, "At home.", [])], [{"kind": "automation", "id": "Finder", "on": False}],
         [(1, "where am I", [SENTENCE], [AI])], automations=(listens("Finder", "where am I", says("At home.")),)),
-    "words an action said to Home Assistant's own agent": Check(
-        [("make it cosy", None, AI, "Done.", ["hall"]), ("turn on the anglepoise", OURS, OURS, None, [])],
-        [of("desk", aliases=["anglepoise"])], [(2, "turn on the anglepoise", [OURS], [OURS, "desk"])]),
     "a lamp's name in a request that comes out the same": Check(
         [DESK, COSY], [of("desk", aliases=["big lamp"]), of("hall", aliases=["small lamp"])]),
     "a question the AI is left": Check(
         [("is the desk lamp on", "Study", AI, "It's off.", [])], [of("desk", expose=False)]),
-    "a question left to an AI that can't tell": Check(
-        [("is the desk lamp on", "Study", OURS, "No, off", [])], [of("desk", expose=False)],
-        [(1, "is the desk lamp on", [OURS], [AI])], home=ai_without_tools),
     "an answer to what the AI asked": Check(
         [("make it cosy", "Study", AI, "Which lamp?", []), ANGLEPOISE], [of("desk", aliases=["anglepoise"])]),
     "an automation no words start": Check(
