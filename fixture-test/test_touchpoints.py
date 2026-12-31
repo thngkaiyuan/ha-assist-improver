@@ -176,18 +176,16 @@ def _ai(hass, answers):
 
 
 @pytest.mark.asyncio
-async def test_a_turn_recorded_without_what_its_ai_was_given_is_reported_until_one_is(recording_hass, monkeypatch,
-                                                                                       effect_guards, caplog):
-    """A replay needs what each turn's AI was given; should Home Assistant stop telling the recorder (no update
-    event, as for a turn it gave the last turn's prompt, nor a chat log that says it), the recording is kept and the
-    break reported, once."""
+async def test_an_answer_to_words_the_recorder_was_never_told_is_reported_until_one_is_kept(
+        recording_hass, monkeypatch, effect_guards, caplog):
+    """A recording needs each turn's words; should Home Assistant stop telling the recorder of them, the recording is
+    kept and the break reported, once."""
     hass = recording_hass
     _, ask = _ai(hass, [f"Answer {n}." for n in range(3)])
     silent = [True]
-    hear, given = recorder.Recorder.on_chat, recorder._as_given
-    monkeypatch.setattr(recorder.Recorder, "on_chat", lambda self, conversation_id, kind, data: None if (
-        silent[0] and kind == "updated") else hear(self, conversation_id, kind, data))
-    monkeypatch.setattr(recorder, "_as_given", lambda chat_log: None if silent[0] else given(chat_log))
+    capture = recorder.Recorder.capture
+    monkeypatch.setattr(recorder.Recorder, "capture", lambda self, conversation, kind, data: None if (
+        silent[0] and (data.get("content") or {}).get("role") == "user") else capture(self, conversation, kind, data))
     entry = fake_entry()
     await async_setup_entry(hass, entry)
     try:
@@ -206,16 +204,17 @@ async def test_a_turn_recorded_without_what_its_ai_was_given_is_reported_until_o
 
 
 @pytest.mark.asyncio
-async def test_a_turn_something_else_answered_after_the_ai_isnt_checked(recording_hass, effect_guards):
-    """A sentence trigger or Home Assistant's own intents answering a later turn of the AI's conversation: the AI was
-    given nothing for it, and nothing is reported."""
+async def test_a_turn_something_else_answered_after_the_ai_keeps_nothing_it_was_given(recording_hass, effect_guards):
+    """A sentence trigger, Home Assistant's own intents, or its error in the AI's name when it couldn't be set up
+    (2026.12) answering a later turn of the AI's conversation: the AI was given nothing for it, and nothing is
+    reported."""
     hass = recording_hass
     agent, ask = _ai(hass, ["First answer.", "Last answer."])
     entry = fake_entry()
     await async_setup_entry(hass, entry)
     try:
         conversation_id = await ask()
-        for answers in ("sentence_trigger", conversation.HOME_ASSISTANT_AGENT):  # As assist_pipeline adds them.
+        for answers in ("sentence_trigger", conversation.HOME_ASSISTANT_AGENT, agent.entity_id):  # As HA adds them.
             words = conversation.ConversationInput(
                 text="Good night", context=Context(user_id="fixture-user"), conversation_id=conversation_id,
                 device_id="fixture-phone", satellite_id=None, language="en", agent_id=agent.entity_id)
@@ -227,7 +226,7 @@ async def test_a_turn_something_else_answered_after_the_ai_isnt_checked(recordin
         assert _issues(hass) == [] and touchpoints.BROKEN not in hass.data
         await ask(conversation_id)
         [session] = entry.runtime_data.recorder.sessions.values()
-        assert ["prepared" in turn for turn in session["turns"]] == [True, False, False, True]
+        assert ["prepared" in turn for turn in session["turns"]] == [True, False, False, False, True]
     finally:
         await async_unload_entry(hass, entry)
 

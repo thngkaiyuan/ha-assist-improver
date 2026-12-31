@@ -90,8 +90,7 @@ class SandboxHome:
             await self.sandbox.call("household", knowledge=knowledge)
             lines = render(knowledge, user_id)
             # Never a test without the lines its AI is meant to read: the sandbox's fault.
-            if lines and self.today["assistant"] and lines not in (
-                    (await self.assist(self.first_turn))["api_prompt"] or ""):
+            if lines and lines not in ((await self.assist(self.first_turn))["api_prompt"] or ""):
                 raise WorkerError("Assist didn't read the household knowledge in the sandbox")
 
     async def assist(self, turn):
@@ -100,7 +99,7 @@ class SandboxHome:
         await self.start()
         template = self.change.get("prompt")
         if template is None:
-            template = self.today["assistant"]["entry"]["subentries"][0]["data"].get("prompt")
+            template = self.today["provider"].get("options", {}).get("prompt")
         return await self.sandbox.call("prompt", context=context_data(llm_context(turn)),
                                        api_id=llm.LLM_API_ASSIST, template=template)
 

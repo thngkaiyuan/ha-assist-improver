@@ -221,14 +221,6 @@ def _given_this_turn(chat_log):
     return bool(users) and chat_log.llm_input_provided_index == users[-1] + 1
 
 
-def _ais_answer(active, content):
-    """An answer from the AI with Assist's tools to the latest words, which it was given. Not a reply something else
-    gave: a sentence trigger, Home Assistant's own intents or its error when the AI couldn't be set up this turn, or a
-    voice satellite's own words as it starts a conversation."""
-    return (active is not None and active.llm_api is not None and _given_this_turn(active)
-            and content.get("agent_id") == active.llm_api.llm_context.agent_id)
-
-
 class Recorder:
     def __init__(self, hass):
         self.hass = hass
@@ -559,9 +551,9 @@ class Recorder:
         if (kind == "content_added" and content.get("role") == "assistant" and content.get("content")
                 and not content.get("tool_calls")):  # A turn's answer.
             if session["turns"]:
-                self._check_prepared(session, active, content)
-            elif "recording_started_mid_session" not in session["limitations"] and _ais_answer(active, content):
-                # The AI answered words the recorder never saw.
+                touchpoints.ok(self.hass, "chat_log_events")
+            elif active and _given_this_turn(active) and "recording_started_mid_session" not in session["limitations"]:
+                # An AI answered words the recorder never saw: Home Assistant changed how its chat log tells them.
                 touchpoints.report(self.hass, "chat_log_events", "an answer came while the recording had no turn")
         if "chat_log" in data:
             session["chat_log"] = plain(data["chat_log"])
@@ -575,16 +567,6 @@ class Recorder:
         self.schedule(key, soon=turn_added)
         if kind == "deleted":
             self._closed(key)
-
-    def _check_prepared(self, session, active, content):
-        """A turn the AI with Assist's tools answered keeps what it was given, which a replay needs. One answered
-        without it means Home Assistant changed how its chat log tells it: reported, never kept silently incomplete.
-        A reply something else gave isn't checked (_ais_answer)."""
-        if "prepared" in session["turns"][-1]:
-            touchpoints.ok(self.hass, "chat_log_events")
-        elif _ais_answer(active, content):
-            touchpoints.report(self.hass, "chat_log_events",
-                               f"turn {len(session['turns'])} was recorded without what its AI was given")
 
     async def _serialized(self, key, turn, now):
         """A turn's home, as snapshot.taken read it on the event loop, serialized in the executor and attached to the

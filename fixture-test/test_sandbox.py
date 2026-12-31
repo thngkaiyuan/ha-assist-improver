@@ -284,7 +284,7 @@ async def test_a_replay_shows_assist_the_live_context_the_recorded_home_did(hass
     context = llm.LLMContext(**{**asked, "context": Context(**asked["context"])})
     live = llm.ToolInput(tool_name="homeassistant__GetLiveContext", tool_args={})
     seen = await (await llm.async_get_api(hass, "assist", context)).async_call_tool(live)
-    today = {**await setup_now(hass), "assistant": recorded_today(recording)["assistant"]}  # This home, as it is.
+    today = {**recorded_today(recording), **await setup_now(hass)}  # This home, as it is.
     replay = SandboxHome(hass, recording, turn, "live-context", today)
     try:
         await replay.assist(turn)

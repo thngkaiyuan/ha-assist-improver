@@ -281,12 +281,18 @@ async def test_an_answer_while_a_recording_has_no_turn_is_reported_unless_it_sta
     from custom_components.assist_improver.recorder import Recorder
     from test_spec_retention_recording import as_in_2026_12
     hass = listening.hass
+
+    def answers(on_chat):  # All it hears of a turn already under way as it starts.
+        return lambda conversation_id, kind, data: on_chat(conversation_id, kind, data) if (
+            data.get("content") or {}).get("role") == "assistant" else None
     late = Recorder(hass)
+    late.on_chat = answers(late.on_chat)
     await late.start()
-    late.on_chat("begun-earlier", "content_added", {"content": {
-        "role": "assistant", "agent_id": "conversation.fixture", "content": "Done."}})
-    assert "chat_log_events" not in hass.data.get(touchpoints.BROKEN, {})
-    await late.stop()
+    try:
+        await say(hass, "begun-earlier", "Is the hall light on?", "Yes.", api="assist")
+    finally:
+        await late.stop()
+    assert late.sessions and "chat_log_events" not in hass.data.get(touchpoints.BROKEN, {})
 
     def wordless(on_chat):  # Its first words, which 2026.12 brings with the created event, dropped.
         def heard(conversation_id, kind, data):
@@ -323,30 +329,5 @@ async def test_a_voice_satellite_starting_a_conversation_isnt_reported_as_an_ans
     await say(hass, session.conversation_id, "Yes, please.", "Done.", api="assist")
     recording = await listening.export(only_key(listening))
     assert [t["user"]["content"] for t in recording["turns"]] == ["Yes, please."]
-    assert "chat_log_events" not in hass.data.get(touchpoints.BROKEN, {})
-    assert effect_guards == []
-
-
-@pytest.mark.asyncio
-async def test_home_assistants_error_for_an_ai_it_couldnt_set_up_isnt_reported_as_a_turn_kept_incomplete(
-        listening, effect_guards):
-    """On Home Assistant 2026.12 (core cfbae777b) a turn whose AI can't be set up gets Home Assistant's "Error: ..."
-    as its answer, the AI given nothing this turn: the recorder keeps the turn and reports nothing, as the check of
-    what the AI was given is only for a turn whose words it was given (recorder._given_this_turn)."""
-    from custom_components.assist_improver import touchpoints
-    hass = listening.hass
-    await say(hass, "kitchen-chat", "Is the kitchen light on?", "No, it's off.", api="assist")
-    context = Context(user_id="alex")
-    said = ConversationInput(text="And the hall?", context=context, conversation_id="kitchen-chat",
-                             device_id="fixture-phone", satellite_id=None, language="en",
-                             agent_id="conversation.fixture")
-    with (async_get_chat_session(hass, "kitchen-chat", context=context) as session,
-          ha_chat_log.async_get_chat_log(hass, session, said) as log):
-        assert log.llm_api is not None  # The last turn's, still on the chat log.
-        log.async_add_assistant_content_without_tools(AssistantContent(
-            agent_id="conversation.fixture", content="Error: Error preparing LLM API"))
-    await hass.async_block_till_done()
-    recording = await listening.export(only_key(listening))
-    assert [t["user"]["content"] for t in recording["turns"]] == ["Is the kitchen light on?", "And the hall?"]
     assert "chat_log_events" not in hass.data.get(touchpoints.BROKEN, {})
     assert effect_guards == []
