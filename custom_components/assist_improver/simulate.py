@@ -133,12 +133,10 @@ def setup_digest(today):
     seen = {(entities.get(e) or {}).get("device_id") for e in exposed}
     devices = {d: x if d in seen else {"area_id": x.get("area_id")} for d, x in home["devices"].items()}
     named = {e: ((states.get(e) or {}).get("attributes") or {}).get("friendly_name") for e in exposed}
-    entry = today["assistant"] and today["assistant"]["entry"]
     return digest({"home": {**{k: v for k, v in home.items() if k not in ("exposure", "entities", "devices")},
                             "entities": entities, "devices": devices, "exposed": named,
                             "all": sorted({*entities, *states})},
-                   "assistant": entry and plain({"domain": entry["domain"],
-                                                 "settings": entry["subentries"][0].get("data")}),
+                   "assistant": {k: today["provider"].get(k) for k in ("domain", "options")},
                    **{k: today[k] for k in ("tools", "timers")},
                    **{k: today.get(k) for k in ("entries", "helpers", "sentences", "services", "voices")}})
 
@@ -150,7 +148,7 @@ def before_plan(recording, today, attempt=1):
     agent, options, notes = agent_of(recording), today["provider"].get("options") or {}, []
     if any(map(hosted, recording_turns(recording))):
         notes.append("hosted_tools_run_at_the_provider; their_receipts_are_outside_receipts")
-    if today["assistant"] and today["assistant"]["entry"]["domain"] not in TESTED_PROVIDERS:
+    if today["provider"].get("domain") not in (None, *TESTED_PROVIDERS):
         notes.append("provider_not_yet_tested_for_replay")
     if any(options.get(k) not in (None, False, "off") for k in ("code_execution", "web_fetch", "web_search")):
         notes.append("hosted_tools_kept_on; provider_execution_is_not_intercepted_by_HA")
@@ -733,20 +731,20 @@ class Trial:
             found = await home.turn(turn, self.agent, self.conversation_id)
         new = found["content"]
         last = new[-1] if new else {}
-        answered_by, reply = who_answered(new, last), last.get("content") or ""
-        ai = is_ai(answered_by)  # Its own error is Home Assistant's answer, and it says some with no words.
+        answered_by = who_answered(new, last)
         # The AI's hosted tools run at its provider, and calls beyond the home are stood in (sandbox.outside): outside
         # receipts (DETAILS P11.7), as is what wasn't simulated (unemulated), the turn's own.
         external = [{"name": c["tool_name"], "args": deepcopy(c["tool_args"]), "provenance": "provider_execution"}
-                    for m in new if m.get("role") == "assistant" for c in m.get("tool_calls") or []
-                    if c.get("external") and ai]
-        if ai and found["reply"].get("response_type") == "error":
-            # The provider or HA failed it: the machinery's, not the run's.
+                    for c in hosted({"calls": [c for m in new for c in m.get("tool_calls") or []],
+                                     "answered_by": answered_by})]
+        if is_ai(answered_by) and found["reply"].get("response_type") == "error":
+            # The provider or HA failed it: the machinery's, not the run's. Its own commands' error is their answer.
             raise HomeAssistantError(((found["reply"].get("speech") or {}).get("plain") or {}).get("speech") or "error")
-        if last.get("role") != "assistant" or last.get("tool_calls") or ai and not reply:
+        if last.get("role") != "assistant" or last.get("tool_calls"):
             raise CaseError("The assistant didn't finish this turn")
-        step = {"turn": number, "input": turn["messages"][0]["content"], "answered_by": answered_by, "reply": reply,
-                "output": new, "changes": [], "external_calls": external, "commands": found["commands"],
+        step = {"turn": number, "input": turn["messages"][0]["content"], "answered_by": answered_by,
+                "reply": last.get("content") or "", "output": new,
+                "changes": [], "external_calls": external, "commands": found["commands"],
                 "actions": [{k: v for k, v in a.items() if k != "context"} for a in found["actions"]],  # New each run.
                 "outside": found["outside"], "not_simulated": found["unemulated"]}
         self.entry["said"].append(number)

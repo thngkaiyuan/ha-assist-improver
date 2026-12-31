@@ -148,8 +148,8 @@ def failed_calls(recording):
 def recording_turns(recording, replay=True):
     """Join final ChatLog to source snapshots without inferring user intent.
 
-    replay=False is for analysis: it also accepts a turn that doesn't keep how it was said, which a replay needs: what
-    its AI was given, or where Home Assistant answered itself, its call log (P8.2.10).
+    replay=False is for analysis: it also accepts a turn that keeps neither what its AI was given nor its call log
+    (P8.2.10), one of which a replay needs.
 
     Each turn's source is the recording's own home snapshot, not a copy (megabytes, and this runs on the event loop),
     its actions the recording's own call log (None where it kept none), and pipeline and heard_by what it keeps of the
@@ -174,19 +174,14 @@ def recording_turns(recording, replay=True):
     for number, (exchange, snapshot) in enumerate(zip(exchanges, snapshots, strict=True), 1):
         if exchange["messages"][0]["content"] != snapshot["user"]["content"]:
             raise CaseError("User text differs between recording views")
-        # An automation's sentence may answer nothing at all; an AI's empty reply isn't one.
-        replies = [m for m in exchange["messages"] if m["role"] == "assistant" and not m.get("tool_calls")
-                   and (m.get("content") or not is_ai(m.get("agent_id")))]
+        replies = [m for m in exchange["messages"] if m["role"] == "assistant" and not m.get("tool_calls")]
         if not replies:
             raise CaseError(f"Turn {number} has no complete final reply")
-        answered_by, prepared = who_answered(exchange["messages"], replies[-1]), snapshot.get("prepared")
-        history = (snapshot.get("preparations") or [{}])[0].get("content") or []
-        if not snapshot.get("source") or bool(prepared) != bool(history) or (
-                replay and not prepared and is_ai(answered_by)):
+        prepared, history = snapshot.get("prepared"), (snapshot.get("preparations") or [{}])[0].get("content") or []
+        if not snapshot.get("source") or bool(prepared) != bool(history):
             raise CaseError(f"Turn {number} lacks prepared context or source state")
         if replay and not prepared and snapshot.get("actions") is None:
-            raise CaseError(f"Home Assistant answered turn {number} itself, and what it did wasn't kept then, so it "
-                            "can't be replayed")
+            raise CaseError(f"What was done at turn {number} wasn't kept then, so it can't be replayed")
         expected = [t["user"]["content"] for t in snapshots[:number]]
         if prepared and ([m["content"] for m in history if m["role"] == "user"] != expected
                          or history[-1]["role"] != "user" or history[0]["role"] != "system"):
@@ -199,7 +194,8 @@ def recording_turns(recording, replay=True):
         result_ids = [r["tool_call_id"] for r in results]
         if len(ids) != len(set(ids)) or len(result_ids) != len(set(result_ids)) or set(ids) != set(result_ids):
             raise CaseError(f"Turn {number} has missing or duplicate tool results")
-        exchange.update(number=number, source=snapshot["source"], answered_by=answered_by,
+        exchange.update(number=number, source=snapshot["source"],
+                        answered_by=who_answered(exchange["messages"], replies[-1]),
                         prepared=deepcopy(prepared), history=deepcopy(history),
                         calls=deepcopy(calls), results=deepcopy(results), actions=snapshot.get("actions"),
                         pipeline=snapshot.get("pipeline"), heard_by=snapshot.get("heard_by"),

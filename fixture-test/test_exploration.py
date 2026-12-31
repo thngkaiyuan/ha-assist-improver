@@ -321,7 +321,7 @@ def test_locally_handled_turns_are_read_for_analysis_but_not_replay():
     turns = recording_turns(record, replay=False)
     assert len(turns) == len(record["turns"]) and all(t["answered_by"] == "conversation.home_assistant" for t in turns)
     assert SessionView(record).read_turn(1)["answered_by"] == "Home Assistant itself, not the AI"
-    with pytest.raises(CaseError, match="Home Assistant answered turn 1 itself, and what it did wasn't kept then"):
+    with pytest.raises(CaseError, match="What was done at turn 1 wasn't kept then"):
         recording_turns(record)
 
 

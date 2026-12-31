@@ -312,8 +312,8 @@ async def today(hass, agent_id, turns=()):
         return {**found, "assistant": None, "provider": {}}
     assistant = assistant_of(hass, agent_id)
     subentry = assistant["entry"]["subentries"][0]
-    provider = {"config_entry_id": assistant["entry"]["entry_id"], "subentry_id": subentry["subentry_id"],
-                "title": subentry.get("title"),
+    provider = {"domain": assistant["entry"]["domain"], "config_entry_id": assistant["entry"]["entry_id"],
+                "subentry_id": subentry["subentry_id"], "title": subentry.get("title"),
                 "options": plain(subentry["data"])}  # Every setting (DETAILS P8.2.3); the credentials are entry.data's.
     return {**found, "assistant": assistant, "provider": provider}
 

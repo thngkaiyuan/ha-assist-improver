@@ -262,8 +262,9 @@ def recorded_today(record, services=None, **home):
              "timers": [ctx["device_id"]] if ctx.get("device_id") and "HassStartTimer" in tools else [],
              "services": services or {},
              "voices": {t["pipeline"]["id"]: voice_of(t["pipeline"]) for t in record["turns"] if t.get("pipeline")}}
-    today["provider"] = config
-    today["assistant"] = {"entry": {"domain": ctx.get("platform") or "anthropic", "entry_id": config["config_entry_id"],
+    domain = ctx.get("platform") or "anthropic"
+    today["provider"] = {"domain": domain, **config}
+    today["assistant"] = {"entry": {"domain": domain, "entry_id": config["config_entry_id"],
                                     "subentries": [{"subentry_id": config["subentry_id"], "subentry_type": "conversation",
                                                     "title": config["title"], "data": config["options"]}]},
                           "agent": {"entity_id": "conversation.fixture"}}

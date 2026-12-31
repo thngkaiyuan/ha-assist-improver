@@ -122,7 +122,8 @@ async def test_a_home_with_no_ai_replays_with_none(without_ai, provider):  # noq
     """A refusal, a question, an automation's sentence and a command: no assistant is loaded, and no model asked."""
     record = await had(without_ai, provider, ([NIGHT], NO_AI))
     await replays(without_ai, record, NO_AI)
-    assert (await simulate.planned(without_ai.hass, record))[1]["assistant"] is None
+    plan, today = await simulate.planned(without_ai.hass, record)
+    assert today["assistant"] is None and plan["notes"] == []
     assert provider.asked == [] and failed_calls(record) == 0
 
 
