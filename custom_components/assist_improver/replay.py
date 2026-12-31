@@ -24,7 +24,6 @@ from .changes import changed
 from .const import DOMAIN
 from .digest import machinery
 from .household import render
-from .recorder import _pipeline, _pipeline_record
 from .reflective import role_marker
 from .sandbox import seed_options, setup_of
 from .serialization import plain
@@ -78,7 +77,7 @@ class SandboxHome:
                     "seed", person=person, options=seed_options(self.today, self.first_turn),
                     scripts=source.get("scripts") or {}, automations=source.get("automations") or [],
                     exposure_changes=self.change.get("exposure"), moving=reports_movement(self.recording),
-                    machinery=sorted(machinery(self.recording, _pipeline_now(self.hass, self.recording))),
+                    machinery=sorted(machinery(self.recording)),
                     cut=sorted(own_models(self.hass)), recorded=recorded(self.recording, self.today["tools"]))
         except Exception as err:
             await self.stop()
@@ -208,22 +207,6 @@ async def _person(hass, user_id, entities):
     except Broken as err:  # On the real instance: reported here.
         report(hass, err.name, err.reason)
         raise
-
-
-def _pipeline_now(hass, recording):
-    """The voice assistant (Assist pipeline) a conversation ran through, as it's set up today (a replay's setup is
-    today's): the one it was recorded running through, else its device's, else Home Assistant's preferred one; None
-    when there's none."""
-    from homeassistant.components.assist_pipeline import PipelineNotFound, async_get_pipeline
-    if "assist_pipeline" not in hass.config.components:
-        return None
-    turns = recording.get("turns") or []
-    device = ((turns[0].get("prepared") or {}).get("context") or {}).get("device_id") if turns else None
-    found = recording.get("pipeline_id") or _pipeline(hass, device)
-    try:
-        return _pipeline_record(hass, found or async_get_pipeline(hass).id)
-    except (KeyError, PipelineNotFound):
-        return None
 
 
 def _sentences(folder):

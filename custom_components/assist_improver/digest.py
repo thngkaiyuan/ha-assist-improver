@@ -65,18 +65,17 @@ def requests(recording):
     return {request_of(t) for t in recording.get("turns", [])} - {None}
 
 
-def machinery(recording, pipeline=None):
+def machinery(recording):
     """The answering voice assistant's own entities in a recording (DETAILS P8.2.9): the conversation agent that
     answered, as its replies and each turn's request name it; the agent, speech-to-text, text-to-speech and wake word
-    entities each turn's voice assistant (pipeline) names, or pipeline's, a replay's (today's, replay._pipeline_now);
-    and the assist_satellite entity of the device each request came through. A voice device's other entities (its
-    speaker) are the home's."""
+    entities each turn's voice assistant (pipeline) names; and the assist_satellite entity of the device each request
+    came through. A voice device's other entities (its speaker) are the home's."""
     found, turns = set(), recording.get("turns", [])
     found.update(c["agent_id"] for c in (recording.get("chat_log") or {}).get("content") or []
                  if isinstance(c, dict) and isinstance(c.get("agent_id"), str))
     entities = (turns[0].get("source") or {}).get("entities") or {} if turns else {}
     for turn in turns:
-        context, ran = (turn.get("prepared") or {}).get("context") or {}, pipeline or turn.get("pipeline") or {}
+        context, ran = (turn.get("prepared") or {}).get("context") or {}, turn.get("pipeline") or {}
         found.update(v for v in (context.get("agent_id"), *(ran.get(k) for k in (
             "conversation_engine", "stt_engine", "tts_engine", "wake_word_entity"))) if isinstance(v, str))
         if device := context.get("device_id"):

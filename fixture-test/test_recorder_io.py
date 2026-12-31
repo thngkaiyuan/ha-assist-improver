@@ -18,7 +18,6 @@ from custom_components.assist_improver.digest import READINGS_SHOWN, build_diges
 from custom_components.assist_improver.exploration import SessionView
 from custom_components.assist_improver.recorder import SAVE_EVERY, Recorder, _frozen
 from homeassistant.core import Context
-from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from conftest import load_registries
@@ -231,47 +230,6 @@ def test_a_views_upfront_size_stays_bounded_with_2000_readings():
     record["turns"][0]["source"]["states"][last] = {"state": "0", "attributes": {"unit_of_measurement": "W"}}
     assert SessionView(record).device_details(last)["readings"]["readings"] == 5
     assert all(after - was < 20_000 for after, was in zip(sizes(view), before, strict=True))
-
-
-@pytest.mark.asyncio
-async def test_a_replay_takes_the_voice_assistant_a_recording_kept_else_its_devices(hass, monkeypatch, effect_guards):
-    """A recording that doesn't say which voice assistant (Assist pipeline) it ran through is replayed through the one
-    its voice device chooses (its Assistant select; "preferred": Home Assistant's preferred one), else the preferred
-    one: a device with one set per wake word can't say."""
-    from types import MappingProxyType, SimpleNamespace
-    import homeassistant.components.assist_pipeline as assist_pipeline
-    from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-    from conftest import assist_home
-    from custom_components.assist_improver.replay import _pipeline_now
-    await assist_home(hass, {})
-    pipelines = [SimpleNamespace(id=i, name=name, to_json=lambda i=i: {"id": i}) for i, name in (
-        ("p-nova", "Nova"), ("p-home", "Home"))]
-    monkeypatch.setattr(assist_pipeline, "async_get_pipelines", lambda hass: pipelines)
-    monkeypatch.setattr(assist_pipeline, "async_get_pipeline", lambda hass, pipeline_id=None: next(
-        (p for p in pipelines if p.id == pipeline_id), pipelines[1]))
-    hass.config.components.add("assist_pipeline")
-    satellites = ConfigEntry(domain="esphome", title="Satellites", data={}, source="user", version=1,
-                             minor_version=1, options={}, unique_id=None, discovery_keys=MappingProxyType({}),
-                             state=ConfigEntryState.LOADED, subentries_data=[])
-    hass.config_entries._entries[satellites.entry_id] = satellites  # As HA's own test helpers add one.
-
-    def device(name, chosen):
-        """A voice device with an Assistant select per wake word, set to these assistants."""
-        made = dr.async_get(hass).async_get_or_create(config_entry_id=satellites.entry_id,
-                                                      identifiers={("esphome", name)}, name=name)
-        for n, assistant in enumerate(chosen):
-            hass.states.async_set(er.async_get(hass).async_get_or_create(
-                "select", "esphome", f"{name}-{n}", device_id=made.id, config_entry=satellites,
-                translation_key="pipeline_n" if n else "pipeline").entity_id, assistant)
-        return made.id
-
-    def through(device_id, **kept):
-        turn = {"prepared": {"context": {"device_id": device_id}}}
-        return _pipeline_now(hass, {"turns": [turn], **kept})["id"]
-    kitchen = device("kitchen", ["Nova"])
-    assert through(kitchen) == "p-nova" and through(kitchen, pipeline_id="p-home") == "p-home"
-    assert through(device("hall", ["preferred"])) == "p-home"
-    assert through(device("bedroom", ["Nova", "Nova 2"])) == "p-home" and through(None) == "p-home"
 
 
 @pytest.mark.asyncio

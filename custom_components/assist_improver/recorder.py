@@ -22,7 +22,6 @@ import probatio
 from homeassistant.const import (EVENT_CALL_SERVICE, EVENT_HOMEASSISTANT_STOP, EVENT_STATE_CHANGED,
                                  __version__ as CORE_VERSION)
 from homeassistant.core import callback
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.intent import IntentError
 from homeassistant.helpers.start import async_at_started
@@ -45,7 +44,6 @@ from .trace import journal, span, timed
 # Its error logs name only the exception's type: a message can carry what the household said or has.
 _LOGGER = logging.getLogger(__name__)
 SAVE_EVERY = 15  # Seconds an active recording's changes may wait to be saved, unless a turn was added or it closed.
-PIPELINE_SELECT = ("pipeline", "pipeline_n")  # A voice device's Assistant selects, by Home Assistant's translation key.
 # What each chat log event carries that the recorder reads, as Home Assistant's subscription gives it.
 CARRIES = {"created": "chat_log", "updated": "chat_log", "content_added": "content"}
 SCENE_RELOADED = "scene_reloaded"  # homeassistant.components.scene's EVENT_SCENE_RELOADED: its scenes were reloaded.
@@ -161,28 +159,6 @@ def _copied(recording):
     found = unpack(deepcopy(recording))
     targets.describe(*((turn.get("source") or {}) for turn in found.get("turns") or []))
     return found
-
-
-def _pipeline(hass, device_id):
-    """The voice assistant (Assist pipeline) a voice device's requests run through, as it chooses it: its Assistant
-    select, read as the device reads it ("preferred": Home Assistant's preferred assistant), for a replay of a
-    recording that doesn't say (replay._pipeline_now). None for no device, or one with several assistants set."""
-    if not device_id or "assist_pipeline" not in hass.config.components:  # Loaded: importing it reads no files.
-        return None
-    from homeassistant.components.assist_pipeline import (OPTION_PREFERRED, PipelineNotFound, async_get_pipeline,
-                                                          async_get_pipelines)
-    chosen = {state.state for entry in er.async_entries_for_device(er.async_get(hass), device_id)
-              if entry.domain == "select" and entry.translation_key in PIPELINE_SELECT
-              and (state := hass.states.get(entry.entity_id)) is not None}
-    if len(chosen) != 1:
-        return None
-    name = chosen.pop()
-    try:
-        if name == OPTION_PREFERRED:
-            return async_get_pipeline(hass).id
-        return next((p.id for p in async_get_pipelines(hass) if p.name == name), None)
-    except (KeyError, PipelineNotFound):  # assist_pipeline not set up after all, or no preferred one: not known.
-        return None
 
 
 def _heard(hass, conversation_id):

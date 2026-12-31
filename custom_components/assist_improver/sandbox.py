@@ -182,7 +182,7 @@ class Sandbox:
         # under an id of its own, as at home (run_turn).
         self.conversations = {}
         self.moving = set()  # Devices the recording shows reporting their movement (simulation.reports_movement).
-        self.machinery = set()  # The voice assistant's own entities, as today's pipeline has them (digest.machinery).
+        self.machinery = set()  # The voice assistant's own entities (digest.machinery).
         self.cut = set()  # The improver's own AI Tasks (settings.own_models).
         self.recorded = {}  # What the recording answered and failed (replay.recorded): answers to the same calls.
         self.failures = {}  # (entity_id, turn's at) -> the error its command failed with then (recorded's failed).
