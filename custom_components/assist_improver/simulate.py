@@ -759,10 +759,10 @@ class Trial:
         if self.after:
             return True
         # The conversation goes as it went (DETAILS P6.6.1): the devices the recorded Assist changed get the same
-        # effects from the turn's request, however the model phrased its calls: their states (at least those soon after
-        # the reply: the rest may come after the replay's turn), the settings the recorded Assist set on them
-        # (simulation.same_settings), as the request left them, and each device that failed at home failing again
-        # (failed_on). It may vary elsewhere (a question, another device): kept as notes.
+        # effects from the turn's request, however the model phrased its calls: their states and the settings it set on
+        # them (simulation.same_settings), at least those by soon after the reply (the rest may come after the replay's
+        # turn), and each device that failed at home by then failing again (failed_on). It may vary elsewhere (a
+        # question, another device): kept as notes.
         log, request, by = self.session.log, {request_of(turn)}, soon(turn)
         at_home = causes((c for c, _ in log), request)
         expected = assist_transitions(log, at_home)
@@ -777,14 +777,15 @@ class Trial:
             per_entity(setting_off(m)) for m in (assist_transitions(did, caused), expected, least))
         differ = {e for e in {*actual_by, *expected_by} if not same_effects(
             actual_by.get(e, []), expected_by.get(e, []), len(least_by.get(e, [])))}
-        asked, source = assist_settings(self.session, turn), turn["source"]
+        later = (x["at"] for x in turn["actions"] or (c for c, _ in log if its_own(c, at_home)) if x.get("at", "") > by)
+        asked, source = [assist_settings(self.session, turn, at) for at in (by, *later)], turn["source"]
         failed = failed_on({**turn, "actions": [a for a in turn["actions"] or [] if a.get("at", "") <= by]},
                            self.recording.get("state_changes", []))
         again = failed_on({**turn, "actions": found["actions"]}, found["changes"])
         step.update(recorded_transitions=expected,
                     matched=not differ & self.mine
-                    and all(same_settings(e.split(".", 1)[0], settings, attributes.get(e) or {},
-                                          targets.shown(source, e)) for e, settings in asked.items())
+                    and all(any(same_settings(e.split(".", 1)[0], settings.get(e) or {}, attributes.get(e) or {},
+                                              targets.shown(source, e)) for settings in asked) for e in {*asked[-1]})
                     and failed.keys() <= again.keys(),
                     differences_elsewhere={e: {"replay": [list(c) for c in actual_by.get(e, [])],
                                                "recorded": [list(c) for c in expected_by.get(e, [])]}

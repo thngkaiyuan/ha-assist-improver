@@ -307,16 +307,16 @@ def failed_on(turn, changes):
             for e in happened.named(a["action"], a.get("data") or {}, turn["source"]) - spared}
 
 
-def assist_settings(view, turn):
-    """What the recorded Assist set on devices' settings in one turn, as a replay's are compared with it (DETAILS
-    P6.6.1): {entity: {setting: value}}, each setting named as its device shows it (targets.target: a cover's position
-    as current_position), as the turn's call log asked it (each call that didn't fail, on the entities it names but a
-    device's own follow-ons, its fields that name a setting: targets.known), else, in a recording from before one was
-    kept, each setting its own changes moved, as they left it. What a device reports beyond what it was
-    asked (the track a playlist it was asked to play is on) isn't Assist's doing."""
+def assist_settings(view, turn, by="~"):
+    """What the recorded Assist set on devices' settings in one turn, up to a moment (by: ISO), as a replay's are
+    compared with it (DETAILS P6.6.1): {entity: {setting: value}}, each setting named as its device shows it
+    (targets.target: a cover's position as current_position), as the turn's call log asked it (each call that didn't
+    fail, on the entities it names but a device's own follow-ons, its fields that name a setting: targets.known), else,
+    in a recording from before one was kept, each setting its own changes moved, as they left it. What a device reports
+    beyond what it was asked (the track a playlist it was asked to play is on) isn't Assist's doing."""
     follow, out = follow_ons(turn), {}
     if turn["actions"] is not None:
-        for action in turn["actions"]:
+        for action in (a for a in turn["actions"] if a.get("at", "") <= by):
             data = action.get("data") or {}
             for entity in set() if action.get("error") else happened.named(action["action"], data, turn["source"]):
                 domain = entity.split(".", 1)[0]
@@ -324,7 +324,7 @@ def assist_settings(view, turn):
                     out.setdefault(entity, {}).update({attribute_of(domain, k): v for k, v in data.items()
                                                        if targets.known(domain, k)})
     else:
-        log = [(change, made) for change, made in view.log if change["at"] <= soon(turn)]
+        log = [(change, made) for change, made in view.log if change["at"] <= by]
         for change in assist_changes(log, causes((c for c, _ in log), {request_of(turn)})):
             settable = targets.settable(change["entity_id"].split(".", 1)[0])
             out.setdefault(change["entity_id"], {}).update({k: new for k, (_, new) in (
