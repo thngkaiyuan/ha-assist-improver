@@ -1280,6 +1280,29 @@ def test_the_editor_is_never_told_a_turn_count_that_didnt_change():
     assert result() == "done before you had to ask again: Open both garage doors"
 
 
+def test_a_change_to_a_device_or_a_room_is_named_as_home_assistant_names_it_and_by_its_id_when_its_gone(home):
+    """The editor and the review read the device moved and the room it moves to by their names in Home Assistant's
+    registries now (a name the household gave the device first), never an ID it knows better."""
+    from custom_components.assist_improver import editor, panel
+    hass = home.hass
+    moved = {"kind": "registry", "device_id": home.device, "area_id": home.study}
+    text = lambda change: panel._change_text(change, "Assist", hass)  # noqa: E731
+    assert text(moved) == "Move “Front light” to “Study”"
+    dr.async_get(hass).async_update_device(home.device, name_by_user="Hall lamp")
+    assert text({**moved, "name_by_user": "Den lamp"}) == "Rename “Hall lamp” “Den lamp”; Move “Hall lamp” to “Study”"
+    assert text({**moved, "area_id": None}) == "Move “Hall lamp” to no area"
+    entity = {"kind": "registry", "entity_id": "light.front", "area_id": home.study}
+    assert text(entity) == "Move light.front to “Study”"  # The editor names it (entity_names).
+    assert text({"kind": "registry", "area_id": home.study, "aliases": ["den"]}) == "Give “Study” the alias “den”"
+    assert text({**moved, "device_id": "gone", "area_id": "gone_too"}) == "Move gone to gone_too"
+    assert panel._change_text(moved, "Assist") == f"Move {home.device} to {home.study}"  # Without Home Assistant.
+    item = {**proposal(home, changes=[moved]), "cause": "C", "status": "declined", "created": "1", "decisions": [],
+            "application": None, "history": []}
+    told = editor.payload(item, editor.entity_names(hass, item), hass=hass)["changes"]
+    listed = [c["name"] for c in panel.review(item, ([], [], []), hass=hass)["changes"]]
+    assert told == listed == ["Move “Hall lamp” to “Study”"]
+
+
 @pytest.mark.asyncio
 async def test_written_copy_names_the_improvement_and_safety_is_stated_by_code(home, monkeypatch):
     from custom_components.assist_improver import editor, panel

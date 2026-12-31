@@ -24,7 +24,8 @@ from homeassistant.util.hass_dict import HassKey
 
 from . import ai_setup, conversations
 from .cases import CaseError
-from .changeset import BUSY, NoPanel, plan_steps
+from .changes import kind_of
+from .changeset import BUSY, NoPanel, _registry_name, plan_steps
 from .const import DOMAIN, VERSION
 from .devview import COMMANDS as DEVELOPER_COMMANDS
 from .household import API_ID, API_NAME, KEY, SHOWN, as_text, normalized, pipelines, plain, user_names
@@ -380,9 +381,15 @@ def outcome_text(item):
     return outcome.get("error") or status
 
 
+def _entry_name(hass, kind, item_id):
+    """A device or room (area) as the household names it in Home Assistant's registries now, else its ID."""
+    name = _registry_name(hass, kind, item_id) if hass else item_id
+    return item_id if name == item_id else f"“{name}”"
+
+
 def _change_text(change, assistant, hass=None):
     """A change as proposed, in a line: what the review lists once nothing of it is planned or applied. hass: Home
-    Assistant now, for an automation's name."""
+    Assistant now, for an automation's, a device's and a room's name."""
     kind = change.get("kind")
     if is_edit(change):  # One assistant's own instructions: lines added, replaced or removed there.
         name = change.get("assistant") or assistant
@@ -410,7 +417,8 @@ def _change_text(change, assistant, hass=None):
         config = change.get("config") or {}
         return f"{kind.capitalize()} “{config.get('alias') or config.get('name') or change.get('id')}”"
     if kind == "registry":
-        target = change.get("entity_id") or change.get("device_id") or change.get("area_id")
+        target = change.get("entity_id") or _entry_name(hass, kind_of(change), change.get("device_id")
+                                                        or change.get("area_id"))
         said = [f"{'Expose' if change['expose'] else 'Hide'} {target} {'to' if change['expose'] else 'from'} Assist"
                 ] if "expose" in change else []
         said += [f"Rename {target} “{change[k]}”" for k in ("name", "name_by_user") if change.get(k)]
@@ -418,7 +426,8 @@ def _change_text(change, assistant, hass=None):
             said.append(f"Give {target} the alias{'es' if len(change['aliases']) > 1 else ''} "
                         + ", ".join(f"“{a}”" for a in change["aliases"]))
         if (change.get("entity_id") or change.get("device_id")) and "area_id" in change:
-            said.append(f"Move {target} to {change['area_id'] or 'no area'}")
+            to = _entry_name(hass, "area", change["area_id"]) if change["area_id"] else "no area"
+            said.append(f"Move {target} to {to}")
         if "hidden_by" in change:
             said.append(f"{'Hide' if change['hidden_by'] else 'Unhide'} {target}")
         if "disabled_by" in change:
