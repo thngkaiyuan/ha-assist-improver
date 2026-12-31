@@ -103,11 +103,11 @@ async def test_scripts_and_automations_run_in_the_sandbox(hass, effect_guards):
 
 
 async def logged(hass, action, data=None):
-    """A call made under a request of its own, with the call log a sandbox keeps of a turn (sandbox._call_log)."""
+    """A call made under a request of its own: its call log, as a sandbox keeps a turn's (sandbox.run_turn)."""
     context = Context()
-    with sandbox_module._call_log(hass, {}, context.id) as actions:
-        await hass.services.async_call(*action.split("."), data or {}, blocking=True, context=context)
-        await hass.async_block_till_done()
+    hass.data[SANDBOX_KEY].actions.watch(None, context.id, actions := [])
+    await hass.services.async_call(*action.split("."), data or {}, blocking=True, context=context)
+    await hass.async_block_till_done()
     return actions
 
 

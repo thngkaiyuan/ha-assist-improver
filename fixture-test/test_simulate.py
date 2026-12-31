@@ -1700,18 +1700,20 @@ def test_one_call_log_reads_the_same_recorded_and_replayed(satellite):
         "met" if satellite == "idle" else "unmet")
 
 
+@pytest.mark.parametrize("slow", [False, True])
 @pytest.mark.asyncio
 async def test_a_device_whose_command_failed_at_home_refuses_it_the_same_way_in_both_replays(hass, monkeypatch,
-                                                                                           effect_guards):
+                                                                                           effect_guards, slow):
     """Turn 1 switched the relay off and the relay refused it at home: in the replay without the change and in the one
     with it, the relay refuses turn 1's command with the recorded error, as at home (DETAILS P11.4), and takes later
-    turns' as it did then; the replay without the change goes as the conversation went."""
+    turns' as it did then; the replay without the change goes as the conversation went. So too where the model's
+    answer is still coming as the command runs (slow), as a real one's is."""
     record = recording()
     record["turns"][0]["actions"] = [{"action": "switch.turn_off", "data": {"entity_id": TARGET},
                                       "error": "The relay didn't answer"}]
     record["state_changes"] = record["state_changes"][1:]  # The relay stayed on; someone switched it off by turn 2.
     _, client, runtime = await setup(hass, monkeypatch, record)
-    client.blocks = before(record) + pressed(1, 2, 3, 4)
+    client.blocks, client.slow = before(record) + pressed(1, 2, 3, 4), slow
     test = await run(hass, runtime)
     assert not client.blocks and effect_guards == []
     assert test["before"]["status"] == "reproduced" and test["after"]["status"] == "done"

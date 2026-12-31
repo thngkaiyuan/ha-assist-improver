@@ -38,7 +38,7 @@ from . import clock, standin
 from .cases import CaseError
 from .const import DOMAIN
 from .digest import kept
-from .recorder import Actions, acted, change_record
+from .recorder import Actions, change_record
 from .serialization import plain
 from .simulation import causes
 from .touchpoints import relied_on, resolve
@@ -151,27 +151,6 @@ def _tool_windows(hass, conversation_id, cap):
         close()
 
 
-@contextmanager
-def _call_log(hass, held, request_id):
-    """In a sandbox's loop, while a turn runs: its call log, as a recording keeps one (recorder.Actions, DETAILS
-    P8.2.10): every action call under the turn's request (request_id: its context's), a script's own included, the
-    one a failing tool call of its conversation (held's) ended in marked with its error (recorder.acted). Each {at,
-    action, data, context, under?, error?}."""
-    subscribe, events = resolve("chat_log_subscribe"), resolve("chat_log_events")
-    actions, since = [], [None]
-    hass.data[SANDBOX_KEY].actions.watch(None, request_id, actions)
-
-    def heard(chat, kind, data):
-        if chat == held.get("conversation") and kind == events.CONTENT_ADDED:
-            since[0] = acted(actions, plain(data.get("content") or {}), since[0])
-    with relied_on("chat_log_subscribe"):
-        unsubscribe = subscribe(hass, heard)
-    try:
-        yield actions
-    finally:
-        unsubscribe()
-
-
 STATS = {"started": 0, "start_seconds": 0.0, "slowest_start": 0.0, "assistants": 0, "assistant_seconds": 0.0,
          "slowest_assistant": 0.0}  # Diagnostics: where time goes.
 
@@ -191,7 +170,7 @@ class Sandbox:
         self.hass = self.loop = self.thread = None
         self.commands, self.unsimulated = [], []
         self.changes = []  # Each state change, as a conversation's log keeps one (recorder.change_record).
-        self.actions = Actions()  # The action calls under each request watched (_call_log, evidence.run_scripts).
+        self.actions = Actions()  # The action calls under each request watched (run_turn, evidence.run_scripts).
         self.requests = set()  # The requests of the turns run here, by their context's ID (run_turn).
         self.outside = []  # Each call beyond the home, as answered (outside): an outside receipt (DETAILS P11.7).
         # Each conversation's id here, by the id it has outside: Home Assistant starts a conversation it doesn't know
@@ -767,7 +746,7 @@ def _outside(hass, services):
 
 def _stand_in(hass, actions):
     """Each action ({(domain, service): whether it answers}) stood in by one that logs it as a call beyond the home
-    (_answer); what it carried is in the turn's call log (_call_log), as for any call."""
+    (_answer); what it carried is in the turn's call log (run_turn), as for any call."""
     for (domain, service), answers in actions.items():
         hass.services.async_register(domain, service, functools.partial(_answer, hass), supports_response=answers)
 
@@ -856,32 +835,32 @@ async def run_turn(hass, text, conversation_id, context, language, agent_id, dev
     from homeassistant.components import conversation
     from homeassistant.core import Context
     from homeassistant.helpers import chat_session
-    sandbox, usage, held = hass.data[SANDBOX_KEY], [], {}
+    sandbox, usage = hass.data[SANDBOX_KEY], []
     marks = {k: len(getattr(sandbox, k)) for k in MARKED}
     sandbox.requests.add(context["id"])
-    with _call_log(hass, held, context["id"]) as actions:  # Until what the turn set off has run (snapshot).
-        with chat_session.async_get_chat_session(  # Its owner: whoever says the turn (async_converse).
-                hass, sandbox.conversations.get(conversation_id, conversation_id), context=None) as session, \
-                conversation.async_get_chat_log(hass, session) as chat_log, \
-                _tool_windows(hass, session.conversation_id, _epoch(until)):
-            sandbox.conversations[conversation_id] = held["conversation"] = session.conversation_id
-            start = len(chat_log.content)
-            resolve("chat_log_trace")  # What a provider reports of a turn reaches only the chat log's trace.
-            traced = chat_log.async_trace
+    sandbox.actions.watch(None, context["id"], actions := [])  # As a recording keeps them (DETAILS P8.2.10).
+    with chat_session.async_get_chat_session(  # Its owner: whoever says the turn (async_converse).
+            hass, sandbox.conversations.get(conversation_id, conversation_id), context=None) as session, \
+            conversation.async_get_chat_log(hass, session) as chat_log, \
+            _tool_windows(hass, session.conversation_id, _epoch(until)):
+        sandbox.conversations[conversation_id] = session.conversation_id
+        start = len(chat_log.content)
+        resolve("chat_log_trace")  # What a provider reports of a turn reaches only the chat log's trace.
+        traced = chat_log.async_trace
 
-            def trace(agent_details):  # As the assistant reports it, provider-neutral (absent: unknown, never zero).
-                if isinstance(agent_details.get("stats"), dict):
-                    usage.append(plain(agent_details["stats"]))
-                traced(agent_details)
-            with relied_on("chat_log_trace"):
-                chat_log.async_trace = trace
-            result = await conversation.async_converse(
-                hass, text, session.conversation_id, Context(**context), language=language, agent_id=agent_id,
-                device_id=device_id)
-            added = chat_log.content[start:]
-            if added and added[0].role == "user":
-                added = added[1:]
-        found = await snapshot(hass, watch, until)
+        def trace(agent_details):  # As the assistant reports it, provider-neutral (absent: unknown, never zero).
+            if isinstance(agent_details.get("stats"), dict):
+                usage.append(plain(agent_details["stats"]))
+            traced(agent_details)
+        with relied_on("chat_log_trace"):
+            chat_log.async_trace = trace
+        result = await conversation.async_converse(
+            hass, text, session.conversation_id, Context(**context), language=language, agent_id=agent_id,
+            device_id=device_id)
+        added = chat_log.content[start:]
+        if added and added[0].role == "user":
+            added = added[1:]
+    found = await snapshot(hass, watch, until)
     return {"content": plain([c.as_dict() for c in added]), "reply": plain(result.response.as_dict()),
             "usage": usage, "attributes": plain(found["attributes"]),
             **{k: plain(found[k][marks[k]:]) for k in marks if k != "unsimulated"},

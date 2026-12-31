@@ -293,6 +293,7 @@ class ScriptedProvider:
         self.asked, self.requests, self.blocks, self.models = [], [], [], ["fixture-no-model"]
         self.reply, self.loop = None, None  # The loop: the test's own (recordings.bind_agent).
         self.chat = None  # OpenRouter's reply hook, as reply is the Messages API's: a body to its OpenAI message.
+        self.slow = False  # Whether a message comes piece by piece, whatever is ready to run between them running.
 
     async def answer(self, request):
         import asyncio
@@ -313,8 +314,15 @@ class ScriptedProvider:
             self.requests.append(body)
             blocks = self.blocks.pop(0) if self.reply is None else await asyncio.wrap_future(
                 asyncio.run_coroutine_threadsafe(self.reply(body), self.loop))
-            stream = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events_of(blocks))
-            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=stream.encode())
+            pieces = [f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events_of(blocks)]
+
+            async def piece_by_piece():
+                for piece in pieces:
+                    yield piece
+                    for _ in range(100):
+                        await asyncio.sleep(0)
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  content=piece_by_piece() if self.slow else b"".join(pieces))
         if request.url.path == "/api/v1/chat/completions":  # OpenRouter's: each of blocks an OpenAI message.
             body = json.loads(request.content)
             self.requests.append(body)

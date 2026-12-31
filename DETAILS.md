@@ -974,10 +974,11 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   - **P8.2.2** what Assist was given: its prepared prompt as rendered, its tool definitions, and whether it read the
     household knowledge. (INSTALL.md; fixture-test/SPEC.md)
   - **P8.2.3** which assistant answered, unambiguously, with all its settings (its conversation subentry's data,
-    whole), and the voice assistant it answered in. (TEXT-REVIEW.md 2026-10-25; MILESTONE-1.md; fixture-test/SPEC.md;
-    Kai, 2026-11-05)
-  - **P8.2.4** who asked and from where, when Home Assistant provides it: the user, the request's context and parent
-    ids, and the requesting device with its name. (INSTALL.md; MILESTONE-1.md)
+    whole), and the voice assistant each turn ran through. (TEXT-REVIEW.md 2026-10-25; MILESTONE-1.md;
+    fixture-test/SPEC.md; Kai, 2026-11-05)
+  - **P8.2.4** who asked and from where, whoever answered, when Home Assistant provides it: the user, the request's
+    context and parent ids, and the requesting device with its name, satellite and language (no device from the app or
+    a browser, which isn't the same as not known). (INSTALL.md; MILESTONE-1.md)
   - **P8.2.5** the moment, as Home Assistant has it, whole, taken before the first request and kept once per
     recording: every state, the entity, device, area, floor and label registries with every field, Home Assistant's
     configuration, exposure, the definitions of scripts, automations and scenes, to-do items and the household
@@ -994,11 +995,17 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     and listed after everything else, one line per entity. No state changes are recorded outside an open
     conversation. (INSTALL.md; fixture-test/SPEC.md; Kai, 2026-11-05: "give them a way to sift through the readings")
   - **P8.2.10** the action calls under the request: each call Home Assistant announces in the request's context chain
-    (an automation it set off included), inside the call it was made in, with a tool's error and its type on the call
-    that failed (inside a script, the last call before the error). An error Home Assistant raised before announcing
-    any call (an unknown action, data its schema refused) goes on none. Not attributed to its call: a refusal inside a
-    parallel or continue_on_error step. A call a device makes in the task handling a call (a light group's calls to its
-    lights) is kept as the request's own, not inside that call. (Kai, 2026-11-05)
+    (an automation it set off included), inside the call it was made in, with the error it ended in itself, its words
+    and type, whatever Assist was told of it: a script's failing step, one lamp of several, one that gives up after
+    Home Assistant said it was done. What a script ends in between its steps (a template) is the script's call's. An
+    error raised before announcing any call (an unknown action, data its schema refused, a name that matches nothing)
+    goes on none. Where no AI was given the request, it's the context the turn's first call was made under, before its
+    answer: a sentence's automations each have their own. A turn that called nothing has none. Not kept: the error of
+    a call made in the task its turn is answered in (a built-in command's that sets a temperature), which may end in
+    one for reasons of its own (the provider dropped, speech failed), and of one Home Assistant's own call_action tool
+    makes, which only tells the AI; and one of a sentence's automations that first calls anything after another's
+    answer. A call a device makes in the task handling a call (a light group's calls to its lights) is kept beside
+    that call, not inside it. (Kai, 2026-11-05)
 - **P8.3** Gaps are explicit.
   - **P8.3.1** A recording that started mid-conversation says so. (fixture-test/SPEC.md)
   - **P8.3.2** A reply that relied on the provider's own history, which Home Assistant doesn't record, is marked for

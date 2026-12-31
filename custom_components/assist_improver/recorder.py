@@ -16,6 +16,7 @@ from functools import partial
 from hashlib import sha256
 import logging
 from uuid import uuid4
+from weakref import WeakSet, ref
 
 import probatio
 from homeassistant.const import (EVENT_CALL_SERVICE, EVENT_HOMEASSISTANT_STOP, EVENT_STATE_CHANGED,
@@ -23,6 +24,7 @@ from homeassistant.const import (EVENT_CALL_SERVICE, EVENT_HOMEASSISTANT_STOP, E
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.debounce import Debouncer
+from homeassistant.helpers.intent import IntentError
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util.dt import utcnow
@@ -48,8 +50,13 @@ PIPELINE_SELECT = ("pipeline", "pipeline_n")  # A voice device's Assistant selec
 CARRIES = {"created": "chat_log", "updated": "chat_log", "content_added": "content"}
 SCENE_RELOADED = "scene_reloaded"  # homeassistant.components.scene's EVENT_SCENE_RELOADED: its scenes were reloaded.
 # The action call whose handler is running, where Actions heard it: (the actions it went in, its index, its context's
-# ID, the task it was called in, the call it's under).
+# ID, the task it was called in, the call it's under, last: [the index of the last call made in that task]).
 _CALLING: ContextVar[tuple | None] = ContextVar(f"{DOMAIN}_calling", default=None)
+# The turn being answered, in its own tasks: [recording ID, its actions], emptied once its request is known or it's
+# answered, for whatever it set off to run later (Actions.asked).
+_ASKED: ContextVar[list | None] = ContextVar(f"{DOMAIN}_asked", default=None)
+# The context ID of the conversation.process action running, which says its turn.
+_SAID: ContextVar[str | None] = ContextVar(f"{DOMAIN}_said", default=None)
 
 
 class Actions:
@@ -59,13 +66,31 @@ class Actions:
     context (a template light's own action under the light's call). A handler that starts a task (a script, a template
     light's action) passes it what its own task holds (_CALLING): a call in that new task is inside the call before
     it. A call a handler makes in its own task can't be told from its caller's next call: it's kept as coming after
-    the call, not inside it (a light group's calls to its lights)."""
+    the call, not inside it (a light group's calls to its lights). Each keeps the error it ended in itself, its words
+    and type (error, error_type), by how the task it was made in ends (_mark).
+
+    A request is what its AI was given it as (watch). Until that's known, and where Home Assistant answers itself, it's
+    the context a call is made under in the turn's own tasks (asked), before its answer and inside none of its calls:
+    one with no parent (the request's own for a built-in command; a sentence-triggered automation's run, each
+    automation's its own), or the conversation.process action's that said it."""
 
     def __init__(self):
         self.chains = {}  # Context ID -> (recording ID, the actions of the turn whose request's chain it's in).
+        self.turns = WeakSet()  # The tasks turns are answered in: how one ends says nothing of the calls made in it.
 
     def watch(self, key, request_id, actions):
         self.chains[request_id] = (key, actions)
+
+    def asked(self, key, actions):
+        """A turn starts, in the task this is called in."""
+        self.turns.add(asyncio.current_task())
+        _ASKED.set([key, actions])
+
+    def settled(self, key):
+        """That turn's request is known, or it's answered: no other call is its request. Only its own: another
+        conversation's words may come in its tasks (an announcement its automation makes)."""
+        if (asked := _ASKED.get()) and asked[0] == key:
+            asked.clear()
 
     def drop(self, key):
         self.chains = {c: chain for c, chain in self.chains.items() if chain[0] != key}
@@ -73,45 +98,45 @@ class Actions:
     @callback
     def heard(self, event):
         """Keep a call in a watched request's chain; the recording ID it went in, or None."""
-        context = event.context
+        context, asked, calling = event.context, _ASKED.get(), _CALLING.get()
+        if asked and not (calling and calling[0] is asked[1]) and (not context.parent_id or context.id == _SAID.get()):
+            self.watch(asked[0], context.id, asked[1])
+        if (event.data.get("domain"), event.data.get("service")) == ("conversation", "process"):
+            _SAID.set(context.id)
         if (chain := self.chains.get(context.id) or self.chains.get(context.parent_id or "")) is None:
             return None
         key, actions = self.chains.setdefault(context.id, chain)
-        task, calling, under = asyncio.current_task(), _CALLING.get(), None
+        task, under, last = asyncio.current_task(), None, None
         if calling is not None and calling[0] is actions and calling[2] == context.id:
-            under = calling[1] if calling[3] is not task else calling[4]
+            under, last = (calling[1], None) if calling[3]() is not task else calling[4:]
+        if last is None:
+            last = []
+            if task not in self.turns:  # One made for this call, or for the tool that makes it.
+                task.add_done_callback(partial(_mark, actions, last))
+        last[:] = [len(actions)]
         actions.append({"at": plain(event.time_fired), "action": f"{event.data.get('domain')}.{event.data.get('service')}",
                         "data": plain(event.data.get("service_data") or {}), "context": plain(context),
                         **({"under": under} if under is not None else {})})
-        _CALLING.set((actions, len(actions) - 1, context.id, task, under))
+        _CALLING.set((actions, len(actions) - 1, context.id, ref(task), under, last))
         return key
 
 
-def _tool_error(content):
-    """The error an Assist tool call ended in, as Home Assistant's chat log keeps its result ({data, error}): its words
-    and the type of what was raised (None where the result doesn't name one); None for none. Its words may echo the
-    model's (a lone surrogate): what no store writes in them is taken as its text."""
-    result = content.get("result") if content.get("role") == "tool_result" else None
-    if not isinstance(result, dict) or not result.get("error"):
-        return None
-    data = writable(result.get("data") or {})
-    raised = data.get("error") if isinstance(data.get("error"), str) else None
-    return data.get("error_text") or raised or "error", raised
-
-
-def acted(actions, content, since):
-    """A turn's call log as Assist calls tools and one ends in an error: the action that failed is the last called
-    since its tools were called (inside a script, the script's own failing step; DETAILS P8.2.10), kept with the
-    error's words and type (error_type); none did when Home Assistant raised it before announcing any call
-    (happened.uncalled: data its schema refused, an unknown action). since: the log's length when they were (None:
-    none called yet); its new value."""
-    if content.get("role") == "assistant" and content.get("tool_calls"):
-        return len(actions)
-    if (error := _tool_error(content)) and since is not None and len(actions) > since:
-        if not uncalled(error[1]):  # A new entry: a save may be copying the old one.
-            actions[-1] = {**actions[-1], "error": error[0], **({"error_type": error[1]} if error[1] else {})}
-        return len(actions)
-    return since
+def _mark(actions, last, task):
+    """A task calls were made in is done: an error it ended in is its last call's, with its words and type (DETAILS
+    P8.2.10), but not where a call inside that one has its own already (a script's failing step), nor where Home
+    Assistant raised it with no call announced (happened.uncalled)."""
+    # Not task.exception(): that counts as having dealt with the error, and Home Assistant logs those no one has.
+    err = task._exception  # None too if cancelled.
+    while isinstance(err, IntentError):  # An intent's own words, for the error its call ended in or for no call's.
+        err = err.__context__
+    if err is None or uncalled(kind := type(err).__name__):
+        return
+    inside = {last[0]}
+    for n, action in enumerate(actions):
+        if action.get("under") in inside:
+            inside.add(n)
+    if not any("error" in actions[n] for n in inside):  # A new entry: a save may be copying the old one.
+        actions[last[0]] = {**actions[last[0]], "error": writable(str(err)) or kind, "error_type": kind}
 
 
 def change_record(event):
@@ -139,10 +164,9 @@ def _copied(recording):
 
 
 def _pipeline(hass, device_id):
-    """The voice assistant (Assist pipeline) a request ran through, as the voice device it came from chooses it: its
-    Assistant select, read as the device reads it ("preferred": Home Assistant's preferred assistant). None for a
-    request from anywhere else (the app, a browser, an action) or a device with several assistants set (_pipeline_ran
-    may tell)."""
+    """The voice assistant (Assist pipeline) a voice device's requests run through, as it chooses it: its Assistant
+    select, read as the device reads it ("preferred": Home Assistant's preferred assistant), for a replay of a
+    recording that doesn't say (replay._pipeline_now). None for no device, or one with several assistants set."""
     if not device_id or "assist_pipeline" not in hass.config.components:  # Loaded: importing it reads no files.
         return None
     from homeassistant.components.assist_pipeline import (OPTION_PREFERRED, PipelineNotFound, async_get_pipeline,
@@ -161,23 +185,24 @@ def _pipeline(hass, device_id):
         return None
 
 
-def _pipeline_ran(hass, conversation_id):
-    """The voice assistant a request ran through where its device can't say (_pipeline: the app, a browser, a device
-    with several assistants set, a turn Home Assistant answered itself), by Home Assistant's log of its last runs: the
-    run whose intent step names this conversation. None for one that didn't run through one (an action), or once that
-    log can't be read: the household's view then names the assistant by the AI that answered
-    (household.voice_assistant)."""
+def _heard(hass, conversation_id):
+    """What heard the turn being answered, by Home Assistant's log of its voice assistants' last runs: the run whose
+    intent step is going and names this conversation. {pipeline: its voice assistant (Assist pipeline), whole;
+    heard_by: the device, satellite and language it was given, the first two None from the app or a browser}. {} for a
+    turn that didn't come through a voice assistant (an action's), or once that log can't be read: the household's view
+    then names the assistant by the AI that answered (household.voice_assistant)."""
     if "assist_pipeline" not in hass.config.components:  # Not set up: not known.
-        return None
+        return {}
     # No public API names a conversation's pipeline run: assist_pipeline's own debug log of runs, read only here.
     with touchpoints.guarded(hass, "pipeline_debug"):
         touchpoints.get(hass, "pipeline_runs")
-        for pipeline_id, runs in list(hass.data[touchpoints.get(hass, "pipeline_debug")].pipeline_debug.items()):
-            for run in reversed(list(runs.values())):
-                if any(e.type == "intent-start" and (e.data or {}).get("conversation_id") == conversation_id
-                       for e in run.events):
-                    return pipeline_id
-    return None
+        for pipeline_id, runs in hass.data[touchpoints.get(hass, "pipeline_debug")].pipeline_debug.items():
+            for run in runs.values():
+                step = next((e for e in reversed(run.events) if e.type in ("intent-start", "intent-end", "run-end")), None)
+                if step and step.type == "intent-start" and step.data["conversation_id"] == conversation_id:
+                    return {"pipeline": _pipeline_record(hass, pipeline_id),
+                            "heard_by": {k: step.data[k] for k in ("device_id", "satellite_id", "language")}}
+    return {}
 
 
 def _pipeline_record(hass, pipeline_id):
@@ -253,7 +278,6 @@ class Recorder:
         self.on_forgotten = None  # Awaited with a forgotten recording's ID: what was derived from it goes too.
         self.ignored = set()  # Conversations not kept (not Assist's, or deleted while going): never recorded again.
         self.actions = Actions()  # The action calls under each turn's request.
-        self.tooled = {}  # Recording ID -> how many actions its turn had when Assist last called a tool.
         # The to-do items, read ahead (snapshot.refresh) a moment after a list changes, never inside a turn.
         self.todo_later = Debouncer(hass, _LOGGER, cooldown=1, immediate=False,
                                     function=partial(refresh, hass, ("todo",)))
@@ -429,7 +453,7 @@ class Recorder:
         for key in keys:
             if key not in self.dirty and self.sessions[key]["status"] != "active":
                 self.sessions.pop(key)
-                for held in (self.logs, self.sampled, self.saved, self.answering, self.tooled):
+                for held in (self.logs, self.sampled, self.saved, self.answering):
                     held.pop(key, None)
                 self.actions.drop(key)
 
@@ -507,15 +531,20 @@ class Recorder:
         content = data.get("content", {})
         turn_added = kind == "content_added" and content.get("role") == "user"
         self._pin(key, _agent(content, data.get("chat_log")))
-        if session["turns"] and kind == "content_added":
-            self._acted(key, session["turns"][-1], content)
+        if kind == "content_added" and content.get("role") == "assistant" and not content.get("tool_calls"):
+            self.actions.settled(key)  # Its answer, empty or not.
         if turn_added:  # The home as the user's words came: read now, serialized off the event loop.
             with span("recorder.snapshot", recording_id=key):  # On the event loop: watched.
                 read = taken(self.hass, moment=not session["turns"])  # The moment once, in the first turn.
-            session["turns"].append(turn := {"user": plain(content)})
+            session["turns"].append(turn := {"user": plain(content), "actions": []})
+            self.actions.asked(key, turn["actions"])
             task = self.hass.async_create_task(self._serialized(key, turn, read), "assist_improver_snapshot")
             self.sourcing.add(task)
             task.add_done_callback(self.sourcing.discard)
+        if session["turns"] and "heard_by" not in (turn := session["turns"][-1]):
+            turn.update(_heard(self.hass, conversation_id))
+            if turn.get("pipeline"):
+                session.setdefault("pipeline_id", turn["pipeline"]["id"])
         try:  # The chat log of the request being answered, which says what its AI is given.
             active = touchpoints.get(self.hass, "current_chat_log").get()
         except touchpoints.Broken:
@@ -551,7 +580,8 @@ class Recorder:
             if session["turns"]:
                 session["turns"][-1]["prepared"] = metadata
                 if request := (metadata["context"].get("context") or {}).get("id"):  # Its calls are kept with it.
-                    self.actions.watch(key, request, session["turns"][-1].setdefault("actions", []))
+                    self.actions.watch(key, request, session["turns"][-1]["actions"])
+                    self.actions.settled(key)
         if (kind == "content_added" and content.get("role") == "assistant" and content.get("content")
                 and not content.get("tool_calls")):  # A turn's answer.
             if session["turns"]:
@@ -559,18 +589,6 @@ class Recorder:
             elif "recording_started_mid_session" not in session["limitations"] and _ais_answer(active, content):
                 # The AI answered words the recorder never saw.
                 touchpoints.report(self.hass, "chat_log_events", "an answer came while the recording had no turn")
-        if "pipeline_id" not in session:  # Its voice assistant, whose settings say what Assist may do.
-            found = None
-            if given is not None:  # An AI preparing.
-                device = active.llm_api.llm_context.device_id if active.llm_api else None
-                found = _pipeline(self.hass, device) or _pipeline_ran(self.hass, conversation_id)
-            elif kind == "content_added" and content.get("role") == "assistant":  # Home Assistant's own reply.
-                found = _pipeline_ran(self.hass, conversation_id)
-            if found:
-                session["pipeline_id"] = found
-        if session.get("pipeline_id") and session["turns"] and "pipeline" not in session["turns"][-1]:
-            if (pipeline := _pipeline_record(self.hass, session["pipeline_id"])) is not None:  # As it ran this turn.
-                session["turns"][-1]["pipeline"] = pipeline
         if "chat_log" in data:
             session["chat_log"] = plain(data["chat_log"])
         if kind == "deleted":
@@ -644,38 +662,14 @@ class Recorder:
         if self.on_filed_closed is not None:
             self.on_filed_closed(key)
 
-    def _acted(self, key, turn, content):
-        self.tooled[key] = acted(turn.get("actions") or [], content, self.tooled.get(key))
-
     @callback
     def on_call(self, event):
         if not self.running:
             return
         if event.data.get("domain") == "todo" and event.data.get("service") != "get_items":  # A list may change.
             self.todo_later.async_schedule_call()
-        if (key := self.actions.heard(event)) is None and self._asking(event):
-            key = self.actions.heard(event)
-        if key is not None and key in self.sessions:
+        if (key := self.actions.heard(event)) in self.sessions:
             self.schedule(key)
-
-    def _asking(self, event):
-        """A call made for a recorded turn whose request the recorder doesn't know yet: Home Assistant tells it at the
-        turn's first answer when the AI is given what it was last time, and an AI's tools can run while its answer is
-        still coming. The chat log the call is made in has it: the request is watched from now on. Whether it was."""
-        try:
-            active = touchpoints.get(self.hass, "current_chat_log").get()
-        except touchpoints.Broken:
-            return False
-        session = self.sessions.get(self.keys.get(active.conversation_id)) if active and active.llm_api else None
-        request = getattr(active.llm_api.llm_context.context, "id", None) if session else None
-        if not session or not session["turns"] or request not in (event.context.id, event.context.parent_id):
-            return False
-        turn = session["turns"][-1]
-        known = ((turn.get("prepared") or {}).get("context") or {}).get("context") or {}
-        if known.get("id", request) != request:  # The turn's words aren't in yet.
-            return False
-        self.actions.watch(session["id"], request, turn.setdefault("actions", []))
-        return True
 
     @callback
     def on_state(self, event):
@@ -718,7 +712,7 @@ class Recorder:
 
     def _drop(self, key):
         """What's kept in memory of a recording going for good, its conversation's ID among it."""
-        for held in (self.sessions, self.logs, self.sampled, self.saved, self.answering, self.tooled):
+        for held in (self.sessions, self.logs, self.sampled, self.saved, self.answering):
             held.pop(key, None)
         self.actions.drop(key)
         self.dirty.discard(key)

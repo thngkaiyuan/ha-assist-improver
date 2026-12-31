@@ -134,7 +134,7 @@ TOUCHPOINTS = {
     "llm_tools": Touchpoint("homeassistant.helpers.llm:ToolAnnotations", "ha_tools", "ha_tools.py", ("read_only",)),
 }
 # Not listed, as nothing at run time can tell they broke: a voice device's Assistant select, found by its translation
-# key (recorder.PIPELINE_SELECT): a miss is still found in the voice assistant's own runs (recorder._pipeline_ran); and
+# key (recorder.PIPELINE_SELECT): read only for a recording that doesn't say its voice assistant (recorder._heard); and
 # the worker's custom_components (worker.BOOT), where Home Assistant's loader finds the improver and a household's
 # custom providers: a miss is a sandbox that can't set them up.
 BROKEN: HassKey[dict[str, str]] = HassKey(f"{DOMAIN}_broken")  # Touchpoint -> why, while it's broken.
