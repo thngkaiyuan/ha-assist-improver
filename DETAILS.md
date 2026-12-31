@@ -467,10 +467,10 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     Assist could have known then. (PRODUCT-SPEC.md, 2026-10-21)
 - **P6.2** A baseline replays the whole conversation. A test branches from it at the first turn of the earliest root
   goal with trouble (P6.8) not set aside (P6.6.2), or an earlier turn the baseline shows an objection in (P6.1.9), or
-  whose request did more later on (a script in a delay), since what's still running doesn't carry over, nor does a
-  timer Assist itself set: the turns before are the baseline's, its replies, history and home after them, timers and
-  when a script or automation last ran included, never said again. (Kai, 2026-11-05: "the fix must branch its counterfactual from that baseline, instead of
-  replaying the conversation from scratch", superseding Kai, 2026-10-26)
+  whose request did more later on (a script in a delay): what's still running doesn't carry over, nor does a timer
+  Assist itself set. The turns before are the baseline's, its replies, history and home after them, timers and when a
+  script or automation last ran included, never said again. (Kai, 2026-11-05: "the fix must branch its counterfactual
+  from that baseline, instead of replaying the conversation from scratch", superseding Kai, 2026-10-26)
   - **P6.2.1 Accuracy first.** A replay is the conversation as it would happen in the household's setup today
     (P6.2.4). (Kai, 2026-10-26: "Simulation accuracy comes first."; Kai, 2026-11-05: "The concept is to replay just
     the conversation, as it would happen in the user's HA setup today.")
