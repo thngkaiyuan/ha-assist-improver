@@ -12,6 +12,7 @@ from homeassistant.helpers import llm
 from recordings import kept_home
 from custom_components.assist_improver import sandbox as sandbox_module
 from custom_components.assist_improver.sandbox import SANDBOX_KEY, Sandbox, observe, seed
+from custom_components.assist_improver.snapshot import at_moment
 
 PERSON = {"name": "Alex", "is_admin": True, "group_ids": ["system-admin"], "refused": []}  # As replay._person reads one.
 PLAYS, ANNOUNCES = 512, 1048576  # A media player's features: it plays media, and announcements.
@@ -1060,9 +1061,9 @@ async def test_a_stand_in_sets_up_after_another_sandbox_in_the_process_stopped(h
 @pytest.mark.asyncio
 async def test_a_to_do_list_keeps_its_items_and_takes_each_change_and_a_media_player_answers_from_the_recording(
         hass, effect_guards):
-    """DETAILS P11.4: a to-do list's stand-in holds its recorded items and adds, renames, moves and removes them as
-    asked, its state the count left to do; a media player steps its volume as asked, and its search and browse
-    answer with what the recording's search found on it, else aren't simulated."""
+    """DETAILS P11.4: a to-do list's stand-in holds its recorded items, not today's, and adds, renames, moves and
+    removes them as asked, its state the count left to do; a media player steps its volume as asked, and its search and
+    browse answer with what the recording's search found on it, else aren't simulated."""
     from homeassistant.components.media_player import MediaPlayerEntityFeature as Feature
     shelf = {"title": "Album", "media_class": "album", "media_content_id": "album-1", "media_content_type": "album",
              "can_play": True, "can_expand": False}
@@ -1071,8 +1072,9 @@ async def test_a_to_do_list_keeps_its_items_and_takes_each_change_and_a_media_pl
                          Feature.VOLUME_STEP | Feature.VOLUME_SET | Feature.SEARCH_MEDIA | Feature.BROWSE_MEDIA)}),
                      "media_player.office": ("idle", {"supported_features": int(Feature.SEARCH_MEDIA)})})
     seeded["todo"] = {"todo.shopping": {"items": [{"uid": "milk", "summary": "Milk", "status": "needs_action"}]}}
-    sandbox = await started(seeded, "UTC", recorded={"media": [{"entity_ids": ["media_player.kitchen"],
-                                                                "media": shelf}]})
+    today = {**seeded, "todo": {"todo.shopping": {"items": []}}}
+    sandbox = await started(at_moment(today, seeded), "UTC", recorded={"media": [
+        {"entity_ids": ["media_player.kitchen"], "media": shelf}]})
     try:
         async def shop(h):
             call = h.services.async_call

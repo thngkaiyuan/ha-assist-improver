@@ -485,10 +485,10 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     household's Home Assistant is now, read as the recorder reads a home: its version, its registries whole (areas,
     devices, entities with their names and aliases, disabled ones too), its location, units and language, what Assist
     can see, and its scripts and automations, which Home Assistant's own engines run. Only the moment is the
-    recording's: what was said (P6.5), the devices' states at the start and others' changes between turns (P6.2.8),
-    and the time (P6.2.5). A device that's gone is absent, one whose entity ID changed is the same device under its
-    new one, and a new one starts as it is now. (Kai, 2026-11-05: "replays should use the whole setup as it is today";
-    DESIGN.md)
+    recording's: what was said (P6.5), the devices' states and to-do lists' items at the start and others' changes
+    between turns (P6.2.8), and the time (P6.2.5). A device that's gone is absent, one whose entity ID changed is the
+    same device under its new one, and a new one starts as it is now. (Kai, 2026-11-05: "replays should use the whole
+    setup as it is today"; DESIGN.md)
   - **P6.2.5 One clock, the recorded time.** A replay's sandbox runs on one clock (P11.2). It starts at the
     conversation's first turn (a test's, at its branch turn) and only moves forward: before each turn, to that turn's
     recorded time, timers due on the way firing at their times (those still due once the gap has taken half a minute
@@ -1646,7 +1646,7 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   request left as it was, fails the same way, with its recorded error. This includes commands through Home Assistant's
   own intents. Gaps: a template asking by integration (`integration_entities('<domain>')`) finds nothing; a scene made
   with `scene.create` before the replay starts, or before a test's branch, sets each device as it is then, since Home
-  Assistant doesn't say what it sets.
+  Assistant doesn't say what it sets; a test from a branch on has each to-do list's items as the conversation started.
   (fixture-test/SPEC.md; ROADMAP.md)
 - **P11.5** Physical positions aren't simulated: a door's motion counts as done when its command succeeds. Only where
   the improvement involves a garage, door or gate cover, a valve, a lock or an alarm panel (by its domain and a cover's
