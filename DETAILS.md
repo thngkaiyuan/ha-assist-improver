@@ -532,8 +532,6 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
       branch too (P6.2).
     - **P6.2.15.2** A test whose turns before the branch include an answer of Home Assistant's own starts at the first
       turn instead: what "it" is to its commands isn't in the history a branch is given.
-    - **P6.2.15.3** Sentence files Home Assistant can't load stop all its own commands at home. In a replay the
-      automations' sentences and the AI answer then, so the conversation can still be tested.
   - **P6.2.17** A condensed recording is never replayed or used to seed a sandbox. (fixture-test/SPEC.md, 2026-10-25)
   - **P6.2.18** A replay is never recorded as a household conversation, and never sets the improver off.
     (HANDOFF.md; FEASIBILITY.md)

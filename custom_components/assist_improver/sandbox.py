@@ -28,7 +28,7 @@ import tempfile
 import threading
 from types import SimpleNamespace
 
-from homeassistant.const import EVENT_CALL_SERVICE, MATCH_ALL, Platform
+from homeassistant.const import EVENT_CALL_SERVICE, Platform
 from homeassistant.core import SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event
@@ -903,14 +903,7 @@ async def _heard(hass, text, voice, added, actions, cap, **said):
     AI is asked, what's done is Home Assistant's own answer: its waits pass at once (never past cap), and each call a
     sentence's automation makes, in a context of its own, goes in the turn's call log (actions). A run Home Assistant
     ended in an error has no answer: the words it left in the chat log (added) say why, where it did."""
-    from homeassistant.components import assist_pipeline, conversation, stt
-    if voice["prefer_local_intents"]:
-        language = voice["conversation_language"]
-        try:
-            await conversation.async_prepare_intents(hass, voice["stt_language"] if language == MATCH_ALL else language)
-        except Exception as err:  # noqa: BLE001 - whatever is wrong with the home's own sentences.
-            _LOGGER.warning("Home Assistant can't load its own commands, so the AI answers: %s", err)
-            voice = {**voice, "prefer_local_intents": False}
+    from homeassistant.components import assist_pipeline, stt
     sandbox, ran = hass.data[SANDBOX_KEY], {}
     sandbox.words = text
     ours = assist_pipeline.async_get_pipeline(hass)  # The sandbox's one, set up as the one that heard the words.

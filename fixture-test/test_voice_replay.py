@@ -189,8 +189,8 @@ async def test_a_run_that_ends_in_an_error_says_why(hass, effect_guards, monkeyp
 async def test_what_a_home_taught_home_assistants_commands_works_in_the_sandbox_beside_what_it_got_wrong(
         hass, effect_guards):  # noqa: F811
     """Its custom sentence files, and the sentences and intents of its configuration.yaml. A file that holds no
-    sentences, or YAML Home Assistant refuses, is left out, as at home; one that stops all its commands there leaves
-    what's said to the automations and the AI, and the home can still be tested."""
+    sentences, or YAML Home Assistant refuses, is left out, as at home. One that stops all its commands there does here
+    too: words no automation listens for fail, with what Home Assistant says of it."""
     helpers = {"conversation": {"yaml": {"conversation": {"intents": {"HassTurnOn": ["ignite [the] {name}"],
                                                                       "Quiet": ["hush now"]}}}},
                "intent_script": {"yaml": {"intent_script": {"Quiet": {"speech": {"text": "Hushed."}, "action": [
@@ -201,11 +201,14 @@ async def test_what_a_home_taught_home_assistants_commands_works_in_the_sandbox_
     found, asked, sandbox = await talk([("kill desk lamp",), ("ignite the hall lamp",), ("hush now",)], setup=setup)
     assert [t.lamps for t in found] == [("off", "off"), ("off", "on"), ("off", "off")] and asked == []
     assert found[2].says == "Hushed."
-    for file, heard_in in (("intents: [\n  - {", "en"), ("language: en\nintents:\n", "*")):  # No YAML; no intents.
-        found, asked, sandbox = await talk([("turn on the hall lamp",), ("good night",)], setup={"sentences": {
-            "en/broken.yaml": file}}, voice={**VOICE, "conversation_language": heard_in})
-        assert [t.by for t in found] == ["conversation.stand_in", "sentence_trigger"] and len(asked) == 1
-        assert any("can't load its own commands" in line for line in sandbox.log)
+    for file, heard_in, why in (("intents: [\n  - {", "en", "custom_sentences/en/broken.yaml"),  # No YAML.
+                                ("language: en\nintents:\n", "*", "NoneType")):  # No intents.
+        broken = {"setup": {"sentences": {"en/broken.yaml": file}}, "voice": {
+            **VOICE, "conversation_language": heard_in}}
+        [night], _, _ = await talk([("good night",)], **broken)
+        assert night.by == "sentence_trigger"
+        with pytest.raises(HomeAssistantError, match=why):
+            await talk([("turn on the hall lamp",)], **broken)
     broken = {"conversation": {"yaml": {"conversation": ["not", "sentences"]}},
               "intent_script": {"yaml": {"intent_script": {"Quiet": {"speech": 5}}}}}
     found, _, sandbox = await talk([("turn on the hall lamp",)], setup={"helpers": broken})
