@@ -4,7 +4,7 @@ replay compares itself with.
 Replays themselves run in a sandboxed HA instance (sandbox.py, replay.py).
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import math
 from types import SimpleNamespace
 
@@ -15,6 +15,7 @@ from .happened import at_home, for_others
 from .standin import MOVERS, TARGETS, UNDERWAY, attribute_of
 
 FOLLOW_ON = 10  # Seconds within which a same-device change counts as a follow-on of an assistant change.
+RECENT = 5  # Seconds after a command that Home Assistant puts what its device reports down to it (soon).
 SETTLES = {(moving, end) for end, moving in UNDERWAY.items()}  # A mover on its way to an end, then there.
 # Who made a change (its "by"): Assist; its follow-on; a person signed in (told); someone else between a replay's
 # turns (measures.replay_view); anyone else.
@@ -182,13 +183,20 @@ def its_own(change, caused):
 
 def assist_changes(log, caused):
     """The changes of a log ([(change, as told)]) that a replay's turn is compared with its recording's by (DETAILS
-    P6.6.1): what Assist's request did itself (its_own), not a device's own follow-on, nor what put it back."""
-    return [made for change, made in log if made["by"] == BY_ASSISTANT and its_own(change, caused)]
+    P6.6.1): all that the turn's request did, whenever it came (caused: what it caused, causes), an automation it set
+    off that put a device back among them, but not a device's own follow-on."""
+    return [made for change, made in log if made["by"] != BY_FOLLOW_ON and its_own(change, caused)]
 
 
 def assist_transitions(log, caused):
     """The state changes among them (assist_changes)."""
     return [{k: c[k] for k in ("entity_id", "old", "new")} for c in assist_changes(log, caused) if c["old"] != c["new"]]
+
+
+def soon(turn):
+    """The moment (ISO) by which what a recorded turn's request did, its replay's turn has done too: RECENT seconds
+    after its reply. What came later may come after the replay's turn."""
+    return (datetime.fromisoformat(turn["ended"]) + timedelta(seconds=RECENT)).isoformat()
 
 
 def moved_by_others(view, turns, turn):
@@ -224,7 +232,7 @@ def moved_by_others(view, turns, turn):
 
 def ended(recording):
     """The home as a recording's conversation ended: its last turn's snapshot, each state as the recorded changes after
-    it left it, at the conversation's end (its last recorded activity, else its last change)."""
+    it left it, at the recording's end (its last recorded activity or change, whichever is later)."""
     last = recording["turns"][-1]["source"]
     states, at = dict(last.get("states") or {}), last.get("at")
     for change in sorted((c for c in recording.get("state_changes", []) if c["at"] >= (at or "")),
@@ -234,7 +242,7 @@ def ended(recording):
         else:
             states[change["entity_id"]] = {**change["new"], "entity_id": change["entity_id"]}
         at = max(at or "", change["at"])
-    return {**last, "states": states, "at": recording.get("last_activity") or at}
+    return {**last, "states": states, "at": max(recording.get("last_activity") or "", at or "")}
 
 
 def _targets(action):
@@ -316,7 +324,8 @@ def assist_settings(view, turn):
                     out.setdefault(entity, {}).update({attribute_of(domain, k): v for k, v in data.items()
                                                        if targets.known(domain, k)})
     else:
-        for change in assist_changes(view.during(turn["number"]), view.caused):
+        log = [(change, made) for change, made in view.log if change["at"] <= soon(turn)]
+        for change in assist_changes(log, causes((c for c, _ in log), {request_of(turn)})):
             settable = targets.settable(change["entity_id"].split(".", 1)[0])
             out.setdefault(change["entity_id"], {}).update({k: new for k, (_, new) in (
                 change.get("attributes_changed") or {}).items() if k in settable and new is not None})
@@ -357,15 +366,18 @@ def setting_off(transitions):
     return out
 
 
-def same_effects(replay, recorded):
-    """Whether a replayed turn's changes to a device are the recorded ones (per_entity's (old, new) pairs): neither
-    changed it, or both did from the same state and it ends the turn where it did, the states the replay set coming in
+def same_effects(replay, recorded, least=0):
+    """Whether a replayed turn's changes to a device are the recorded ones (per_entity's (old, new) pairs) up to one of
+    them, at least the first few (least: what a request does late may come after the replay's turn). Up to it, neither
+    changed the device, or both did from the same state and it ends where it did, the states the replay set coming in
     the recorded order. The recording may show more: a real device reports states of its own on its way (a climate
     device passing through another mode), which an emulated one doesn't."""
-    if not replay or not recorded:
-        return replay == recorded
-    then = iter(new for _, new in recorded)
-    return replay[0][0] == recorded[0][0] and replay[-1][1] == recorded[-1][1] and all(new in then for _, new in replay)
+    def same(done):
+        if not replay or not done:
+            return replay == done
+        then = iter(new for _, new in done)
+        return replay[0][0] == done[0][0] and replay[-1][1] == done[-1][1] and all(new in then for _, new in replay)
+    return any(same(recorded[:n]) for n in range(least, len(recorded) + 1))
 
 
 def per_entity(transitions):

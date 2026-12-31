@@ -499,10 +499,11 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     2026-10-23; FINDINGS.md #69; MILESTONE-6.md; Kai, 2026-11-05)
   - **P6.2.7** A device that reports its movement (a cover, lock or valve) is emulated with the in-between state Home
     Assistant recorded, so the same command reproduces. (SPEC-CORE.md, 2026-10-23; FINDINGS.md #68)
-  - **P6.2.8** Between replayed turns, only other people's recorded changes carry over, each through what holds it: a
-    device's stand-in, or Home Assistant itself as a scene sets a state (a helper's value, an automation on or off);
-    what a scene can't set (the sun, a script running) goes on as the sandbox runs it. The original assistant's own
-    changes are left out. (MILESTONE-6.md)
+  - **P6.2.8** Between replayed turns, and after the last one to the conversation's end, the replay's home lives on,
+    with a change or without: what its own requests do meanwhile counts as the doing of the turn before. Of the
+    recorded changes, only other people's carry over, each through what holds it: a device's stand-in, or Home
+    Assistant itself as a scene sets a state (a helper's value, an automation on or off); what a scene can't set (the
+    sun, a script running) goes on as the sandbox runs it. (MILESTONE-6.md)
   - **P6.2.9 Delays settle at once.** A script's delay runs its course, as it would at home, but in no time: while a
     turn's tool calls run and its result settles, the clock moves straight on to each next timer, never past the next
     recorded turn's time (after the last turn, the conversation's end). Otherwise a replay runs at real speed. Code's
@@ -573,9 +574,11 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     recorded (their states, the settings it set on them as its calls asked, and a device that failed there, and that
     its request left as it was, failing again), however the model words its tool calls, and every goal code decides
     ends as in the conversation, in the same turns, with side effects left on the same devices. What the request
-    changed is what Home Assistant's contexts tie to it: a device only an action's result names may have moved by
-    itself (someone at its switch), so a replay isn't held to that, and it carries over between turns as others'
-    changes do (P6.2.8). (Kai, 2026-10-24: "The former sounds good"; MILESTONE-6.md; ROADMAP.md)
+    changed is what Home Assistant's contexts tie to it, down any chain, whichever turn it came in: the replay's turn
+    does at least what came by 5 seconds after the reply, and of the rest, on each device, as much as it has time for,
+    in order. A device only an action's result names may have moved by itself (someone at its switch), so a replay
+    isn't held to that, and it carries over between turns as others' changes do (P6.2.8). (Kai, 2026-10-24: "The
+    former sounds good"; MILESTONE-6.md; ROADMAP.md)
   - **P6.6.2** An objection (or a filing) the baseline doesn't show still open is set aside for that test: the
     friction didn't happen again, so it can't be told either way, and its turn is said (P6.4). So is a question the
     baseline answered otherwise at any reply of its run, with the steps and filing under it (a reply varies from run
@@ -1454,8 +1457,9 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   - **P9.12.2** Only Assist's own change counts, told by one rule in a conversation and in its replays: what its
     requests so far did or, down any chain, set off, as Home Assistant's contexts link them; else one that nothing
     explains, on an entity an action's result says it acted on, but never a sensor's new value. What the home does by
-    itself isn't Assist's, nor is a device's own follow-on. A signed-in person's later change to a device Assist acted
-    on is theirs: never counted or labelled as Assist's. (SPEC-CORE.md S2, 2026-10-26; FINDINGS.md #58; Kai,
+    itself isn't Assist's, nor is a device's own follow-on, nor an automation it set off putting a device back
+    (P9.12.5), though a replay has to put it back too (P6.6.1). A signed-in person's later change to a device Assist
+    acted on is theirs: never counted or labelled as Assist's. (SPEC-CORE.md S2, 2026-10-26; FINDINGS.md #58; Kai,
     2026-12-30: "go back to why we need that list of changes, and make sure we're using the best/cleanest/most
     maintainable way to achieving those outcomes")
   - **P9.12.3** A device whose start state was unknown or unavailable never counts, in a new analysis or one kept from

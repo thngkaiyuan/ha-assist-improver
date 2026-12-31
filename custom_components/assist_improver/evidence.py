@@ -177,7 +177,7 @@ async def _replay(recording, today, setup=None):
     try:
         for index, turn in enumerate(turns):
             if index:
-                moves = [moved_by_others(view, turns, turn)]
+                moves = moved_by_others(view, turns, turn)
                 await sandbox.run(lambda hass: observe(hass, turn["source"], moves))
             context = _context(turn) or context
             calls = [c for c in turn["calls"] if not c.get("external")]

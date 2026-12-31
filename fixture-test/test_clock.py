@@ -116,7 +116,7 @@ async def test_triggers_the_sun_templates_and_timers_agree_with_the_virtual_cloc
         assert began < rising < began + timedelta(days=1)  # The sun on the conversation's day.
 
         await tool(home, "intent__HassStartTimer", minutes=10)
-        await home.observe({"at": (START + timedelta(minutes=2)).isoformat()}, [])
+        await home.observe({"at": (START + timedelta(minutes=2)).isoformat()}, {})
         [running] = await left(home)
         assert 600 - 120 <= running <= 600 - 120 + 30
         world = await home.snapshot()
@@ -126,13 +126,13 @@ async def test_triggers_the_sun_templates_and_timers_agree_with_the_virtual_cloc
 
         await tool(home, "intent__HassPauseTimer")
         [running] = await left(home)  # What the pause kept: it runs in real time till then, so a second may go.
-        await home.observe({"at": (START + timedelta(minutes=5)).isoformat()}, [])
+        await home.observe({"at": (START + timedelta(minutes=5)).isoformat()}, {})
         assert await left(home) == [running]  # Paused: three minutes on, the same time left.
         await tool(home, "intent__HassIncreaseTimer", minutes=5)
         assert await left(home) == [running + 300]
         await tool(home, "intent__HassUnpauseTimer")
         later = max(rising, START + timedelta(minutes=20)) + timedelta(minutes=1)  # Past the timer's end and sunrise.
-        await home.observe({"at": later.isoformat()}, [])
+        await home.observe({"at": later.isoformat()}, {})
         assert await left(home) == []  # It ended on the way.
         world = await home.snapshot()
         fired = datetime.fromisoformat(world["attributes"]["automation.at_sunrise"]["last_triggered"])
@@ -365,7 +365,7 @@ async def test_a_two_turn_replay_keeps_turn_ones_chat_log_and_runs_turn_two_at_i
     assert "Toggle the fixture relay." in history and "Done." in history  # Turn 1, in turn 2's chat log.
     one, two = (step["home"] for step in found["steps"])
     assert second <= stamped(two) < second + timedelta(seconds=30)
-    assert PORCH not in one and two[PORCH]["state"] == "on"
+    assert one[PORCH]["state"] == two[PORCH]["state"] == "on"  # Each turn's home as the next one came.
     fired = datetime.fromisoformat(two["automation.between"]["attributes"]["last_triggered"])
     assert first + timedelta(minutes=5) <= fired < first + timedelta(minutes=5, seconds=1)
     assert "automation.later" not in two
