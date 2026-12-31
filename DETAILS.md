@@ -1646,16 +1646,17 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   can show (a thermostat's target, not the room reaching it). Simulated success is never presented as proof of what a
   device physically did, and the write-up states these limits. (PRODUCT-SPEC.md, 2026-10-21; MILESTONE-2.md;
   FEASIBILITY.md; MILESTONE-7.md)
-- **P11.8 A replay's sandbox is isolated.** Each is a separate Home Assistant instance, started by Home Assistant's
-  own startup, with no device integrations and no web server. It sets up Home Assistant's core (Assist, scripts,
-  automations, scenes, the sun), the home's storage and YAML helpers, and the stand-ins (P11.4), with what they depend
-  on (their manifests' dependencies, as Home Assistant sets them up); never discovery, the cloud, the network, the
-  recorder or the Supervisor's, even when something depends on them: what the sandbox sets up is refused before its
-  setup runs, and what came in on its own (a platform an entry forwards to, an integration's own setup or a task it
-  started) when that setup ends and when seeding or the assistant's loading settles. The real instance stays the one
-  Home Assistant's helpers find. Sandbox log lines stay out of Home Assistant's log. Everyday Assist carries on
-  unaffected while replays run. (MILESTONE-6.md, 2026-10-23; FEASIBILITY.md; DESIGN.md; Kai, 2026-11-18: "lets
-  switch to a blocklist instead")
+- **P11.8 A replay's sandbox is isolated.** Each is a separate Home Assistant instance, started by Home Assistant's own
+  startup, with no device integrations and no web server. It sets up Home Assistant's core (Assist, scripts,
+  automations, scenes, the sun), the entity domains Home Assistant sets up in any home, the home's storage and YAML
+  helpers, its own sentences and intents (its custom sentence files, and what Home Assistant accepts of `conversation:`
+  and `intent_script:` in its configuration.yaml), and the stand-ins (P11.4), with what they depend on (their manifests'
+  dependencies, as Home Assistant sets them up); never discovery, the cloud, the network, the recorder or the
+  Supervisor's, even when something depends on them: what the sandbox sets up is refused before its setup runs, and what
+  came in on its own (a platform an entry forwards to, an integration's own setup or a task it started) when that setup
+  ends and when seeding or the assistant's loading settles. The real instance stays the one Home Assistant's helpers
+  find. Sandbox log lines stay out of Home Assistant's log. Everyday Assist carries on unaffected while replays run.
+  (MILESTONE-6.md, 2026-10-23; FEASIBILITY.md; DESIGN.md; Kai, 2026-11-18: "lets switch to a blocklist instead")
   - **P11.8.1** Each replay's sandbox runs in a fresh process of its own, gone with the replay, in a session of its
     own: a signal to its process group doesn't reach Home Assistant. (Kai, 2026-11-04: "trading a few seconds for much
     cleaner code definitely worth it")

@@ -55,9 +55,13 @@ SANDBOX_LOG_LIMIT = 200
 # a gap's waits need while they pass at once (an automation's whole week of runs every 30 s takes about 9).
 GAP_SECONDS = 30
 # Integrations a sandbox sets up for real (DETAILS P11.8), besides homeassistant, intent and llm (start), the storage
-# and YAML helpers the home has (setup_now's), the domains of the stand-ins' entities, and the improver for its
-# Assist tools (seed's filing); each with what Home Assistant sets up with it, its manifest's dependencies.
+# and YAML helpers the home has (setup_now's), the entity domains (PLATFORMS, and the stand-ins' own), and the improver
+# for its Assist tools (seed's filing); each with what Home Assistant sets up with it, its manifest's dependencies.
 CORE = ("conversation", "assist_pipeline", "sun", "script", "automation", "scene")
+# The entity domains Home Assistant sets up in any home, whatever devices it has, so its own commands know of each: all
+# but a calendar's and a to-do list's, which come with a device (its bootstrap's DEFAULT_INTEGRATIONS). An image
+# processor has no stand-in (standin.standable): its action is one beyond the home (_outside).
+PLATFORMS = sorted({p.value for p in Platform} - {"calendar", "todo", "image_processing"})
 # Never set up in a sandbox, whatever the home or Assist's tools name, or what depends on it (_closed): the
 # Supervisor's integration, whose services act on the host, the cloud, the network and discovery, and the recorder
 # (DETAILS P11.8, P11.8.3).
@@ -323,8 +327,9 @@ def _units(config):
 
 def setup_of(today):
     """What a sandbox sets up of today's setup (replay.setup_now's, with replay.today's assistant) beyond the home:
-    its config entries, storage and YAML helpers and actions, and the assistant's own entry (load_assistant's)."""
-    return {**{k: today.get(k) or {} for k in ("entries", "helpers", "services")},
+    its config entries, storage and YAML helpers, custom sentences and actions, and the assistant's own entry
+    (load_assistant's)."""
+    return {**{k: today.get(k) or {} for k in ("entries", "helpers", "sentences", "services")},
             "assistant": ((today.get("assistant") or {}).get("entry") or {}).get("entry_id")}
 
 
@@ -366,8 +371,9 @@ def _store(folder, home, setup, groups):
     """Today's registries in Home Assistant's own storage form, for it to load whole (a stand-in's entity under the
     stand-in integration, its unique ID its integration's and its own: two integrations may share one; no entry until
     its stand-in's adds it, so moving its device to the stand-in doesn't remove it); the states
-    Home Assistant's own integrations restore (a helper's value, an automation on or off, when a script last ran); and
-    the helpers' own storage, as today's but for a counter's and a timer's restore (_as_left)."""
+    Home Assistant's own integrations restore (a helper's value, an automation on or off, when a script last ran);
+    the helpers' own storage, as today's but for a counter's and a timer's restore (_as_left); and the home's custom
+    sentence files."""
     import attr
     from homeassistant.helpers import (area_registry as ar, device_registry as dr, entity_registry as er,
                                        floor_registry as fr, label_registry as lr, restore_state)
@@ -423,6 +429,10 @@ def _store(folder, home, setup, groups):
         if (store := helper.get("storage")) is not None:
             items = [_as_left(domain, i) for i in store["data"]["items"]]
             (storage / domain).write_text(json.dumps({**store, "data": {**store["data"], "items": items}}))
+    for name, text in (setup.get("sentences") or {}).items():
+        path = folder / "custom_sentences" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
 
 
 def _known(home, domains):
@@ -438,23 +448,33 @@ def _as_left(domain, settings):
     return {**(settings or {}), "restore": True} if domain in ("counter", "timer") else settings
 
 
+async def _accepted(hass, domain, yaml):
+    """The home's part of configuration.yaml for one of its integrations (yaml), a counter's and a timer's restore on
+    (_as_left), where Home Assistant accepts it: one broken since the home started is logged, and goes on without it."""
+    from homeassistant.config import async_process_component_and_handle_errors
+    from homeassistant.loader import async_get_integration
+    config = {k: {i: _as_left(domain, s) for i, s in items.items()} if isinstance(items, dict) else items
+              for k, items in (yaml or {}).items()}
+    accepted = config and await async_process_component_and_handle_errors(
+        hass, config, await async_get_integration(hass, domain))
+    return config if accepted else {domain: {}}
+
+
 def seed_options(today, turn):
-    """What today's setup (replay.setup_now's) says the sandbox needs for a recorded request: the entity domains
-    Assist's tools come from (a light's intents), the request's device when it runs timers, and whether Assist can file
-    the conversation."""
+    """What today's setup (replay.setup_now's) says the sandbox needs for a recorded request: the request's device when
+    it runs timers, and whether Assist can file the conversation."""
     from .llm import FileImprovement
-    names, device = today["tools"], turn["prepared"]["context"].get("device_id")
-    return {"integrations": sorted({n.split("__", 1)[0] for n in names if "__" in n} & {p.value for p in Platform}),
-            "timer_device": device if device and device in today["timers"] else None,
-            "filing": FileImprovement.name in names}
+    device = turn["prepared"]["context"].get("device_id")
+    return {"timer_device": device if device and device in today["timers"] else None,
+            "filing": FileImprovement.name in today["tools"]}
 
 
-async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=False, scripts=None,
-               automations=None, exposure_changes=None, moving=(), machinery=(), cut=(), recorded=None):
+async def seed(hass, *, person=None, timer_device=None, filing=False, scripts=None, automations=None,
+               exposure_changes=None, moving=(), machinery=(), cut=(), recorded=None):
     """Make the sandbox the home it was started as (Sandbox.start: snapshot.at_moment's, today's setup at a recorded
     moment): Home Assistant's own integrations set up for real (CORE, the home's scenes, storage and YAML helpers, the
-    entity domains Assist's tools come from), a stand-in entry per config entry with devices (standin.py), every other
-    state as it was; calls beyond the home stood in (outside); then its scripts and automations, which create their own
+    entity domains any home has), a stand-in entry per config entry with devices (standin.py), every other state as it
+    was; calls beyond the home stood in (outside); then its scripts and automations, which create their own
     entities. A change comes as the home it makes (changes.changed); exposure_changes ({entity_id: exposed}), what it
     shows or hides, must name what Home Assistant loads. moving: the devices that report their movement
     (simulation.reports_movement); machinery: the voice assistant's own entities (digest.machinery), and cut: the
@@ -488,13 +508,13 @@ async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=
     platforms = {p.value for p in Platform}
     # The home's own scenes and helpers come before the stand-ins: Home Assistant sets an integration up once, so one a
     # stand-in's entity brought in would never get the home's. And before _outside, which would take their actions.
-    wanted = [d for d in ("conversation", "assist_pipeline", "sun", "scene", *(setup.get("helpers") or {}),
-                          *integrations) if d not in hass.config.components]
+    helpers = setup.get("helpers") or {}
+    wanted = [d for d in dict.fromkeys(("conversation", "sun", "scene", *helpers, *PLATFORMS, "assist_pipeline"))
+              if d not in hass.config.components]
     for domain in wanted:
-        yaml = ((setup.get("helpers") or {}).get(domain) or {}).get("yaml") or {}
-        conf = {"scene": source.get("scenes")} if domain == "scene" else {
-            key: {i: _as_left(domain, settings) for i, settings in items.items()} for key, items in yaml.items()}
-        if not await set_up(hass, domain, conf):
+        conf = {"scene": source.get("scenes")} if domain == "scene" else await _accepted(
+            hass, domain, helpers[domain].get("yaml")) if domain in helpers else {}
+        if not await set_up(hass, domain, conf) and domain not in PLATFORMS:  # Home Assistant goes on without those.
             raise RuntimeError(f"The sandbox could not set up {domain}")
     # Set as it was too: one with a value of its own to start at (initial) started there.
     await _reproduce(hass, _known(source, [d for d in wanted if d.startswith("input_")]))

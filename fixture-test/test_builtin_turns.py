@@ -4,6 +4,7 @@ them. Everything is Home Assistant's (its pipeline, its agent, its sentence trig
 behind the assistant and the lamps themselves are stood in."""
 
 import asyncio
+from pathlib import Path
 
 import pytest
 from homeassistant.components import assist_pipeline
@@ -14,7 +15,7 @@ from homeassistant.core import Context, callback
 
 from test_touchpoints import _gone
 from voice_home import home, log  # noqa: F401 - home is a fixture.
-from custom_components.assist_improver import touchpoints
+from custom_components.assist_improver import replay, touchpoints
 
 
 def requests(turn):
@@ -275,3 +276,19 @@ async def test_a_call_of_the_homes_own_is_never_taken_for_a_turns(home):
     await asyncio.wait_for(rang.wait(), 10)
     timed, lit = await home.turns()
     assert len(heard) == 2 and timed["actions"] == [] and log(lit) == turning("on", "light.desk_lamp")
+
+
+@pytest.mark.asyncio
+async def test_todays_setup_has_what_the_home_taught_home_assistants_own_commands(home):
+    """Every custom sentence file as it is, and the sentences and intents of configuration.yaml."""
+    folder, quiet = Path(home.hass.config.config_dir), {"Quiet": {"speech": {"text": "Hushed."}}}
+    (folder / "custom_sentences" / "en").mkdir(parents=True)
+    (folder / "custom_sentences" / "en" / "odd.yaml").write_bytes(b"intents: [\xff")
+    (folder / "configuration.yaml").write_text(
+        "conversation:\n  intents:\n    Quiet: [hush now]\n"
+        "intent_script:\n  Quiet:\n    speech:\n      text: Hushed.\n")
+    await home.has("intent_script", quiet)
+    found = await replay.setup_now(home.hass)
+    assert found["sentences"] == {"en/odd.yaml": "intents: [\ufffd"}
+    assert [found["helpers"][k]["yaml"] for k in ("conversation", "intent_script")] == [
+        {"conversation": {"intents": {"Quiet": ["hush now"]}}}, {"intent_script": quiet}]

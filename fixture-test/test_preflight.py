@@ -265,7 +265,7 @@ def test_the_improvers_own_tool_is_filing_not_an_integration_to_set_up():
     turn = prepared_recording()["turns"][0]
     today = {"tools": ["intent__HassTurnOn", "homeassistant__GetLiveContext", "assist_improver__file_improvement",
                        "light__HassLightSet"], "timers": []}  # Assist's tools at home.
-    assert seed_options(today, turn) == {"integrations": ["light"], "timer_device": None, "filing": True}
+    assert seed_options(today, turn) == {"timer_device": None, "filing": True}
 
 
 def test_deploy_runs_the_preflight_first_and_stops_on_a_failure():

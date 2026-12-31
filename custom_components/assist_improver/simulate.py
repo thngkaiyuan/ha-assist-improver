@@ -126,8 +126,9 @@ UNSEEN = ("name", "original_name", "aliases")
 def setup_digest(today):
     """What a plan carries of the setup its replay runs on (DETAILS P6.7.1): a digest of what a replay depends on in it
     (replay.today's): what the sandbox is seeded with besides the devices' states (sandbox.seeded, and setup_of's
-    entries, helpers and actions), not how what Assist can't see is named; and the assistant's provider and settings
-    (its subentry's data), never its provider entry's data or options, which hold its credentials."""
+    entries, helpers, custom sentences and actions), not how what Assist can't see is named; and the assistant's
+    provider and settings (its subentry's data), never its provider entry's data or options, which hold its
+    credentials."""
     home, states = seeded(today["home"]), today["home"].get("states") or {}
     exposed = {e for e, on in (home.get("exposure") or {}).items() if on}
     entities = {e: {k: v for k, v in x.items() if e in exposed or k not in UNSEEN} for e, x in home["entities"].items()}
@@ -140,7 +141,7 @@ def setup_digest(today):
                             "all": sorted({*entities, *states})},
                    "assistant": plain({"domain": entry["domain"], "settings": entry["subentries"][0].get("data")}),
                    **{k: today[k] for k in ("tools", "timers")},
-                   **{k: today.get(k) for k in ("entries", "helpers", "services")}})
+                   **{k: today.get(k) for k in ("entries", "helpers", "sentences", "services")}})
 
 
 def before_plan(recording, today, attempt=1):

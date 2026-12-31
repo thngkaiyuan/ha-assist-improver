@@ -11,7 +11,9 @@ sandbox runs in a replay worker of its own (worker.py); the real instance only d
 (simulate.Trial).
 """
 
+from contextlib import suppress
 from copy import deepcopy
+from pathlib import Path
 
 from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
@@ -34,6 +36,7 @@ from .touchpoints import Broken, get, guarded, relied_on, report
 from .trace import span
 from .worker import Refused, RemoteSandbox, WorkerError, context_data
 
+SENTENCES = {"conversation", "intent_script"}  # What teaches Home Assistant's own commands more of them in YAML.
 GONE = "The assistant this conversation used is no longer set up, so it can't be replayed."
 
 
@@ -223,13 +226,23 @@ def _pipeline_now(hass, recording):
         return None
 
 
+def _sentences(folder):
+    """The home's custom sentence files, as they are, by path: what's wrong with one Home Assistant says, in a sandbox
+    as at home."""
+    found = {}
+    for path in sorted(folder.rglob("*.yaml")):
+        with suppress(OSError):
+            found[str(path.relative_to(folder))] = path.read_text(encoding="utf-8", errors="replace")
+    return found
+
+
 async def setup_now(hass):
     """Today's setup, as a replay and code's checks seed a sandbox with it (DETAILS P6.2.4): the household's Home
     Assistant as the recorder reads a home (snapshot.py); the tools Home Assistant's Assist has there, as the household's
     own conversations get them (an improver role's never file); the devices that run timers; and what a sandbox sets up
     beyond the home (sandbox.setup_of): each config entry (its integration, title and whether it's disabled), each
-    storage or YAML helper the home has (an integration of Home Assistant's helper type with no config flow: a toggle,
-    a timer), with its storage and its configuration.yaml part, and every action, by whether it answers."""
+    storage or YAML helper the home has (_helpers), its custom sentence files, and every action, by whether it
+    answers."""
     from homeassistant.components.intent import async_device_supports_timers
     from homeassistant.helpers import device_registry as dr
     read = taken(hass)
@@ -246,7 +259,8 @@ async def setup_now(hass):
     services = {domain: {service: hass.services.supports_response(domain, service).value for service in found}
                 for domain, found in hass.services.async_services().items()}
     return {"home": await hass.async_add_executor_job(_home, read), "tools": tools, "timers": timers,
-            "entries": plain(entries), "helpers": await _helpers(hass, read), "services": services}
+            "entries": plain(entries), "helpers": await _helpers(hass, read), "services": services,
+            "sentences": await hass.async_add_executor_job(_sentences, Path(hass.config.path("custom_sentences")))}
 
 
 def _home(read):
@@ -258,19 +272,19 @@ def _home(read):
 
 
 async def _helpers(hass, read):
-    """The home's storage and YAML helpers (setup_now): {domain: {storage: its store as Home Assistant keeps it, yaml:
-    its part of configuration.yaml}}."""
+    """The home's storage and YAML helpers (setup_now): each integration of Home Assistant's helper type with no config
+    flow it has (a toggle, a timer), and what its own commands are configured with, SENTENCES: {domain: {storage: its
+    store as Home Assistant keeps it, yaml: its part of configuration.yaml}}."""
     import json
-    from pathlib import Path
     from homeassistant import config as conf_util
     from homeassistant.loader import async_get_loaded_integration
     used = {s.entity_id.split(".", 1)[0] for s in read["states"]} | {e.domain for e in read.get("entries") or ()}
     found, folder = {}, None
     with guarded(hass, "storage_folder"):  # Without it, helpers are set up with no store: none of their items.
         folder = get(hass, "storage_folder")
-    for domain in sorted(used & hass.config.components):
+    for domain in sorted((used | SENTENCES) & hass.config.components):
         integration = async_get_loaded_integration(hass, domain)
-        if integration.integration_type == "helper" and not integration.config_flow:
+        if domain in SENTENCES or integration.integration_type == "helper" and not integration.config_flow:
             path = Path(hass.config.path(folder, domain)) if folder else None
             found[domain] = {"storage": await hass.async_add_executor_job(
                 lambda p=path: json.loads(p.read_text()) if p and p.is_file() else None)}
