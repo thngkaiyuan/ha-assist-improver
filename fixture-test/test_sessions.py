@@ -85,6 +85,9 @@ def test_a_change_applies_to_what_its_devices_heard_and_what_is_asked_of_the_roo
         s.briefs["talkaaaa"] = {**talk, "heard_by": [], "entities": [], "words": [], **of_it}
         found = s.where_it_applies_to({"changes": [moved]})["sessions"]
         assert [r["touches"] for r in found] == ([touches] if touches else []), of_it
+    record = make_recording()  # What heard a session: the device, and its satellite, each request names.
+    record["turns"][1]["heard_by"] = {"device_id": "post", "satellite_id": "assist_satellite.post"}
+    assert session_set.brief(SessionView(record), "talkaaaa1")["heard_by"] == ["assist_satellite.post", "fixture-phone"]
 
 
 @pytest.mark.asyncio
@@ -110,14 +113,15 @@ async def test_regression_replays_only_the_sessions_a_change_could_affect(monkey
 
 @pytest.mark.asyncio
 async def test_the_same_request_said_every_evening_is_checked_and_listed_once(monkeypatch):
-    """The newest stands for them; one said elsewhere, or whose calls said something else, is another. What the home did
-    meanwhile (a sensor of the hall's, one evening) makes none."""
-    s = household(*[(f"evening{n}", FIRST, False) for n in range(5)])
+    """The newest stands for them; one said elsewhere, or whose calls said something else or never reached the change's
+    device, is another. What the home did meanwhile (a sensor of the hall's, one evening) makes none."""
+    s = household(*[(f"evening{n}", FIRST, False) for n in range(6)])
     for n, b in enumerate(sorted(s.briefs)):
         s.briefs[b] |= {"started": f"2026-03-0{9 - n}T20:00:00+00:00"}
     s.briefs["evening1"]["entities"].append("binary_sensor.hall_motion")
     s.briefs["evening3"]["heard_by"] = ["hall-speaker"]
     s.briefs["evening4"]["domains"] = ["fan"]
+    s.briefs["evening5"]["entities"] = []
     replayed = []
 
     async def replay_calls(recording, today, setup=None):
@@ -127,9 +131,10 @@ async def test_the_same_request_said_every_evening_is_checked_and_listed_once(mo
     found = await evidence.Evidence(s, recorded_today(make_recording())).check(
         {"goals": [], "changes": [{"kind": "registry", "entity_id": TARGET, "area_id": "fixture_area"}]})
     signals = found["resolution_signals"]
-    assert sorted(set(replayed)) == ["evening0", "evening3", "evening4"] and signals["sessions_checked"] == 5
+    assert sorted(set(replayed)) == ["evening0", "evening3", "evening4", "evening5"]
+    assert signals["sessions_checked"] == 6
     assert {(r["session"], r["conversations"]) for r in signals["resolving_differently"]} == {
-        ("evening0", 3), ("evening3", 1), ("evening4", 1)}
+        ("evening0", 3), ("evening3", 1), ("evening4", 1), ("evening5", 1)}
 
 
 @pytest.mark.asyncio
