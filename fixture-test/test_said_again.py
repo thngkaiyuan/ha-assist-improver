@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.components import assist_pipeline
+from homeassistant.components.assist_pipeline.pipeline import KEY_ASSIST_PIPELINE
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.intent import async_register_timer_handler
 from homeassistant.core import Context
@@ -211,6 +212,27 @@ async def test_with_a_change_the_voice_assistants_ai_answers_what_home_assistant
     assert test["validated"] and not provider.blocks and test["provider"]["subentry_id"] == "fixture-ai"
     assert [runtime.replays.items[test[k]["plan"]]["steps"][0]["answered_by"] for k in ("before", "after")] == [
         SENTENCE, AI]
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_two_voice_assistants_heard_is_tested_and_checked_with_the_same_ai(
+        home, provider):  # noqa: F811
+    """Begun at one with no AI and gone on with at one with an AI, Home Assistant answering both: what a change leaves
+    it unable to do goes to that AI, in a test and in code's check alike."""
+    await home.with_a_provider(provider)
+    alone = await home.hass.data[KEY_ASSIST_PIPELINE].pipeline_store.async_create_item({
+        **{k: v for k, v in assist_pipeline.async_get_pipeline(home.hass).to_json().items() if k != "id"},
+        "name": "Alone", "conversation_engine": OURS})
+    await home.said("turn on the hall lamp", at="Study", pipeline_id=alone.id)
+    await home.said(DESK[0], at="Study")
+    record = await home.over()
+    plan, today = await simulate.planned(home.hass, record)
+    unseen = setup_from_changes([of("desk", expose=False)], source=today["home"], prompt=None, scripts={})
+    provider.blocks = [[{"type": "text", "text": "I can't see it."}]]
+    found = await simulate.Trial(home.hass, plan, record, today, setup=unseen).run()
+    assert [s["answered_by"] for s in found["steps"]] == [OURS, AI], found["error"]
+    checked = await evidence.replay_calls(record, today, unseen)
+    assert [came["answered_by"] for _, what, came in checked if "said" in what] == [NOT_AI[OURS], "the AI"]
 
 
 @pytest.mark.asyncio

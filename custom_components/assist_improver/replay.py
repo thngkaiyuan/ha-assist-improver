@@ -308,13 +308,20 @@ async def _helpers(hass, read):
     return found
 
 
-async def today(hass, agent_id, turns=()):
-    """Today's setup for replaying a conversation of this AI (setup_now), with it as it's set up now (assistant:
-    assistant_of's) and as a plan keeps it (provider). With no agent_id, none answered it: the AI its voice assistant
-    has now, which a change may have answer; neither where it has none. CaseError when it's no longer set up."""
+def said_to(today, turns):
+    """The agent a conversation (its turns: cases.recording_turns) is said to again: the AI that answered it, else the
+    first its voice assistants have now, which a change may have answer, else Home Assistant's own."""
+    voices = [voice_now(today, t) for t in turns]
+    return next(filter(is_ai, [*(t["answered_by"] for t in turns), *(v["conversation_engine"] for v in voices if v)]),
+                HOME_ASSISTANT)
+
+
+async def today(hass, turns):
+    """Today's setup for replaying a conversation (setup_now; turns: cases.recording_turns), with the AI it's said to
+    (said_to) as it's set up now (assistant: assistant_of's) and as a plan keeps it (provider): neither where there's
+    none. CaseError when it's no longer set up."""
     found = await setup_now(hass)
-    agent_id = agent_id or next((v["conversation_engine"] for t in turns if (v := voice_now(found, t))), HOME_ASSISTANT)
-    if not is_ai(agent_id):
+    if not is_ai(agent_id := said_to(found, turns)):
         return {**found, "assistant": None, "provider": {}}
     assistant = assistant_of(hass, agent_id)
     subentry = assistant["entry"]["subentries"][0]

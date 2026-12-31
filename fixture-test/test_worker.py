@@ -237,8 +237,8 @@ async def test_a_turns_answer_from_the_worker_process_carries_what_a_replay_keep
     client.blocks = [[{"type": "tool_use", "id": "off", "name": "intent__HassTurnOff",
                        "input": {"name": "Fixture relay", "domain": ["switch"]}}],
                      [{"type": "text", "text": "Done."}], [{"type": "text", "text": "Ok."}]]
-    one, two = recording_turns(record)[:2]
-    home = SandboxHome(hass, record, one, "fixture-turns", await replay.today(hass, agent.entity_id), watch=[TARGET])
+    one, two = turns = recording_turns(record)[:2]
+    home = SandboxHome(hass, record, one, "fixture-turns", await replay.today(hass, turns), watch=[TARGET])
     try:
         agent_id = await home.load_assistant()
         first = await home.turn(one, agent_id, home.id)
@@ -619,7 +619,7 @@ async def test_an_assistant_from_a_custom_integration_answers_in_the_worker_by_i
                                            suggested_object_id="fixture", config_entry=entry,
                                            config_subentry_id="fixture-anthropic")
     turn = recording_turns(record)[0]
-    home = SandboxHome(hass, record, turn, "improver-replay-custom", await replay.today(hass, "conversation.fixture"))
+    home = SandboxHome(hass, record, turn, "improver-replay-custom", await replay.today(hass, [turn]))
     try:
         agent = await home.load_assistant()
         found = await home.turn(turn, agent, "improver-replay-custom")

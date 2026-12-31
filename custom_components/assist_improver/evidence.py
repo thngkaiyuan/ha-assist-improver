@@ -41,7 +41,7 @@ from .changes import RESOLVING, changed, setup_from_changes
 from .exploration import SessionView
 from .failures import contained
 from .instructions import is_edit, ran_with
-from .replay import as_said, llm_context, setup_now, voice_now
+from .replay import as_said, llm_context, said_to, setup_now
 from .sandbox import GAP_SECONDS, SANDBOX_KEY, Sandbox, observe, run_turn, seed, seed_options, set_up, setup_of
 from .serialization import plain
 from .sessions import alike, applies
@@ -166,10 +166,8 @@ async def _replay(recording, today, setup=None):
     """In the worker: replay_calls."""
     recording = on_today(recording, today["home"])
     turns, view, out = recording_turns(recording), SessionView(recording), []
-    # Said as a test says them (replay.today): to the AI that answered, or that the voice assistant has now, if any.
-    engines = [(voice_now(today, t) or {}).get("conversation_engine", HOME_ASSISTANT) for t in turns]
-    agent = AI if any(map(is_ai, [*(t["answered_by"] for t in turns), *engines])) else HOME_ASSISTANT
-    today["home"].setdefault("states", {})[AI] = {  # Its stand-in, which can control the home (1).
+    agent = AI if is_ai(said_to(today, turns)) else HOME_ASSISTANT
+    today["home"].setdefault("states", {})[AI] = {  # The AI's stand-in, which can control the home (1).
         "state": "unknown", "attributes": {"supported_features": 1}}
     sandbox = await _start(recording, turns[0], today, setup)
     try:

@@ -102,19 +102,18 @@ def engine_version(folder):
 REPLAY_ENGINE = engine_version(Path(__file__).parent)  # Read once, as the integration loads (off HA's event loop).
 
 
-def agent_of(recording):
-    """The AI that answered a conversation (its entity id), or None where Home Assistant answered it all itself.
-    Untestable (conversation) when it can't be replayed."""
+def turns_of(recording):
+    """A conversation's turns as its replays say them (cases.recording_turns). Untestable (conversation) when it can't
+    be replayed."""
     if "practice" in recording:  # Left by earlier versions: its devices were simulated, so there's nothing to match.
         raise Untestable("It can't be replayed: it was recorded in sandbox mode", conversation=True)
     try:
         turns = recording_turns(recording)
     except CaseError as err:
         raise Untestable(str(err), conversation=True) from err
-    agents = {t["answered_by"] for t in turns if is_ai(t["answered_by"])}
-    if len(agents) > 1:
+    if len({t["answered_by"] for t in turns if is_ai(t["answered_by"])}) > 1:
         raise Untestable("More than one AI answered this conversation, so it can't be replayed.", conversation=True)
-    return next(iter(agents), None)
+    return turns
 
 
 # What of an entity Assist can't see a replay doesn't depend on: how it's named, and whether it has a state now.
@@ -145,8 +144,8 @@ def before_plan(recording, today, attempt=1):
     """The replay without a change: the whole recorded conversation, said to its assistant in today's setup (today:
     replay.today's). It doesn't depend on the goals, so a conversation has one per setup and try (attempt: 1 to TRIES,
     P6.6.6). Untestable (conversation) when it can't be replayed."""
-    agent, options, notes = agent_of(recording), today["provider"].get("options") or {}, []
-    if any(map(hosted, recording_turns(recording))):
+    turns, options, notes = turns_of(recording), today["provider"].get("options") or {}, []
+    if any(map(hosted, turns)):
         notes.append("hosted_tools_run_at_the_provider; their_receipts_are_outside_receipts")
     if today["provider"].get("domain") not in (None, *TESTED_PROVIDERS):
         notes.append("provider_not_yet_tested_for_replay")
@@ -154,9 +153,9 @@ def before_plan(recording, today, attempt=1):
         notes.append("hosted_tools_kept_on; provider_execution_is_not_intercepted_by_HA")
     plan = {"kind": "before", "try": attempt, "recording_id": recording["id"], "recording_digest": digest(recording),
             "core_version": CORE_VERSION, "replay_engine": REPLAY_ENGINE, "setup": setup_digest(today),
-            "agent_id": agent, "provider": deepcopy(today["provider"]),
+            "provider": deepcopy(today["provider"]),
             "expected_effects": "recorded_changes",  # What a turn's effects are compared with.
-            "user_inputs": [t["messages"][0]["content"] for t in recording_turns(recording)], "notes": notes}
+            "user_inputs": [t["messages"][0]["content"] for t in turns], "notes": notes}
     plan["id"] = digest(plan)
     return plan
 
@@ -172,9 +171,9 @@ async def planned(hass, recording):
     """(before, today): today's setup for replaying a conversation (replay.today), read once for its baseline and
     the tests compared with it, and its replay without a change on it (before_plan). Untestable (conversation) when
     it can't be replayed."""
-    agent = await hass.async_add_executor_job(agent_of, recording)
+    turns = await hass.async_add_executor_job(turns_of, recording)
     try:
-        today = await setup_today(hass, agent, recording["turns"])
+        today = await setup_today(hass, turns)
     except CaseError as err:
         raise Untestable(str(err), conversation=True) from err
     return await hass.async_add_executor_job(before_plan, recording, today), today  # Its digest reads it all.
@@ -1004,5 +1003,6 @@ async def replay_recording(hass, recorder, recording_id, last_turn=1):
     recording = await recorder.export(recording_id)
     plan, today = await planned(hass, recording)
     found = await Trial(hass, plan, on_today(recording, today["home"]), today, through=last_turn).run()
-    return {"agent_id": plan["agent_id"], "model": (plan["provider"].get("options") or {}).get("chat_model"),
+    return {"agent_id": today["assistant"] and today["assistant"]["agent"]["entity_id"],
+            "model": (plan["provider"].get("options") or {}).get("chat_model"),
             **{k: v for k, v in found.items() if k != "plan"}}

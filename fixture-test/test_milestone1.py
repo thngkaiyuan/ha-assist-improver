@@ -292,9 +292,9 @@ async def test_a_recording_from_another_ha_version_replays_like_any_other(effect
     """A replay runs on today's Home Assistant, whichever version recorded the conversation (DETAILS P6.2.4)."""
     import homeassistant.const
     from recordings import make_recording
-    from custom_components.assist_improver.simulate import agent_of
+    from custom_components.assist_improver.simulate import turns_of
     monkeypatch.setattr(homeassistant.const, "__version__", "2099.1.0")
-    assert agent_of(make_recording()) == "conversation.fixture"  # Recorded on 2026.10.2.
+    assert len(turns_of(make_recording())) == 4  # Recorded on 2026.10.2.
     assert effect_guards == []
 
 

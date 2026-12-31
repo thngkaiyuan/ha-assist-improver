@@ -17,6 +17,7 @@ from test_changeset import _original_async_call
 from test_milestone1 import fake_entry
 from voice_home import Home, Lamp
 from custom_components.assist_improver import measures, replay, simulate
+from custom_components.assist_improver.cases import recording_turns
 
 
 class Switch(SwitchEntity):
@@ -216,4 +217,4 @@ async def test_a_household_line_isnt_tested_where_no_ai_would_read_it(hass, monk
     line = {"kind": "preference", "for": "everyone", "text": "The anglepoise is the desk lamp."}
     with pytest.raises(simulate.CaseError, match="No AI answers this conversation"):
         simulate.setup_for({"changes": [entity("light.desk_lamp", aliases=["anglepoise"]), line]}, record,
-                           await replay.today(hass, None, record["turns"]), hass)
+                           await replay.today(hass, recording_turns(record)), hass)

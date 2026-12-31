@@ -155,7 +155,7 @@ async def test_no_config_entrys_data_or_options_are_read_but_the_answering_provi
     assert source["states"]["sensor.fixture_phone_geocoded_location"]["attributes"]["Location"] == [40.7128, -74.006]
     assert (await setup_now(hass))["home"]["states"]["camera.porch"]
     SessionView({**recording, "status": "session_expired"}).overview()
-    assistant = (await today(hass, "conversation.fixture"))["assistant"]["entry"]
+    assistant = (await today(hass, [{"answered_by": "conversation.fixture"}]))["assistant"]["entry"]
     assert (assistant["entry_id"], assistant["data"]) == (mine.entry_id, {"api_key": "DO_NOT_RECORD"})
     shared = exported(recording)
     for secret in ("t0k3n", "sk-in-the-subentry", "resolved-from-secrets", "51.5072", "-0.1276", "48.8566", "2.3522",

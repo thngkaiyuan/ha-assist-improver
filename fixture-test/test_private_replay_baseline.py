@@ -67,14 +67,14 @@ async def test_a_stored_conversation_replays_as_its_baseline_says(hass, monkeypa
     stores = private(*STORES, on_demand=request.config)
     from custom_components.assist_improver.cases import CaseError
     from custom_components.assist_improver.retention import unpack
-    from custom_components.assist_improver.simulate import Untestable, agent_of
+    from custom_components.assist_improver.simulate import Untestable, turns_of
     from test_simulate import replayed_as_it_went
     record = unpack(json.loads((stores / f"assist_improver.session_{conversation}").read_text())["data"])
     if record.get("compact"):
         COMPACTED.add(conversation)
     started = retired()
     try:
-        agent_of(record)  # What Simulate itself says can't replay, before the stand-in is set up.
+        turns_of(record)  # What Simulate itself says can't replay, before the stand-in is set up.
         for turn in record["turns"]:  # The stand-in reads the model as Anthropic's options name it.
             options = turn["prepared"]["provider_config"][0]["options"]
             options.setdefault("chat_model", options.get("model"))

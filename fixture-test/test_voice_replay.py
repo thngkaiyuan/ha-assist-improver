@@ -396,7 +396,7 @@ async def test_a_worker_says_each_turn_where_the_recording_says_it_was_said(
         "actions": [{"set_conversation_response": "{{ trigger.device_id }}, {{ trigger.satellite_id }}"}]}])
     client.blocks = [[{"type": "text", "text": "Hello."}], [{"type": "text", "text": "It's on."}]]
     turns = recording_turns(record)
-    today = {**await replay.today(hass, agent.entity_id), "voices": {}, "sentences": {"en/press.yaml": (
+    today = {**await replay.today(hass, turns), "voices": {}, "sentences": {"en/press.yaml": (
         "language: en\nintents:\n  HassTurnOff:\n    data:\n      - sentences: [again off then on]\n"
         "        slots: {name: Fixture relay}\n")}}
     at = replay.SandboxHome(hass, record, turns[0], "fixture-voice", today)

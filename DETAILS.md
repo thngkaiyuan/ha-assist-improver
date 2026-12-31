@@ -478,10 +478,10 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     the conversation, as it would happen in the user's HA setup today.")
   - **P6.2.2 The household's own assistant.** A replay runs on the AI that answered the conversation, with its settings
     as they are now, on a copy, with nothing for the household to configure; where Home Assistant answered it all
-    itself, on the AI its voice assistant has today, so a test shows one that answers with the change, or on none where
-    it has none. Assist's ordinary settings stay untouched. If the assistant is gone, or two AIs answered, the
-    conversation can't be replayed. (Kai, 2026-10-23: "the less we ask users to configure, the better"; Kai,
-    2026-11-05; ROADMAP.md; MILESTONE-6.md)
+    itself, on the AI its voice assistant has today (the first with one, where two heard it), so a test shows one that
+    answers with the change, or on none where it has none. Code's checks (P6.9) go by the same. Assist's ordinary
+    settings stay untouched. If the assistant is gone, or two AIs answered, the conversation can't be replayed. (Kai,
+    2026-10-23: "the less we ask users to configure, the better"; Kai, 2026-11-05; ROADMAP.md; MILESTONE-6.md)
   - **P6.2.3 Any provider.** Any model provider can replay, through the household's existing HA integration.
     Anthropic and OpenRouter are tested; another provider replays with a "not yet tested with this provider" label
     instead of being refused. (Kai, 2026-10-22; ROADMAP.md; MILESTONE-6.md; README.md)
