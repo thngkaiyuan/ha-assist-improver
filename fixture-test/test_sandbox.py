@@ -1110,6 +1110,41 @@ async def test_a_to_do_list_keeps_its_items_and_takes_each_change_and_a_media_pl
 
 
 @pytest.mark.asyncio
+async def test_the_shopping_list_is_home_assistants_own_with_what_was_on_it_then(hass, effect_guards):
+    """Home Assistant's Shopping List has commands of its own, which no stand-in has: the sandbox sets it up for real
+    (DETAILS P11.8), with the items it had as the conversation started, not today's, where what the conversation put
+    there may already be; in their order, the done ones done, one that shares its name with another too."""
+    from homeassistant.components import conversation
+    items = lambda *names: {"todo.list": {"items": [  # noqa: E731
+        {"uid": f"{n}", "summary": name.strip("-"), "status": "completed" if name[0] == "-" else "needs_action"}
+        for n, name in enumerate(names)]}}
+    today = kept_home({**home(**{"todo.list": ("2", {"friendly_name": "Shopping list"})}), "entities": {
+        "todo.list": {"platform": "shopping_list", "unique_id": "own", "config_entry_id": "own"}},
+        "todo": items("Milk", "Bread")})
+    then = {**today, "states": {"todo.list": {**today["states"]["todo.list"], "state": "1"}},
+            "todo": items("Milk", "-Milk", "-Eggs")}
+    sandbox = await started(at_moment(today, then), "UTC", {"entries": {
+        "own": {"domain": "shopping_list", "title": "Shopping list", "disabled_by": None}}})
+
+    async def shop(h):
+        async def listed():
+            found = await h.services.async_call("todo", "get_items", {"entity_id": "todo.list"}, blocking=True,
+                                                return_response=True)
+            return [(i["summary"], i["status"]) for i in found["todo.list"]["items"]], h.states.get("todo.list").state
+        was = await listed()
+        said = await conversation.async_converse(h, "add bread to the list", None, Context(), language="en",
+                                                 agent_id=conversation.HOME_ASSISTANT_AGENT)
+        return was, said.response.speech, await listed()
+    try:
+        (was, count), answered, (now, after) = await sandbox.run(shop)
+    finally:
+        await sandbox.stop()
+    assert was == [("Milk", "needs_action"), ("Milk", "completed"), ("Eggs", "completed")] and count == "1"
+    assert answered["plain"]["speech"] == "Added bread" and now == [*was, ("bread", "needs_action")] and after == "2"
+    assert sandbox.unsimulated == [] and effect_guards == []
+
+
+@pytest.mark.asyncio
 async def test_a_gap_whose_waits_cant_pass_at_once_takes_its_real_seconds_then_the_clock_is_at_the_turns_time(
         hass, effect_guards, monkeypatch):
     """A job of Home Assistant's keeps running, so the sandbox's clock can't move on by itself: the gap to a turn an

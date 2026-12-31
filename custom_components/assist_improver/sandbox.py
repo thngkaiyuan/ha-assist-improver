@@ -58,8 +58,9 @@ SANDBOX_LOG_LIMIT = 200
 GAP_SECONDS = 30
 # Integrations a sandbox sets up for real (DETAILS P11.8), besides homeassistant, intent and llm (start), the storage
 # and YAML helpers the home has (setup_now's), the entity domains (PLATFORMS, and the stand-ins' own), and the improver
-# for its Assist tools (seed's filing); each with what Home Assistant sets up with it, its manifest's dependencies.
-CORE = ("conversation", "assist_pipeline", "sun", "script", "automation", "scene")
+# for its Assist tools (seed's filing); each with what Home Assistant sets up with it, its manifest's dependencies. The
+# Shopping List only where the home has it: Home Assistant's, with commands of its own.
+CORE = ("conversation", "assist_pipeline", "sun", "script", "automation", "scene", "shopping_list")
 # The entity domains Home Assistant sets up in any home, whatever devices it has, so its own commands know of each: all
 # but a calendar's and a to-do list's, which come with a device (its bootstrap's DEFAULT_INTEGRATIONS). An image
 # processor has no stand-in (standin.standable): its action is one beyond the home (_outside).
@@ -525,6 +526,14 @@ async def seed(hass, *, person=None, timer_device=None, filing=False, scripts=No
     for entry_id, entry in (setup.get("entries") or {}).items():  # A core integration's own entry (the sun's).
         if entry["domain"] in CORE and not entry.get("disabled_by"):
             await set_up(hass, entry["domain"], by=lambda: hass.config_entries.async_add(_entry(entry_id, entry)))
+    for entity_id in filter(hass.states.get, source.get("todo") or {}):  # The Shopping List's, the only one here yet.
+        call, had = functools.partial(hass.services.async_call, blocking=True), source["todo"][entity_id]["items"]
+        for item in had:
+            await call("shopping_list", "add_item", {"name": item["summary"]})
+        made = await call("todo", "get_items", {"entity_id": entity_id}, return_response=True)
+        for item, was in zip(made[entity_id]["items"], had):
+            if was["status"] == "completed":
+                await call("todo", "update_item", {"entity_id": entity_id, "item": item["uid"], "status": "completed"})
     platforms = {p.value for p in Platform}
     # The home's own scenes and helpers come before the stand-ins: Home Assistant sets an integration up once, so one a
     # stand-in's entity brought in would never get the home's. And before _outside, which would take their actions.
