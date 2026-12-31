@@ -90,6 +90,19 @@ def test_a_change_applies_to_what_its_devices_heard_and_what_is_asked_of_the_roo
     assert session_set.brief(SessionView(record), "talkaaaa1")["heard_by"] == ["assist_satellite.post", "fixture-phone"]
 
 
+@pytest.mark.parametrize("name, request_, found", [
+    ("Den", "Water the garden", False), ("Den", "Turn off the lights in the den", True), ("Den", "Den lights off", True),
+    ("Den", "Close the den's blinds", True), ("Küche", "Küchenlicht an", True), ("Bad", "Schlafbad heizen", False),
+    ("Éden", "Bonjour à l'éden", True), ("寝室", "今すぐ寝室の電気を消して", True), ("거실", "우리거실 불 꺼", True)])
+def test_a_name_or_an_area_is_found_where_a_word_starts(name, request_, found):
+    """A Latin letter right before it rules it out, and nothing else does: some scripts write no spaces."""
+    b = {"entities": [], "heard_by": [], "words": [], "requests": [request_], "live_context": False, "domains": []}
+    for kind in ("names", "areas"):
+        fp = {"devices": set(), "names": set(), "areas": set(), "exposure": False, kind: {"attic", name.casefold()}}
+        for said in (b, {**b, "requests": [], "words": ["upstairs", request_.casefold()]}):
+            assert session_set.applies(said, fp) == (f"their {kind}" if found else None), kind
+
+
 @pytest.mark.asyncio
 async def test_regression_replays_only_the_sessions_a_change_could_affect(monkeypatch):
     s = household(("roughaa01", FIRST, True), ("smoothaa1", "Relay off.", False), ("elsewhra1", "Kitchen on.", False))

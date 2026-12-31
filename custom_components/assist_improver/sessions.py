@@ -16,6 +16,7 @@ Why each piece is there (what it helps the roles do):
 """
 
 from collections import Counter, OrderedDict
+import re
 
 from homeassistant.helpers.storage import Store
 
@@ -344,11 +345,11 @@ def applies(b, fp):
     None."""
     if fp["devices"] & {*b["entities"], *b["heard_by"]}:
         return "its devices"
-    text = b["words"] + [r.casefold() for r in b["requests"]]
-    if any(n in t for n in fp["names"] for t in text):
-        return "their names"
-    if any(a in t for a in fp["areas"] for t in text):
-        return "their areas"
+    text = "\n".join([*b["words"], *(r.casefold() for r in b["requests"])])
+    for kind in ("names", "areas"):  # Where a word starts, which only a Latin letter right before one rules out: "den"
+        # isn't in "garden", "küche" is in "küchenlicht", and one in a script without spaces is found.
+        if fp[kind] and re.search(f"(?<![a-zà-öø-ɏḁ-ỿ])({'|'.join(map(re.escape, fp[kind]))})", text):
+            return f"their {kind}"
     if b.get("assistant_target") and b["assistant_target"] in fp.get("assistants", ()):
         return "its assistant's instructions"
     if fp["exposure"] and (b["live_context"] or fp["domains"] & set(b["domains"])):
