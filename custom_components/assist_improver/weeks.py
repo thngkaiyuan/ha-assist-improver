@@ -84,11 +84,12 @@ def _pattern(item):
 
 
 def _sentence(command):
-    """A sentence trigger's words as someone says them: the first of each choice, without what's optional ("(I'm|I am)
-    off to bed [now]" is "I'm off to bed")."""
-    while (said := re.sub(r"\[[^][()]*\]|\(([^][()|]*)[^][()]*\)", r"\1", command)) != command:  # The innermost first.
-        command = said
-    return " ".join(command.split())
+    """A sentence trigger's words as someone says them, the first of each choice: "(I'm|I am) off to bed [now]" is "I'm
+    off to bed now"."""
+    said, left = f"({command})", None
+    while said != left:  # The innermost brackets first.
+        said, left = re.sub(r"[\[(]([^][()|]*)[^][()]*[\])]", r"\1", said), said
+    return " ".join(said.replace(";", " ").split())
 
 
 def _kind(item):
@@ -267,7 +268,8 @@ def _only_said(config):
 def reviewed(hass, item):
     """Each automation an improvement changes, as its review shows it: {name, change (new, edited, on or off), when,
     if, and its week (week) once it ran, or failed: true when it couldn't; neither for one that runs only when someone
-    says its words}. Before its week ran (or for one that couldn't start), from its changes as proposed."""
+    says its words, unless the change drops runs it had}. Before its week ran (or for one that couldn't start), from
+    its changes as proposed."""
     found = item.get("week") or {}
     automations = found.get("automations") or [
         {"id": c.get("id"), **({"on": c["on"]} if "on" in c else {"config": c.get("config") or {}})}
@@ -280,11 +282,12 @@ def reviewed(hass, item):
         shown = {"name": config.get("alias") or str(automation["id"]), "change": change,
                  **(words(hass, config) if config else {"when": "", "if": None})}
         out.append(shown)
-        if _only_said(config):
+        week_ = automation.get("week")
+        if _only_said(config) and not (week_ and week_["runs"]):
             continue
         if found.get("failed"):
             shown["failed"] = True
-        elif week_ := automation.get("week"):
+        elif week_:
             shown["week"] = {**week_, "runs": [{**r, "changed": "; ".join(_changed(hass, c) for c in r["changed"])
                                                 or "nothing changed"} for r in week_["runs"]]}
     return out

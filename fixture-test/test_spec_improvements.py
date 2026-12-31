@@ -994,8 +994,12 @@ async def test_a_runs_automation_weeks_run_side_by_side_within_one_budget(home, 
      "At 23:00 or when Hall motion changes to off for 10 minutes"),
     ([{"trigger": "conversation", "command": ["(I'm|I am) (off|going) to bed [now]", "[[my ]dear ]house, good night",
                                               "play {album} (in|on) the (living|dining) room[ speaker]"]}],
-     "When someone says “I'm off to bed” or “house, good night” or “play {album} in the living room”"),
-], ids=["every-5-minutes", "every-minute", "on-the-hour", "every-2-hours-at-30", "either-trigger", "said"])
+     "When someone says “I'm off to bed now” or “my dear house, good night” or “play {album} in the living room speaker”"),
+    ([{"trigger": "conversation", "command": ["good night|bed time", "(lights off;please)",
+                                              "how (warm|hot) is [it in] [the] study", 911]}],
+     "When someone says “good night” or “lights off please” or “how warm is it in the study” or “911”"),
+], ids=["every-5-minutes", "every-minute", "on-the-hour", "every-2-hours-at-30", "either-trigger", "said",
+        "said-in-other-forms"])
 @pytest.mark.asyncio
 async def test_when_an_automation_runs_reads_as_a_sentence(home, triggers, when):
     """DETAILS P12.2.24: its triggers, any of which runs it, in words a person says."""
@@ -1018,6 +1022,15 @@ def test_an_automation_only_words_set_off_shows_no_week_and_one_the_time_sets_of
     assert [(a["name"], a["when"], "week" in a or "failed" in a) for a in shown] == [
         ("Said", "When someone says “good night”", False),
         ("Said or late", "When someone says “good night” or at 23:00", True)]
+
+
+def test_an_edit_from_a_time_to_words_still_shows_the_runs_it_drops(hass):
+    """Kai's words, "the runs it adds and drops", hold for an edit that leaves only words to set it off."""
+    from custom_components.assist_improver.weeks import reviewed
+    dropped = {"days": 7, "result": "1 dropped at 22:00", "more": 0, "runs": [{"sign": "-", "at": "Fri 22:00", "changed": []}]}
+    [shown] = reviewed(hass, {"week": {"automations": [{"id": "night", "new": False, "week": dropped, "config": {
+        "alias": "Night", "triggers": [{"trigger": "conversation", "command": "good night"}], "actions": []}}]}})
+    assert shown["week"]["result"] == "1 dropped at 22:00"
 
 
 def test_an_edit_that_changes_only_what_each_run_sets_shows_its_runs_added_and_dropped():
