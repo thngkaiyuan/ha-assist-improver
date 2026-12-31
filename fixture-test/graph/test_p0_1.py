@@ -7,8 +7,8 @@ conversation with only the change, on their Assist as accepting the improvement 
 those. What counts as easier (the measures) is P0.1.1's; how Simulate uses its tests is P0.9's.
 """
 
-from household import (FRICTION, GOAL_STATES, HEATER_FAILED_OBJECTED, PARTLY, SIDE_EFFECT_AND_REPEAT, THANKS_AND_NOTE, UNMET,
-                       UNMET_BESIDE_INDETERMINATE, Household)
+from household import (ANSWERED_BY_AN_AUTOMATION, ANSWERED_ITSELF, FRICTION, GOAL_STATES, HEATER_FAILED_OBJECTED, PARTLY,
+                       SIDE_EFFECT_AND_REPEAT, THANKS_AND_NOTE, UNMET, UNMET_BESIDE_INDETERMINATE, Household)
 from spec_graph import refines
 
 BREAKS_THE_ONE_THAT_WENT_FINE = "for the goal in trouble, proposes only fixes that break the goal that went fine"
@@ -64,6 +64,22 @@ def test_an_improvements_test_judges_every_goal_of_its_conversation_so_a_fix_can
     tests = home.tests(talk)
     assert tests and not any(met(test.before) <= met(test.after) for test in tests)
     assert home.improvements(talk) == []
+
+
+@refines("P0.1")
+def test_a_conversation_home_assistant_answered_itself_comes_out_with_an_improvement_as_any_other():
+    """Whoever answered, it's said again without the change and with it, here with no AI in the home: an automation that
+    answers the words meets the goal Home Assistant's own commands missed. One recorded before what such a turn did was
+    kept can't be said again: nothing is proposed for it, and it says why (DETAILS P6.2.14)."""
+    home = Household()
+    talk, before = home.converse(ANSWERED_ITSELF), home.converse(ANSWERED_BY_AN_AUTOMATION)
+    home.run()
+    improvement = improvement_for(home, talk)
+    assert improvement in home.review_queue()
+    [goal] = home.analysis(talk).goals
+    assert improvement.test.before.goals == {goal: "unmet"} and improvement.test.after.goals == {goal: "met"}
+    assert home.ideas(before) == [] and home.tests(before) == []
+    assert "wasn't kept then" in home.records(before, 1)["Propose"].untestable["why"]
 
 
 @refines("P0.1")

@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, UTC
 from hashlib import sha256
 import json
 
-from recordings import PROFILE, REPLAY_ENTITIES, SCRIPT, TARGET, prepared_recording
+from recordings import PROFILE, REPLAY_ENTITIES, SCRIPT, TARGET, heard, prepared_recording
 
 FIRST = "Toggle the fixture relay."  # The fixture recording's first request; each conversation gets its own.
 
@@ -97,7 +97,8 @@ class Say:
     local: Home Assistant answered it itself, not the AI (nothing prepared for a model): with its built-in commands
     (True), or as the agent named (an automation's sentence trigger). failed: the error each of its calls failed with
     at home, changing nothing (the turn keeps its call log). looked_up: (tool, what it returned): a tool Assist called
-    that changes nothing, a timer's status, say."""
+    that changes nothing, a timer's status, say. kept: a local turn has its call log and what heard it, a voice
+    assistant with no AI, as every one does now."""
     text: str
     calls: tuple = ()
     reply: str = "Done."
@@ -106,11 +107,13 @@ class Say:
     local: bool | str = False
     failed: str | None = None
     looked_up: tuple = ()
+    kept: bool = False
 
 
 @dataclass(frozen=True)
 class Fix:
-    """The proposer's fix for a kind's trouble: a new script Assist can run. steps: (service, entity_id[, data])."""
+    """The proposer's fix for a kind's trouble: a new script Assist can run, or an automation that answers a sentence.
+    steps: (service, entity_id[, data])."""
     title: str
     cause: str
     script: str
@@ -120,6 +123,7 @@ class Fix:
     breaks: tuple = ()  # Steps of a fix that also undoes the goal that went fine (PARTLY's trade).
     fields: tuple = ()  # Its text inputs, ({key, name, description}, ...), which its steps' data use as {{ key }}.
     asks: dict = field(default_factory=dict)  # What Assist gives those inputs when it runs it.
+    sentence: str | None = None  # The sentence its automation answers.
 
 
 @dataclass(frozen=True)
@@ -540,6 +544,14 @@ KINDS = {kind.name: kind for kind in (
          fix=Fix("Say when the heater doesn't respond", "Assist says Done when the heater fails", "Heater on, or say so",
                  (on(HEATER),), "Turns on the heater.", "Assist says when the heater doesn't respond"),
          fix_works=True, fixed={1: "fix"}),
+    # A goal missed in a turn Home Assistant answered itself, as it's kept now. An automation that answers the words
+    # meets it.
+    Kind("answered itself", "It's dark out front.",
+         talk=(Say("It's dark out front.", reply="Sorry, I couldn't understand that", local="sentence_trigger",
+                   kept=True),),
+         analysis=goals(goal(1, "Porch light on", PORCH, "on", went="unmet")),
+         fix=Fix("Answer it's dark out front", "Home Assistant has no command for those words", "Dark out front",
+                 (on(PORCH),), "Turns on the porch light.", "One turn", sentence="it's dark out front")),
 )}
 ORDER = list(KINDS)  # Each kind's conversations start on a day of their own.
 
@@ -685,6 +697,9 @@ def _built(kind, said, began):
         record["turns"].append({"user": deepcopy(user), "source": source} if say.local else {
             "user": deepcopy(user), "source": source, "prepared": prepared,
             "preparations": [{"content": deepcopy(messages)}]})
+        if say.kept:
+            heard({"turns": record["turns"][-1:]}, conversation_engine="conversation.home_assistant")
+            record["turns"][-1]["actions"] = []
         for index, (entity, new) in enumerate(say.calls):
             direction = "On" if new in ("on", "open") else "Off"
             call = {"tool_name": f"intent__HassTurn{direction}",
