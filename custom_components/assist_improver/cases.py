@@ -42,9 +42,10 @@ def _result(message):
 
 
 def _failed(item):
-    """Whether a message is a step Home Assistant answered with an error: its result's data names one."""
-    return (item["role"] == "tool_result" and isinstance(result := _result(item), dict)
-            and isinstance(result.get("data"), dict) and "error" in result["data"])
+    """Whether a message is a step Home Assistant answered with an error: its result's data names one, or is one (its
+    own commands', refused or failed)."""
+    return (item["role"] == "tool_result" and isinstance(result := _result(item), dict) and isinstance(
+        data := result.get("data"), dict) and ("error" in data or data.get("response_type") == "error"))
 
 
 # Assist's steps (its tool calls) in plain words; others are named from their own name ("HassLawnMowerDock": "Lawn
@@ -65,11 +66,13 @@ def step(call, result):
     what = (f"Run script {name.replace('_', ' ')}" if space == "script" else STEPS.get(name)
             or " ".join(re.findall(r"[A-Z][a-z]*|[a-z]+|\d+", name.removeprefix("Hass")) or [name]).capitalize())
     args, error = call.get("tool_args") or {}, _result(result)["data"]
+    said = error.get("error_text") or error.get("error") or (
+        (error.get("speech") or {}).get("plain") or {}).get("speech")
     on = [", ".join(map(str, v)) if isinstance(v, list) else str(v)
           for v in (args.get(k) for k in ("name", "area", "floor")) if v]
     on += [", ".join(d.replace("_", " ") for d in (domain if isinstance(domain, list) else [domain]))
            for domain in [args.get("domain")] if domain]  # "media_player": media player.
-    return {"step": " · ".join([what, *on]), "error": str(error.get("error_text") or error.get("error"))[:300]}
+    return {"step": " · ".join([what, *on]), "error": str(said)[:300]}
 
 
 def transcript(recording):

@@ -14,8 +14,9 @@ from homeassistant.const import EVENT_CALL_SERVICE
 from homeassistant.core import Context, callback
 
 from test_touchpoints import _gone
-from voice_home import home, log  # noqa: F401 - home is a fixture.
+from voice_home import home, log, without_ai  # noqa: F401 - home and without_ai are fixtures.
 from custom_components.assist_improver import replay, touchpoints
+from custom_components.assist_improver.cases import failed_calls, transcript
 from custom_components.assist_improver.digest import requests_of
 
 
@@ -63,6 +64,17 @@ async def test_a_turn_after_one_cut_off_keeps_what_heard_it_itself(home):
     turns = await home.turns()
     assert [t["heard_by"] for t in turns] == [home.heard_by(at) for at in ("Study", "Study", "Hall")]
     assert log(turns[-1]) == turning("off", "light.hall_lamp")
+
+
+@pytest.mark.asyncio
+async def test_a_command_home_assistant_couldnt_carry_out_is_a_failed_step(without_ai):
+    """As an AI's failed call is, in the words Home Assistant answered with."""
+    without_ai.jam("Hall lamp")
+    await without_ai.said("turn on the hall lamp", at="Study")
+    record = await without_ai.over()
+    assert failed_calls(record) == 1 and transcript(record) == [{
+        "you": "turn on the hall lamp", "assist": "An unexpected error occurred",
+        "failed": [{"step": "Turn on · Hall lamp", "error": "An unexpected error occurred"}]}]
 
 
 @pytest.mark.asyncio
