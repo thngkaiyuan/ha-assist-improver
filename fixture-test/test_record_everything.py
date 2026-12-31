@@ -308,7 +308,7 @@ async def test_an_answer_while_a_recording_has_no_turn_is_reported_unless_it_sta
         await say(hass, "kitchen-chat", "Is the kitchen light on?", "No, it's off.", api="assist")
     finally:
         await newer.stop()
-    assert hass.data[touchpoints.BROKEN]["chat_log_events"] == "an answer came while the recording had no turn"
+    assert hass.data[touchpoints.BROKEN]["chat_log_events"].startswith("turn 1 was recorded without its words")
     assert effect_guards == []
 
 

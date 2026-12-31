@@ -549,11 +549,14 @@ class Recorder:
                     self.actions.watch(key, request, session["turns"][-1]["actions"])
         if (kind == "content_added" and content.get("role") == "assistant" and content.get("content")
                 and not content.get("tool_calls")):  # A turn's answer.
-            if session["turns"]:
+            turns = session["turns"]
+            if turns and "prepared" in turns[-1]:
                 touchpoints.ok(self.hass, "chat_log_events")
-            elif active and _given_this_turn(active) and "recording_started_mid_session" not in session["limitations"]:
-                # An AI answered words the recorder never saw: Home Assistant changed how its chat log tells them.
-                touchpoints.report(self.hass, "chat_log_events", "an answer came while the recording had no turn")
+            elif active and active.llm_api and _given_this_turn(active) and (
+                    turns or "recording_started_mid_session" not in session["limitations"]):
+                # An AI with Assist's tools gave it: Home Assistant changed how its chat log tells a turn.
+                touchpoints.report(self.hass, "chat_log_events",
+                                   f"turn {len(turns) or 1} was recorded without its words or what its AI was given")
         if "chat_log" in data:
             session["chat_log"] = plain(data["chat_log"])
         if kind == "deleted":

@@ -45,7 +45,7 @@ from test_recorder_io import next_save  # noqa: F401 (fixture)
 from test_retention import with_home
 from kit import seat
 from custom_components.assist_improver import async_setup_entry, async_unload_entry, hypotheses, retention, triage
-from custom_components.assist_improver import recorder as recorder_module, snapshot as snapshot_module
+from custom_components.assist_improver import recorder as recorder_module, snapshot as snapshot_module, touchpoints
 from custom_components.assist_improver.cases import CaseError, recording_turns, replayable_turns
 from custom_components.assist_improver.const import DOMAIN, SAVE_DELAY
 from custom_components.assist_improver.exploration import SessionView
@@ -282,6 +282,7 @@ async def test_each_turn_records_the_users_words_and_the_home_as_it_was_then(lis
     assert [(m["role"], m.get("content")) for m in second["preparations"][0]["content"][1:]] == [
         ("user", "Is the kitchen light on?"), ("assistant", "No, it's off."), ("user", "Turn it on.")]
     assert "No selected LLM API" in first["context_limitations"][0]
+    assert touchpoints.BROKEN not in hass.data  # Which Home Assistant told in full.
     assert effect_guards == []
 
 

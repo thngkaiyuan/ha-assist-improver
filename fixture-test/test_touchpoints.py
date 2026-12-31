@@ -176,16 +176,20 @@ def _ai(hass, answers):
 
 
 @pytest.mark.asyncio
-async def test_an_answer_to_words_the_recorder_was_never_told_is_reported_until_one_is_kept(
-        recording_hass, monkeypatch, effect_guards, caplog):
-    """A recording needs each turn's words; should Home Assistant stop telling the recorder of them, the recording is
-    kept and the break reported, once."""
+@pytest.mark.parametrize("untold", ["the words", "what the AI was given"])
+async def test_a_turn_home_assistant_no_longer_tells_whole_is_reported_until_one_is_kept(
+        recording_hass, monkeypatch, effect_guards, caplog, untold):
+    """A replay needs each turn's words and what its AI was given; should Home Assistant stop telling the recorder of
+    either (no update event, nor a chat log that says it), the recording is kept and the break reported, once."""
     hass = recording_hass
     _, ask = _ai(hass, [f"Answer {n}." for n in range(3)])
     silent = [True]
-    capture = recorder.Recorder.capture
-    monkeypatch.setattr(recorder.Recorder, "capture", lambda self, conversation, kind, data: None if (
-        silent[0] and (data.get("content") or {}).get("role") == "user") else capture(self, conversation, kind, data))
+    capture, given = recorder.Recorder.capture, recorder._as_given
+    monkeypatch.setattr(recorder.Recorder, "capture", lambda self, conversation, kind, data: None if silent[0] and (
+        kind == "updated" if untold != "the words" else (data.get("content") or {}).get("role") == "user")
+        else capture(self, conversation, kind, data))
+    if untold != "the words":
+        monkeypatch.setattr(recorder, "_as_given", lambda chat_log: None if silent[0] else given(chat_log))
     entry = fake_entry()
     await async_setup_entry(hass, entry)
     try:
