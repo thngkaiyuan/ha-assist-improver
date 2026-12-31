@@ -14,7 +14,7 @@ import re
 from homeassistant.components.sensor import NON_NUMERIC_DEVICE_CLASSES
 from homeassistant.util import dt as dt_util
 
-from .cases import NOT_AI, asked, hosted, recording_turns
+from .cases import NOT_AI, asked, recording_turns
 
 FORMAT = 1
 READINGS_SHOWN = 25  # Entities whose readings a view lists upfront, those with the most first; the rest are named.
@@ -210,7 +210,7 @@ def build_digest(recording):
 
     out_turns, mentioned = [], {}  # mentioned: {entity: the first turn that names it}
     for turn in turns:
-        steps, named, provider = [], _named(turn["actions"] or []), {c["id"] for c in hosted(turn)}
+        steps, named, provider = [], _named(turn["actions"] or []), {c["id"] for c in turn["hosted"]}
         for message in turn["messages"][1:]:
             if message["role"] == "assistant":
                 if message.get("content"):

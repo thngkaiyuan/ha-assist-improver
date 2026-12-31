@@ -21,14 +21,12 @@ from uuid import uuid4
 
 import probatio
 from homeassistant.const import __version__ as CORE_VERSION
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.util.dt import utcnow
 
 from . import happened, measures, reflective, targets
 from .analyzer import question_run
-from .cases import (CaseError, calls_in, digest, hosted, is_ai, recording_turns, replayed, started_from,
-                    transcript, user_of, who_answered)
+from .cases import CaseError, calls_in, digest, is_ai, recording_turns, replayed, started_from, transcript, user_of
 from .changes import apis_now, setup_from_changes
 from .const import DOMAIN, STORAGE_VERSION, TESTED_PROVIDERS
 from .digest import _clip, _naming, kept, requests_of
@@ -145,7 +143,7 @@ def before_plan(recording, today, attempt=1):
     replay.today's). It doesn't depend on the goals, so a conversation has one per setup and try (attempt: 1 to TRIES,
     P6.6.6). Untestable (conversation) when it can't be replayed."""
     turns, options, notes = turns_of(recording), today["provider"].get("options") or {}, []
-    if any(map(hosted, turns)):
+    if any(t["hosted"] for t in turns):
         notes.append("hosted_tools_run_at_the_provider; their_receipts_are_outside_receipts")
     if today["provider"].get("domain") not in (None, *TESTED_PROVIDERS):
         notes.append("provider_not_yet_tested_for_replay")
@@ -730,18 +728,13 @@ class Trial:
             found = await home.turn(turn, self.agent, self.conversation_id)
         new = found["content"]
         last = new[-1] if new else {}
-        answered_by = who_answered(new, last)
         # The AI's hosted tools run at its provider, and calls beyond the home are stood in (sandbox.outside): outside
         # receipts (DETAILS P11.7), as is what wasn't simulated (unemulated), the turn's own.
         external = [{"name": c["tool_name"], "args": deepcopy(c["tool_args"]), "provenance": "provider_execution"}
-                    for c in hosted({"calls": [c for m in new for c in m.get("tool_calls") or []],
-                                     "answered_by": answered_by})]
-        if is_ai(answered_by) and found["reply"].get("response_type") == "error":
-            # The provider or HA failed it: the machinery's, not the run's. Its own commands' error is their answer.
-            raise HomeAssistantError(((found["reply"].get("speech") or {}).get("plain") or {}).get("speech") or "error")
+                    for c in found["hosted"]]
         if last.get("role") != "assistant" or last.get("tool_calls"):
             raise CaseError("The assistant didn't finish this turn")
-        step = {"turn": number, "input": turn["messages"][0]["content"], "answered_by": answered_by,
+        step = {"turn": number, "input": turn["messages"][0]["content"], "answered_by": found["answered_by"],
                 "reply": last.get("content") or "", "output": new,
                 "changes": [], "external_calls": external, "commands": found["commands"],
                 "actions": [{k: v for k, v in a.items() if k != "context"} for a in found["actions"]],  # New each run.

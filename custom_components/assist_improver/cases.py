@@ -23,15 +23,18 @@ def digest(value):
                              ensure_ascii=False).encode()).hexdigest()
 
 
-def who_answered(messages, reply):
-    """Who answered a turn, recorded or replayed: the agent its reply names, or SENTENCE, which Home Assistant's own
-    agent doesn't say where it's the whole assistant: its log does."""
-    return SENTENCE if any(c["tool"] == "trigger_sentence" for c in calls_in(messages)) else reply.get("agent_id")
-
-
 def is_ai(agent):
-    """Whether who answered a turn (who_answered) is an AI."""
+    """Whether who answered a turn (answered_by) is an AI."""
     return agent not in NOT_AI
+
+
+def answered(messages, reply):
+    """Who answered a turn, recorded or replayed (answered_by): the agent its reply names, or SENTENCE, which Home
+    Assistant's own agent doesn't say where it's the whole assistant: its log does. And the calls an AI had its provider
+    run (hosted: a web search); Home Assistant marks its own commands' so too."""
+    who = SENTENCE if any(c["tool"] == "trigger_sentence" for c in calls_in(messages)) else reply.get("agent_id")
+    return {"answered_by": who, "hosted": [c for m in messages for c in m.get("tool_calls") or [] if c.get("external")]
+            if is_ai(who) else []}
 
 
 def asked(turn):
@@ -51,11 +54,6 @@ def user_of(recording):
     """Who spoke in a conversation: the first signed-in user its turns name, or None. One Home Assistant answered
     without calling anything names none."""
     return next((user for t in recording.get("turns") or [] if (user := asked(t)["context"]["user_id"])), None)
-
-
-def hosted(turn):
-    """The calls a turn's AI had its provider run (a web search). Home Assistant marks its own commands' so too."""
-    return [c for c in turn["calls"] if c.get("external")] if is_ai(turn["answered_by"]) else []
 
 
 def _content(recording):
@@ -194,8 +192,7 @@ def recording_turns(recording, replay=True):
         result_ids = [r["tool_call_id"] for r in results]
         if len(ids) != len(set(ids)) or len(result_ids) != len(set(result_ids)) or set(ids) != set(result_ids):
             raise CaseError(f"Turn {number} has missing or duplicate tool results")
-        exchange.update(number=number, source=snapshot["source"],
-                        answered_by=who_answered(exchange["messages"], replies[-1]),
+        exchange.update(number=number, source=snapshot["source"], **answered(exchange["messages"], replies[-1]),
                         prepared=deepcopy(prepared), history=deepcopy(history),
                         calls=deepcopy(calls), results=deepcopy(results), actions=snapshot.get("actions"),
                         pipeline=snapshot.get("pipeline"), heard_by=snapshot.get("heard_by"),

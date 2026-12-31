@@ -36,7 +36,7 @@ from homeassistant.helpers import llm
 from . import clock, happened, targets
 from .analyzer import done, reached
 from .cases import (HOME_ASSISTANT, NOT_AI, CaseError, calls_in, digest, is_ai, recording_turns, replayable_turns,
-                    user_of, who_answered)
+                    user_of)
 from .changes import RESOLVING, changed, setup_from_changes
 from .exploration import SessionView
 from .failures import contained
@@ -189,8 +189,7 @@ async def _say(hass, turn, agent_id, said):
     sandbox, number = hass.data[SANDBOX_KEY], turn["number"]
     sandbox.standins[AI].says = turn["messages"][-1].get("content")
     found = await run_turn(hass, conversation_id="check", agent_id=agent_id, **said)
-    who = who_answered(found["content"], found["content"][-1])
-    answer = {"answered_by": NOT_AI.get(who, "the AI")}
+    answer = {"answered_by": NOT_AI.get(who := found["answered_by"], "the AI")}
     if not is_ai(who) or is_ai(turn["answered_by"]):
         content, actions = (turn["messages"], turn["actions"]) if is_ai(who) else (found["content"], found["actions"])
         did = happened.reached(calls_in(content), actions, sandbox.home)

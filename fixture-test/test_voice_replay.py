@@ -79,7 +79,7 @@ async def talk(turns, *, typed=False, voice=VOICE, home=None, setup=None, until=
         await h.data[AGENTS].async_add_entities([ai])
 
     async def text(h, words, number, device=None, satellite=None, told=None):
-        ran, ours = {}, assist_pipeline.async_get_pipeline(h)
+        ours = assist_pipeline.async_get_pipeline(h)
         await assist_pipeline.async_update_pipeline(h, ours, conversation_engine=ai.entity_id, **voice)
         with async_get_chat_session(h, "typed", context=None) as session:
             await h.loop.settle(until=assist_pipeline.PipelineInput(
@@ -87,19 +87,18 @@ async def talk(turns, *, typed=False, voice=VOICE, home=None, setup=None, until=
                     h, context=Context(id=f"turn-{number}", user_id="alex"),
                     pipeline=assist_pipeline.async_get_pipeline(h), start_stage=assist_pipeline.PipelineStage.INTENT,
                     end_stage=assist_pipeline.PipelineStage.INTENT,
-                    event_callback=lambda e: ran.update({e.type: e.data})),
+                    event_callback=lambda e: None),
                 session=session, intent_input=words, device_id=device, satellite_id=satellite,
                 conversation_extra_system_prompt=told).execute(validate=True))  # The night's half hour, at once.
             await h.async_block_till_done()
             await h.loop.settle(until=h.async_block_till_done())
             with conversation.async_get_chat_log(h, session) as log:
-                return {"by": log.content[-1].agent_id,
-                        "reply": ran[assist_pipeline.PipelineEventType.INTENT_END]["intent_output"]["response"]}
+                asked = max(i for i, c in enumerate(log.content) if c.role == "user")
+                return {"content": [c.as_dict() for c in log.content[asked + 1:]]}
 
     async def said(h, words, number, device=None, satellite=None, told=None):
-        turn = await run_turn(h, words, "said", {"id": f"turn-{number}", "user_id": "alex", "parent_id": None}, "en",
+        return await run_turn(h, words, "said", {"id": f"turn-{number}", "user_id": "alex", "parent_id": None}, "en",
                               ai.entity_id, device, satellite, told, voice, until=until)
-        return {**turn, "by": turn["content"][-1]["agent_id"]}
 
     async def lamps(h):
         return h.states.get(DESK).state, h.states.get(HALL).state
@@ -110,10 +109,10 @@ async def talk(turns, *, typed=False, voice=VOICE, home=None, setup=None, until=
         await sandbox.run(add)
         for number, (words, *asked) in enumerate(turns):
             turn = await sandbox.run(text if typed else said, words, number, *asked)
-            speech = turn["reply"].get("speech", {}).get("plain", {}).get("speech")
-            found.append(SimpleNamespace(by=turn["by"], says=speech, lamps=await sandbox.run(lamps), turn=turn,
-                                         asked_its_ai=sandbox.consulted,
-                                         response={k: turn["reply"].get(k) for k in ("response_type", "data")}))
+            *_, last = content = turn["content"]
+            found.append(SimpleNamespace(by=last["agent_id"], says=last["content"], lamps=await sandbox.run(lamps),
+                                         turn=turn, asked_its_ai=sandbox.consulted,
+                                         results=[c["result"] for c in content if c["role"] == "tool_result"]))
         return found, ai.asked, sandbox
     finally:
         await sandbox.stop()
@@ -136,7 +135,8 @@ async def test_words_said_to_the_voice_assistant_get_what_home_assistants_own_te
     voice = {**VOICE, "prefer_local_intents": prefer_local}
     said, asked, sandbox = await talk(SAID, voice=voice)
     typed, theirs, _ = await talk(SAID, typed=True, voice=voice)
-    assert [(t.by, t.says, t.response, t.lamps) for t in said] == [(t.by, t.says, t.response, t.lamps) for t in typed]
+    assert [(t.by, t.says, t.results, t.lamps) for t in said] == [(t.by, t.says, t.results, t.lamps) for t in typed]
+    assert any(t.results for t in said)
     assert asked == theirs and sandbox.unsimulated == [] and effect_guards == []
     own = conversation.HOME_ASSISTANT_AGENT if prefer_local else "conversation.stand_in"
     assert [t.by for t in said] == [own, "conversation.stand_in", own, "sentence_trigger", own, "conversation.stand_in",

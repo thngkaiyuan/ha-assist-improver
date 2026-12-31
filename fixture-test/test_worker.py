@@ -246,10 +246,10 @@ async def test_a_turns_answer_from_the_worker_process_carries_what_a_replay_keep
         second = await home.turn(two, agent_id, home.id)
     finally:
         await home.stop()
-    kept = {"content", "reply", "attributes", "changes", "commands", "outside", "actions", "unemulated"}
+    kept = {"content", "answered_by", "hosted", "attributes", "changes", "commands", "outside", "actions", "unemulated"}
     assert kept <= set(first) and kept <= set(second)
     assert [m["role"] for m in first["content"]] == ["assistant", "tool_result", "assistant"]
-    assert first["content"][-1]["content"] == first["reply"]["speech"]["plain"]["speech"] == "Done."
+    assert first["content"][-1]["content"] == "Done." and first["answered_by"] == agent_id and first["hosted"] == []
     assert [t["attributes"][TARGET]["friendly_name"] for t in (first, second)] == ["Fixture relay"] * 2
     assert moves(first["changes"]) == [{"entity_id": TARGET, "old": "on", "new": "off"}]
     assert first["commands"] == [{"entity_id": TARGET, "service": "switch.turn_off", "data": {}}]
@@ -260,7 +260,7 @@ async def test_a_turns_answer_from_the_worker_process_carries_what_a_replay_keep
     assert then["home"][TARGET]["state"] == "off" and then["changes"] == []
     assert first["caused"].items() <= then["caused"].items() <= second["caused"].items()
     # Turn 2's lists are its own: nothing of turn 1's.
-    assert second["content"][-1]["content"] == second["reply"]["speech"]["plain"]["speech"] == "Ok."
+    assert second["content"][-1]["content"] == "Ok."
     assert second["changes"] == second["commands"] == second["outside"] == []
     assert second["actions"] == second["unemulated"] == []
 

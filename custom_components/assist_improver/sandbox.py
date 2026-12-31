@@ -36,7 +36,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
 from . import clock, standin
-from .cases import HOME_ASSISTANT, CaseError, _result, asked, is_ai
+from .cases import HOME_ASSISTANT, CaseError, _result, answered, asked, is_ai
 from .const import DOMAIN
 from .digest import kept, requests_of
 from .happened import named
@@ -876,8 +876,9 @@ async def run_turn(hass, text, conversation_id, context, language, agent_id, dev
     deciding who answers (_heard); where none did, or its AI had just asked something, to the household's assistant
     loaded here, or Home Assistant's own (agent_id). Its waits pass at once (_answered), never past until (the next
     recorded turn's time, ISO; None: none). Its answer: what it added to the chat log after the person's words (each as
-    HA gives it), the watched entities' attributes after, its call log (each action it set off, a script's own among
-    them: recorder.Actions), and once everything it set off has run or until came (snapshot), the home's changes,
+    HA gives it), who answered and the calls its provider ran (as cases.recording_turns has them; an AI's error is the
+    machinery's: raised), the watched entities' attributes after, its call log (each action it set off, a script's own
+    among them: recorder.Actions), and once everything it set off has run or until came (snapshot), the home's changes,
     commands and calls beyond it (outside), what of it wasn't simulated (unemulated), and what caused the changes so far
     (caused: simulation.causes)."""
     from homeassistant.components import conversation
@@ -900,21 +901,23 @@ async def run_turn(hass, text, conversation_id, context, language, agent_id, dev
                 result = await conversation.async_converse(hass, text, language=language, agent_id=agent_id, **said,
                                                            extra_system_prompt=extra_system_prompt)
                 reply, sandbox.asked = result.response.as_dict(), result.continue_conversation
+    who = answered(added, added[-1] if added else {})
+    if reply["response_type"] == "error" and is_ai(who["answered_by"]):  # HA's own commands' is their answer.
+        raise HomeAssistantError(((reply.get("speech") or {}).get("plain") or {}).get("speech") or "error")
     found = await snapshot(hass, watch, until)
     sandbox.requests = requests_of({"source": came, "prepared": {"context": {"context": request.as_dict()}},
                                     "actions": actions}) | sandbox.requests  # As requests() takes a recording's.
-    return {"content": added, "reply": plain(reply), "attributes": plain(found["attributes"]),
+    return {"content": added, **who, "attributes": plain(found["attributes"]), "actions": list(actions),
             **{k: plain(found[k][marks[k]:]) for k in marks if k != "unsimulated"},
-            "actions": list(actions),
             "caused": causes(sandbox.changes, sandbox.requests),  # What moved between turns can act in a later one.
             "unemulated": found["unsimulated"][marks["unsimulated"]:]}
 
 
 async def _heard(hass, text, voice, added, **said):
     """Words said to a voice assistant (voice: its settings), by Home Assistant's public way in for voice devices, from
-    speech to answer, the speech engine a stand-in that hears the words (standin.EAR): the answer's response. A run that
-    ended in an error has none. Where its AI wasn't asked (Sandbox.consulted), the error Home Assistant left in the chat
-    log (added) is its own answer, though logged as its AI's."""
+    speech to answer, the speech engine a stand-in that hears the words (standin.EAR): the answer's response, a run's
+    error too. Where its AI wasn't asked (Sandbox.consulted), the error Home Assistant left in the chat log (added) is
+    its own answer, though logged as its AI's."""
     from homeassistant.components import assist_pipeline, stt
     ran = {}
     hass.data[SANDBOX_KEY].words = text
@@ -932,10 +935,10 @@ async def _heard(hass, text, voice, added, **said):
         stt_stream=silence(), audio_settings=assist_pipeline.AudioSettings(is_vad_enabled=False),
         end_stage=assist_pipeline.PipelineStage.INTENT, **said)
     if error := ran.get(assist_pipeline.PipelineEventType.ERROR):
-        if not added or hass.data[SANDBOX_KEY].consulted:
-            raise HomeAssistantError((added[-1].get("content") if added else None) or error["message"])
-        added[-1]["agent_id"] = HOME_ASSISTANT
-        return {"response_type": "error"}
+        if added and not hass.data[SANDBOX_KEY].consulted:
+            added[-1]["agent_id"] = HOME_ASSISTANT
+        return {"response_type": "error", "speech": {"plain": {
+            "speech": (added[-1].get("content") if added else None) or error["message"]}}}
     return ran[assist_pipeline.PipelineEventType.INTENT_END]["intent_output"]["response"]
 
 
