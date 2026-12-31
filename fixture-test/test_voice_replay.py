@@ -93,7 +93,8 @@ async def talk(turns, *, typed=False, voice=None, home=None, setup=None):
     async def lamps(h):
         return h.states.get(DESK).state, h.states.get(HALL).state
     try:
-        await sandbox.run(lambda h: seed(h, person=ALEX, automations=seeded["automations"]))
+        # Assist can file, as in every home the improver is in.
+        await sandbox.run(lambda h: seed(h, person=ALEX, automations=seeded["automations"], filing=True))
         await sandbox.run(add)
         for number, (words, *asked) in enumerate(turns):
             turn = await sandbox.run(text if typed else said, words, number, *asked)

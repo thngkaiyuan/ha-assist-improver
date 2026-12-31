@@ -502,11 +502,6 @@ async def seed(hass, *, person=None, timer_device=None, filing=False, scripts=No
     sandbox.moving, sandbox.machinery, sandbox.cut = set(moving), set(machinery), set(cut)
     sandbox.recorded = recorded or {}
     sandbox.failures = {(f["entity_id"], _moment(f["at"])): f["error"] for f in sandbox.recorded.get("failed") or []}
-    if filing:
-        from .llm import REPLAYED_FILING
-        hass.data[REPLAYED_FILING] = True
-        if not await set_up(hass, DOMAIN):  # Assist asks the platforms of set-up integrations.
-            raise RuntimeError("The sandbox could not set up the improver")
     for entry_id, entry in (setup.get("entries") or {}).items():  # A core integration's own entry (the sun's).
         if entry["domain"] in CORE and not entry.get("disabled_by"):
             await set_up(hass, entry["domain"], by=lambda: hass.config_entries.async_add(_entry(entry_id, entry)))
@@ -521,6 +516,11 @@ async def seed(hass, *, person=None, timer_device=None, filing=False, scripts=No
             hass, domain, helpers[domain].get("yaml")) if domain in helpers else {}
         if not await set_up(hass, domain, conf) and domain not in PLATFORMS:  # Home Assistant goes on without those.
             raise RuntimeError(f"The sandbox could not set up {domain}")
+    if filing:  # After the home's own: it depends on conversation, which would come in without the home's sentences.
+        from .llm import REPLAYED_FILING
+        hass.data[REPLAYED_FILING] = True
+        if not await set_up(hass, DOMAIN):  # Assist asks the platforms of set-up integrations.
+            raise RuntimeError("The sandbox could not set up the improver")
     # Set as it was too: one with a value of its own to start at (initial) started there.
     await _reproduce(hass, _known(source, [d for d in wanted if d.startswith("input_")]))
     await hass.async_block_till_done()  # Home Assistant adds the home's scenes after their setup has answered.
