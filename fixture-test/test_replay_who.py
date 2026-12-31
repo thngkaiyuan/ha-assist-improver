@@ -433,8 +433,8 @@ async def test_a_conversation_and_its_replay_with_the_same_events_tell_the_same_
                                                                                     logged):
     """Every kind of change in one turn: Assist switches a relay (which one automation follows, another that one, and a
     third in the next turn), opens a blind, turns a scene on, runs a script that waits ten minutes, and sets a
-    temperature and adds to a list, whose intents pass no context on; the thermostat's own device turns its fan on, and
-    an automation puts back the temperature the script set. Meanwhile the sun rises, a schedule turns on and an
+    temperature and adds to a list, whose intents may pass no context on; the thermostat's own device turns its fan on,
+    and an automation puts back the temperature the script set. Meanwhile the sun rises, a schedule turns on and an
     automation runs at its time and starts a timer, which ends. The replay tells who made each, and the same events
     recorded as a conversation are told the same."""
     record = conversation(timedelta(minutes=20), timedelta(minutes=40))
@@ -461,7 +461,7 @@ async def test_a_conversation_and_its_replay_with_the_same_events_tell_the_same_
     automations = [
         turns_on("after_the_relay", after(TARGET)), turns_on("after_that", after("switch.after_the_relay")),
         turns_on("on_schedule", after("schedule.mornings")),
-        turns_on("hallway_fan", after("climate.hallway", attribute="temperature")),
+        turns_on("hallway_fan", at(START + timedelta(seconds=8))),  # By itself, soon after its thermostat is set.
         turns_on("at_its_time", at(START + timedelta(minutes=3)),
                  more=[act("timer.start", "timer.tea")]),
         turns_on("after_the_timer", {"trigger": "event", "event_type": "timer.finished"}),
