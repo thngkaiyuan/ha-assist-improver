@@ -536,7 +536,7 @@ def display_title(item):
 
 def row(test):
     """A test as the screens show it (the review, the editor, read_improvement): what it helped (goals, and their
-    summary: each root goal by what's newly met of it, itself or else its parts, or itself where nothing is; then, with
+    summary: each root goal by everything asked at once in it that's newly met, or itself where nothing is; then, with
     home_couldnt, its devices, and because, failed or unavailable, each thing asked at once that the home couldn't do
     either way), whether it validated, the turns those whose turns compare took (measures.compared), the goals newly
     met (something asked at once is, and nothing of it is missed), what's newly met of the others (parts_met) and those
@@ -554,11 +554,7 @@ def row(test):
         if k == g["root"] or g.get("kind") not in REACTIONS and g["turn"] == judged[g["root"]]["turn"]:
             asked.setdefault(g["root"], []).append(k)
     newly = [r for r, parts in asked.items() if met.intersection(parts) and missed.isdisjoint(parts)]
-
-    def named(root):
-        """What names a goal the change helped: itself, or its parts newly met where only they are."""
-        parts = [k for k in asked[root] if k in met]
-        return parts if parts and root not in parts else [root]
+    named = {r: [k for k in parts if k in met] or [r] for r, parts in asked.items()}  # What it's called, if helped.
     gone = {s["entity_id"] for s in before["side_effects_left"]} - {s["entity_id"] for s in after["side_effects_left"]}
     followed = [g.get("quote") or "" for k, g in judged.items() if g.get("kind") == "conduct" and k in met]
     conduct = after.get("conduct") or {}
@@ -567,7 +563,7 @@ def row(test):
                 for key, found in conduct.items() if found.get("state") == "unmet" and key in judged
                 for shown in [next((a for a in found.get("answers") or [] if a["shows"]), {"turn": None, "why": ""})]]
     recorded, roots_helped = test["recorded"], helped(before, after, judged)
-    goals = [k for r in roots_helped for k in dict.fromkeys([*named(r), *(k for k in asked[r] if k in couldnt_do)])]
+    goals = [k for r in roots_helped for k in dict.fromkeys([*named[r], *(k for k in asked[r] if k in couldnt_do)])]
     counted = {n for turns in before["counted"].values() for n in turns}
     still = {n for turns in after["counted"].values() for n in turns}
     summary = {k: g["summary"] or "" for k, g in judged.items()}
@@ -578,7 +574,7 @@ def row(test):
             "improved": test["validated"],
             "turns_before": sum(before["turns_per_root_goal"][r] for r in both),
             "turns_after": sum(after["turns_per_root_goal"][r] for r in both),
-            "newly_met": ["; ".join(summary[k] for k in named(r)) for r in newly],
+            "newly_met": ["; ".join(summary[k] for k in named[r]) for r in newly],
             "parts_met": [summary[k] for k, g in judged.items() if k in met and g["root"] not in newly
                           and g.get("kind") not in REACTIONS],
             "sooner": list(dict.fromkeys(summary[g["root"]] for k, g in judged.items() if k in met

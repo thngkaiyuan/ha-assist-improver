@@ -2905,10 +2905,11 @@ words, those words are the requirement; elsewhere the behaviour lives in its own
   - **P17.21.3** A Before & after row's result chips: "goal now met" · "{a} → {b} turns" · "improved" · "side effect
     gone" / "side effects gone" · "follows your feedback", one chip each. After them, an amber "{n} still open" chip
     (how many Still open lines close its After), bubble "Something you pointed out still happened in a reply with this
-    change.", or the set-aside bubble when none did. The row names each goal the change helped by what's newly met of
-    it: the goal itself, or else its parts asked for at once ("Fan on", where the lamp was done already); the goal where
-    nothing is. Whatever was asked for at once that the home couldn't do either way (P9.10.6) is named too: "{goal}: the
-    home couldn't do it ({device} was unavailable)", or "({device} failed)" where its command failed at home.
+    change.", or the set-aside bubble when none did. The row names each goal the change helped by everything asked for at
+    once in it that's newly met, whichever the analysis names first ("Lamp on; Fan on", or "Fan on" where the lamp was
+    done already), and it's one goal in every count; where nothing is, by the goal alone. Whatever was asked for at once
+    that the home couldn't do either way (P9.10.6) is named too: "{goal}: the home couldn't do it ({device} was
+    unavailable)", or "({device} failed)" where its command failed at home.
     (TEXT-REVIEW.md, Kai approved 2026-10-25; Kai, 2026-10-26: "Approved"; Kai, 2026-10-29: words on judgement)
   - **P17.21.4** A test that made Assist wordier gets an amber "Says more" chip after its result, bubble "Assist's
     replies: about {after} words each, {before} before."; under the tests, "With this change, Assist's replies got
