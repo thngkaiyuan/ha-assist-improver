@@ -393,9 +393,8 @@ def _store(folder, home, setup, groups):
     stand-in integration, its unique ID its integration's and its own: two integrations may share one; no entry until
     its stand-in's adds it, so moving its device to the stand-in doesn't remove it); the states
     Home Assistant's own integrations restore (a helper's value, an automation on or off, when a script last ran); and
-    the helpers' own storage, as today's."""
+    the helpers' own storage, as today's but for a counter's and a timer's restore (_as_left)."""
     import attr
-    from homeassistant.core import State
     from homeassistant.helpers import (area_registry as ar, device_registry as dr, entity_registry as er,
                                        floor_registry as fr, label_registry as lr, restore_state)
     from homeassistant.helpers.json import json_dumps
@@ -440,15 +439,29 @@ def _store(folder, home, setup, groups):
         (storage / registry.STORAGE_KEY).write_text(json_dumps({
             "version": registry.STORAGE_VERSION_MAJOR, "minor_version": registry.STORAGE_VERSION_MINOR,
             "key": registry.STORAGE_KEY, "data": data}))
-    now = dt_util.utcnow()
-    with relied_on("restore_storage"):
-        restored = [stored(State(e, s["state"], s.get("attributes") or {}), None, now).as_dict()
-                    for e, s in (home.get("states") or {}).items() if e.split(".", 1)[0] in domains]
+    now, registered = dt_util.utcnow(), home.get("entities") or {}
+    with relied_on("restore_storage"):  # A registered entity's is found only by its registry entry's id.
+        restored = [stored(state, None, now, (registered.get(state.entity_id) or {}).get("id")).as_dict()
+                    for state in _known(home, domains)]
         (storage / restore_state.STORAGE_KEY).write_text(json_dumps({
             "version": restore_state.STORAGE_VERSION, "key": restore_state.STORAGE_KEY, "data": restored}))
     for domain, helper in (setup.get("helpers") or {}).items():
-        if helper.get("storage") is not None:
-            (storage / domain).write_text(json.dumps(helper["storage"]))
+        if (store := helper.get("storage")) is not None:
+            items = [_as_left(domain, i) for i in store["data"]["items"]]
+            (storage / domain).write_text(json.dumps({**store, "data": {**store["data"], "items": items}}))
+
+
+def _known(home, domains):
+    """The home's states in these domains, but for an unknown one (a helper never set), which is no value to set."""
+    from homeassistant.core import State
+    return [State(e, s["state"], s.get("attributes") or {}) for e, s in (home.get("states") or {}).items()
+            if e.split(".", 1)[0] in domains and s["state"] != "unknown"]
+
+
+def _as_left(domain, settings):
+    """A helper's settings, a counter's and a timer's with restore on: the home wasn't restarted, so each starts as it
+    was, one that wouldn't after a restart too."""
+    return {**(settings or {}), "restore": True} if domain in ("counter", "timer") else settings
 
 
 def seed_options(today, turn):
@@ -502,9 +515,12 @@ async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=
     wanted = [d for d in ("conversation", "assist_pipeline", "sun", *(setup.get("helpers") or {}), *integrations)
               if d not in hass.config.components]
     for domain in wanted:
-        conf = ((setup.get("helpers") or {}).get(domain) or {}).get("yaml") or {}
+        yaml = ((setup.get("helpers") or {}).get(domain) or {}).get("yaml") or {}
+        conf = {key: {i: _as_left(domain, settings) for i, settings in items.items()} for key, items in yaml.items()}
         if not await set_up(hass, domain, conf):
             raise RuntimeError(f"The sandbox could not set up {domain}")
+    # Set as it was too: one with a value of its own to start at (initial) started there.
+    await _reproduce(hass, _known(source, [d for d in wanted if d.startswith("input_")]))
     unregistered = [e for e, s in (source.get("states") or {}).items() if e.split(".", 1)[0] in platforms
                     and e not in (source.get("entities") or {}) and hass.states.get(e) is None
                     and e.split(".", 1)[0] not in ("script", "automation", "scene")]
@@ -519,6 +535,12 @@ async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=
                 standin.STANDIN, context={"source": SOURCE_IMPORT}, data={"group": group, "title": found["title"]}))
         if made["result"].state is not ConfigEntryState.LOADED:
             raise RuntimeError(f"The sandbox could not stand in for {found['title']}")
+    # The home's automations start on or off as they were, not as an initial_state has them after a restart; a change's
+    # new one starts as its own says.
+    had = {(s.get("attributes") or {}).get("id") for e, s in (source.get("states") or {}).items()
+           if e.startswith("automation.")}
+    automations = [{k: v for k, v in a.items() if k != "initial_state" or a.get("id") not in had}
+                   for a in automations or ()]
     own = {domain for domain, loaded in (("script", scripts), ("automation", automations),
                                          ("scene", source.get("scenes"))) if loaded}
     assistant = {e for e, x in (source.get("entities") or {}).items()  # Its provider sets them up (load_assistant).
@@ -949,6 +971,7 @@ async def observe(hass, source, moves=()):
     (standin.StandIn.hold), what another integration here holds takes it through Home Assistant (_reproduce), and a
     state nothing holds is set as it moved."""
     from homeassistant.core import State
+    await _move_timers(hass, moves)
     await advance(hass, source.get("at"))
     _run_at(hass, source)
     sandbox = hass.data[SANDBOX_KEY]
@@ -973,11 +996,32 @@ async def observe(hass, source, moves=()):
         sandbox.observing = False
 
 
+async def _move_timers(hass, moves):
+    """Others' moves on timers, made before the clock moves on (observe): one they restarted, paused or cancelled would
+    finish here on the way, as it didn't at home. One they started ends when it did there; one that finished there does
+    so here by itself."""
+    from homeassistant.core import State
+    sandbox, now, states, finished = hass.data[SANDBOX_KEY], dt_util.utcnow().replace(microsecond=0), [], set()
+    for entity_id, move in (item for moved in moves for item in moved.items() if item[0].startswith("timer.")):
+        if move["attributes"].get("last_transition") == "finished":
+            finished.add(entity_id)
+        if entity_id in finished:  # What came after waits for that, as the other moves do (observe).
+            continue
+        if end := move["attributes"].get("finishes_at"):
+            states.append(State(entity_id, "active", {"duration": datetime.fromisoformat(end) - now}))
+        elif "state" in move:
+            states.append(State(entity_id, move["state"]))
+    sandbox.observing = True
+    await _reproduce(hass, states)
+    await hass.loop.settle(hass.loop.clock.now(), until=hass.async_block_till_done())  # What they set off too.
+    sandbox.observing = False
+
+
 async def _reproduce(hass, states):
-    """Others' moves on what an integration here holds (a helper's value, an automation on or off), made as a scene
-    sets a state: by Home Assistant's reproduce state, which each integration maps to its own actions, and HA checks.
-    One it can't set so (the sun, a script running) follows its own; one today's setup refuses (a helper's range
-    changed since) is logged."""
+    """What an integration here holds (a helper's value, an automation on or off) set as recorded, others' moves on it
+    too, as a scene sets a state: by Home Assistant's reproduce state, which each integration maps to its own actions,
+    and HA checks. One it can't set so (the sun, a script running) follows its own; one today's setup refuses (a
+    helper's range changed since) is logged."""
     from homeassistant.helpers.state import async_reproduce_state
     from homeassistant.loader import async_get_integration
     for state in states:
@@ -986,7 +1030,7 @@ async def _reproduce(hass, states):
         try:
             await async_reproduce_state(hass, state)
         except (HomeAssistantError, ValueError) as err:
-            _LOGGER.warning("Others' move on %s couldn't be made here: %s", state.entity_id, err)
+            _LOGGER.warning("%s couldn't be set here as it was recorded: %s", state.entity_id, err)
 
 
 async def snapshot(hass, attributes=(), until=None):
