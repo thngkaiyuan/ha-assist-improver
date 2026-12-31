@@ -716,18 +716,18 @@ class Trial:
 
     async def _lives_on(self, turn):
         """The home lives on to a recorded turn's time (or the recording's end: simulation.ended), others moving what
-        they moved there since the turn before. What the replay's requests do meanwhile is its last turn's."""
+        they moved there since the turn before. What the replay's requests do meanwhile goes with its last step."""
         step = self.entry["steps"][-1]
         found = await self.home.observe(turn["source"], moved_by_others(self.session, self.turns, turn))
-        self._did(step, found)
+        self._did(step, found, turn["number"] - 1)
         if not self.after:
             step["home"] = found["home"]  # Where a test may branch from.
 
-    def _did(self, step, found):
-        """Keep with a step what the home did (found: its changes, and what caused all of them so far), and who made
-        each (simulation.told): [(change, as told)]."""
+    def _did(self, step, found, number):
+        """Keep with a step what the home did (found: its changes, and what caused all of them so far), in which turn
+        (number: the step's, or a later one it passed), and who made each (simulation.told): [(change, as told)]."""
         steps, said = self.entry["steps"], requests(self.recording)
-        made = [entry(c, step["turn"], kept(c, said)) for c in found["changes"]]
+        made = [entry(c, number, kept(c, said)) for c in found["changes"]]
         step["changes"] += made
         told([c for s in steps for c in s["changes"]], {s["turn"]: {
             **self.turns[s["turn"] - 1], "messages": s["output"], "actions": s["actions"]} for s in steps},
@@ -755,7 +755,7 @@ class Trial:
                 "outside": found["outside"], "not_simulated": found["unemulated"]}
         self.entry["said"].append(number)
         self.entry["steps"].append(step)
-        did = self._did(step, found)
+        did = self._did(step, found, number)
         if self.after:
             return True
         # The conversation goes as it went (DETAILS P6.6.1): the devices the recorded Assist changed get the same

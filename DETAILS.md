@@ -500,7 +500,7 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   - **P6.2.7** A device that reports its movement (a cover, lock or valve) is emulated with the in-between state Home
     Assistant recorded, so the same command reproduces. (SPEC-CORE.md, 2026-10-23; FINDINGS.md #68)
   - **P6.2.8** Between replayed turns, and after the last one to the conversation's end, the replay's home lives on,
-    with a change or without: what its own requests do meanwhile counts as the doing of the turn before. Of the
+    with a change or without: what its own requests do meanwhile counts in the turn it came in, said or not. Of the
     recorded changes, only other people's carry over, each through what holds it: a device's stand-in, or Home
     Assistant itself as a scene sets a state (a helper's value, an automation on or off); what a scene can't set (the
     sun, a script running) goes on as the sandbox runs it. (MILESTONE-6.md)

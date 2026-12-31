@@ -639,12 +639,61 @@ async def test_what_a_request_does_late_is_its_own_whenever_it_comes(
         provider.blocks = says
         test = await simulate.Trial(hass, simulate.after_plan(plan, {}, goals), record, today, goals=goals).run()
         assert (test["status"], test["said"]) == ("done", said), test.get("error")
+        if any(e == FAN and seconds > gap + 10 for seconds, e, *_ in changes):  # In turn 2, though it isn't said.
+            assert {c["during_turn"] for c in test["steps"][0]["changes"] if c["entity_id"] == FAN} == {2}
         last = {e: (state, by) for _, e, state, by, *_ in changes}
         ends = {e: [(state, BY_ASSISTANT)] if state else [] for e, (state, by) in last.items()
                 if by is not None and e != EVENING}  # Its state is when it was used.
         for did in (found["steps"], test["steps"]):
             home = measures.replay_view(recording_turns(record), SessionView(record), did)
             assert {e: [(c["new"], c["by"]) for c in home.changes.get(e, [])[-1:]] for e in ends} == ends
+    assert effect_guards == []
+
+
+@pytest.mark.parametrize("gap, automations, steps, changes, asked, met", [
+    (300, [], None, [(50, TARGET, "on", None), (307, TARGET, "off", "2")], (TARGET, "off"), "met"),
+    (300, automated(act("switch.turn_on", PUMP)), None, [(62, FAN, "on", "a")], (FAN, "on"), None),
+], ids=["undone by someone, and asked again",
+        "a late step gone since"])
+@pytest.mark.asyncio
+async def test_a_change_that_does_nothing_is_never_better(hass, monkeypatch, effect_guards, gap, automations, steps,
+                                                          changes, asked, met):
+    """Assist switches the relay off, and in turn 2 is asked for something more (asked), met by the conversation's end
+    or not. With an unrelated switch exposed it goes as it does without, whoever set off what goes on meanwhile
+    (DETAILS P6.2). A home that no longer comes to it (None) isn't tested."""
+    record = conversation(timedelta(seconds=gap))
+    for entity_id, state in ((FAN, "off"), (PUMP, "off"), (MOTION, "on"), ("script.slow", "off"),
+                             (PORCH, "off")):
+        device(record, entity_id, state)
+    for turn in at_home(record, *changes)["turns"]:
+        turn["source"]["exposure"][PORCH] = False
+        turn["source"].update(automations=deepcopy(automations), scripts={
+            "slow": {"alias": "Slow", "sequence": deepcopy(steps)}} if steps else {})
+    record["last_activity"] = (START + timedelta(seconds=gap + 300)).isoformat()
+    _, client, runtime = await setup(hass, monkeypatch, record)
+    entity_id, state = asked
+    again = call(f"intent__HassTurn{state.capitalize()}", name="Fixture fan" if entity_id == FAN else "Fixture relay")
+    says = {record["turns"][0]["user"]["content"]: relay_off(
+                *[call("intent__HassTurnOn", name="Slow")] if steps else [])[0],
+            record["turns"][1]["user"]["content"]: [again]}
+
+    async def reply(body):  # As at home, whichever turns are said.
+        return says.get(str(body["messages"][-1]["content"])) or [{"type": "text", "text": "Done."}]
+    client.reply = reply
+    goals = measures.goals_of({"turns": 2, "goals": [
+        {"turn": 1, "summary": "Relay off", "kind": "state", "entity_id": TARGET, "state": "off"},
+        {"turn": 2, "summary": "And this", "kind": "state", "entity_id": entity_id, "state": state,
+         "serves": 1 if entity_id == TARGET else None}]})
+    nothing = {"title": "Nothing", "changes": [{"kind": "registry", "entity_id": PORCH, "expose": True}]}
+    if met is None:
+        with pytest.raises(simulate.Untestable, match="Tried 3 times without the change"):
+            await run(hass, runtime, goals, nothing)
+    else:
+        test = await run(hass, runtime, goals, nothing)
+        assert not test["validated"] and test["after"]["goals"]["2:1"] == met
+        without, with_it = ((*(test[k][same] for same in ("goals", "turns_per_root_goal")),
+                             [s["entity_id"] for s in test[k]["side_effects_left"]]) for k in ("before", "after"))
+        assert with_it == without
     assert effect_guards == []
 
 
