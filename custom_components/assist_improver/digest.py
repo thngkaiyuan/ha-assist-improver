@@ -61,8 +61,8 @@ def request_of(turn):
 
 
 def requests(recording):
-    """The context IDs of a conversation's requests (request_of)."""
-    return {request_of(t) for t in recording.get("turns", [])} - {None}
+    """A conversation's requests: {context ID (request_of): when its words came, the first time}."""
+    return {i: t["source"]["at"] for t in reversed(recording.get("turns", [])) if (i := request_of(t))}
 
 
 def machinery(recording, pipeline=None):

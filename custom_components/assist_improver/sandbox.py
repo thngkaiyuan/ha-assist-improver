@@ -173,7 +173,7 @@ class Sandbox:
         self.commands, self.unsimulated = [], []
         self.changes = []  # Each state change, as a conversation's log keeps one (recorder.change_record).
         self.actions = Actions()  # The action calls under each request watched (run_turn, evidence.run_scripts).
-        self.requests = set()  # The requests of the turns run here, by their context's ID (run_turn).
+        self.requests = {}  # The requests of the turns run here, as causes takes them (run_turn).
         self.outside = []  # Each call beyond the home, as answered (outside): an outside receipt (DETAILS P11.7).
         # Each conversation's id here, by the id it has outside: Home Assistant starts a conversation it doesn't know
         # under an id of its own, as at home (run_turn).
@@ -843,7 +843,7 @@ async def run_turn(hass, text, conversation_id, context, language, agent_id, dev
     from homeassistant.helpers import chat_session
     sandbox, usage = hass.data[SANDBOX_KEY], []
     marks = {k: len(getattr(sandbox, k)) for k in MARKED}
-    sandbox.requests.add(context["id"])
+    sandbox.requests[context["id"]] = ""  # Nothing here has its context before its words.
     sandbox.actions.watch(None, context["id"], actions := [])  # Until what the turn set off has run (snapshot).
     with chat_session.async_get_chat_session(  # Its owner: whoever says the turn (async_converse).
             hass, sandbox.conversations.get(conversation_id, conversation_id), context=None) as session, \

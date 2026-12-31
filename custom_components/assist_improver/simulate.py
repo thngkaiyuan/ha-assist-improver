@@ -760,14 +760,14 @@ class Trial:
         # it set on them (simulation.same_settings), at least those by then (its waits pass at once here, so it may be
         # further along), and each device that had failed by then fails again (failed_on). It may vary elsewhere (a
         # question, another device, what came later): kept as notes.
-        log, request, by, asked = self.session.log, {request_of(turn)}, turn["ended"], self.asked[number]
-        at_home = causes((c for c, _ in log), request)
+        log, by, asked = self.session.log, turn["ended"], self.asked[number]
+        at_home = causes((c for c, _ in log), request := {request_of(turn): turn["source"]["at"]})
         expected = assist_transitions(log, at_home)
         least = assist_transitions([(c, made) for c, made in log if c["at"] <= by], at_home)
         mine = {t["entity_id"] for t in least} | {e for e, stood in asked.items() if stood[0]}
         # An intent that passes no context on may do what an action did at home: its result counts on that device.
         moved = {t["entity_id"] for t in expected}
-        caused = causes(found["changes"], request | {i for c, made in did if made["by"] == BY_ASSISTANT and (
+        caused = causes(found["changes"], request | {i: "" for c, made in did if made["by"] == BY_ASSISTANT and (
             i := c["new"]["context"]["id"]) not in found["caused"] and c["entity_id"] in moved})
         attributes = found["attributes"] | {
             c["entity_id"]: c["new"]["attributes"] for c, _ in did if its_own(c, caused)}
