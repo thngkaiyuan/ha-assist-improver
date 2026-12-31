@@ -12,6 +12,7 @@ from recordings import TARGET, make_recording, recorded_today
 from kit import variant
 from custom_components.assist_improver import evidence, hypotheses, sessions as session_set, triage
 from custom_components.assist_improver.analyzer import to_analysis
+from custom_components.assist_improver.cases import CaseError
 from custom_components.assist_improver.exploration import SessionView
 
 FIRST = "Toggle the fixture relay."
@@ -148,6 +149,26 @@ async def test_the_same_request_said_every_evening_is_checked_and_listed_once(mo
     assert signals["sessions_checked"] == 6
     assert {(r["session"], r["conversations"]) for r in signals["resolving_differently"]} == {
         ("evening0", 3), ("evening3", 1), ("evening4", 1), ("evening5", 1)}
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_is_said_again_once_without_a_change_and_once_with_each(monkeypatch):
+    """A draft checked, then its reviewer's check of the same changes, then another draft: only what differs is said.
+    One that couldn't be said is tried again."""
+    s, said = household(("talkaaaa1", FIRST, False)), []
+
+    async def replay_calls(recording, today, setup=None):
+        said.append((setup or {}).get("registry", {}).get("entities", {}).get(TARGET))
+        if len(said) == 2:  # The first with a change.
+            raise CaseError("Not this time.")
+        return [(1, {"said": FIRST}, {"answered_by": "with" if setup else "without"})]
+    monkeypatch.setattr(evidence, "replay_calls", replay_calls)
+    facts = evidence.Evidence(s, recorded_today(make_recording()))
+    hall, porch = ({"kind": "registry", "entity_id": TARGET, "area_id": area} for area in ("hall", "porch"))
+    checks = [(await facts.check({"goals": [], "changes": [change]}))["resolution_signals"]
+              for change in (hall, hall, hall, porch)]
+    assert [c["count"] for c in checks] == [0, 1, 1, 1] and checks[1] == checks[2]
+    assert said == [None, {"area_id": "hall"}, {"area_id": "hall"}, {"area_id": "porch"}]
 
 
 @pytest.mark.asyncio

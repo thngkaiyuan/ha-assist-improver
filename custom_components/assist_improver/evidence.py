@@ -35,8 +35,8 @@ from homeassistant.helpers import llm
 
 from . import clock, happened, targets
 from .analyzer import done, reached
-from .cases import (HOME_ASSISTANT, NOT_AI, CaseError, calls_in, is_ai, recording_turns, replayable_turns, user_of,
-                    who_answered)
+from .cases import (HOME_ASSISTANT, NOT_AI, CaseError, calls_in, digest, is_ai, recording_turns, replayable_turns,
+                    user_of, who_answered)
 from .changes import RESOLVING, changed, setup_from_changes
 from .exploration import SessionView
 from .failures import contained
@@ -204,12 +204,12 @@ async def _say(hass, turn, agent_id, said):
 
 
 class Evidence:
-    """Facts for one generator run's sessions, on today's setup (today: replay.setup_now's); the replays without a
-    change are reused across hypotheses."""
+    """Facts for one generator run's sessions, on today's setup (today: replay.setup_now's); a session's replay without
+    a change, or with the same one, is reused."""
 
     def __init__(self, sessions, today):
         self.sessions, self.today = sessions, today
-        self._baselines = {}  # Session -> its replay_calls without a change.
+        self._replays = {}  # (Session, its setup's digest, None without a change) -> its replay_calls.
 
     def setup(self, hypothesis):
         """A hypothesis's changes as a sandbox runs them, on today's setup and the instructions now of the assistant of
@@ -381,6 +381,7 @@ class Evidence:
         ({session: how many it stands for}, sessions.alike's): signals for the roles to weigh, not regressions in
         themselves."""
         gate = asyncio.Semaphore(CONCURRENT)  # Recordings loaded at once; the workers' own limit is worker.job's.
+        change = digest(setup)
 
         async def one(session):
             async with gate:
@@ -389,10 +390,10 @@ class Evidence:
                 # A session HA couldn't replay is skipped, with why (a problem of the run's, unless it's one it
                 # can't replay); the others go on.
                 async with contained("propose", session, step="replay", expected=(CaseError,)) as attempt:
-                    if session not in self._baselines:
-                        self._baselines[session] = await replay_calls(view.recording, self.today)
-                    after = await replay_calls(view.recording, self.today, setup)
-                    return session, self._baselines[session], after, None
+                    for key, made in (((session, None), None), ((session, change), setup)):
+                        if key not in self._replays:
+                            self._replays[key] = await replay_calls(view.recording, self.today, made)
+                    return session, self._replays[session, None], self._replays[key], None
                 return session, None, None, attempt.error
         results = await asyncio.gather(*(one(s) for s in sorted(sessions)))
         changed, skipped, checked = [], [], 0
