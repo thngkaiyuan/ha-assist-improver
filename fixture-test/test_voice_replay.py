@@ -377,7 +377,8 @@ async def test_a_worker_says_each_turn_where_the_recording_says_it_was_said(
         hass, provider_process, monkeypatch):  # noqa: F811
     """Through the replay worker's process: the AI's turn with its usage; one a sentence's automation of the home
     answers, which knows the device and the satellite that heard it; one no voice assistant heard, which goes to its AI,
-    whatever an automation listens for; and one the home taught Home Assistant's own commands in a file."""
+    whatever an automation listens for; and one the home taught Home Assistant's own commands in a file. The voice
+    assistant is gone since: it answers as it was recorded."""
     record = heard(recording(), prefer_local_intents=True)
     for turn in record["turns"]:
         turn["heard_by"]["satellite_id"] = SATELLITE
@@ -390,7 +391,7 @@ async def test_a_worker_says_each_turn_where_the_recording_says_it_was_said(
         "actions": [{"set_conversation_response": "{{ trigger.device_id }}, {{ trigger.satellite_id }}"}]}])
     client.blocks = [[{"type": "text", "text": "Hello."}], [{"type": "text", "text": "It's on."}]]
     turns = recording_turns(record)
-    today = {**await replay.today(hass, agent.entity_id), "sentences": {"en/press.yaml": (
+    today = {**await replay.today(hass, agent.entity_id), "voices": {}, "sentences": {"en/press.yaml": (
         "language: en\nintents:\n  HassTurnOff:\n    data:\n      - sentences: [again off then on]\n"
         "        slots: {name: Fixture relay}\n")}}
     at = replay.SandboxHome(hass, record, turns[0], "fixture-voice", today)

@@ -285,10 +285,11 @@ async def test_a_call_of_the_homes_own_is_never_taken_for_a_turns(home):
 
 @pytest.mark.asyncio
 async def test_todays_setup_has_what_the_home_taught_home_assistants_own_commands(home):
-    """Every custom sentence file as it is, and the sentences and intents of configuration.yaml."""
+    """Every custom sentence file it can read, as it is, and the sentences and intents of configuration.yaml."""
     folder, quiet = Path(home.hass.config.config_dir), {"Quiet": {"speech": {"text": "Hushed."}}}
     (folder / "custom_sentences" / "en").mkdir(parents=True)
     (folder / "custom_sentences" / "en" / "odd.yaml").write_bytes(b"intents: [\xff")
+    (folder / "custom_sentences" / "en" / "gone.yaml").symlink_to(folder / "moved.yaml")
     (folder / "configuration.yaml").write_text(
         "conversation:\n  intents:\n    Quiet: [hush now]\n"
         "intent_script:\n  Quiet:\n    speech:\n      text: Hushed.\n")
