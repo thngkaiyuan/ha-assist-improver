@@ -254,7 +254,7 @@ def went(turns, *changes):
             "state": new, "attributes": now, "context": turn["prepared"]["context"]["context"]}}
         steps.append({"turn": turn["number"], "changes": told(
             [entry(change, turn["number"])], {turn["number"]: {**turn, "messages": []}}, turn["source"],
-            causes([], {turn["prepared"]["context"]["context"]["id"]}))})
+            causes([], {turn["prepared"]["context"]["context"]["id"]: ""}))})
     return steps
 
 
@@ -276,12 +276,28 @@ def test_a_replays_view_holds_what_others_moved_between_turns_on_a_device_assist
     recorded.log = [({"entity_id": LAMP, "at": made["at"], "old": {"state": made["old"]},
                       "new": {"state": made["new"], "context": {"id": made["by"]}}}, made)
                     for made in recorded.changes[LAMP][:2]]
-    recorded.caused = {"assistant": 0}
+    recorded.caused = {"assistant": (0, "")}
     home = measures.replay_view(turns, recorded, went(turns, (LAMP, "off", "on"), (LAMP, "off", "on")))
     assert [(c["during_turn"], c["new"], c["by"]) for c in home.changes[LAMP]] == [
         (1, "on", "assistant"), (1, "off", "someone else, between turns"), (2, "on", "assistant")]
     goals = measures.goals_of({"turns": 2, "goals": [state(1, LAMP, "on"), step(2, 1)]})
     assert measures.judge(goals, home, [1, 2], {})["goals"] == {"1:0": "met", "2:1": "unmet"}
+
+
+def test_a_replays_view_dates_each_change_by_the_turn_it_came_in_said_or_passed():
+    """Assist turned the lamp on, and someone turned it off before turn 2: so has the view that decides whether turn 2
+    is said. It isn't, and turn 1's script turns the lamp on again in it: it ends on."""
+    turns = recorded_turns({LAMP: "off"}, {LAMP: "off"}, {LAMP: "on"})
+    recorded = view({LAMP: "off"}, (LAMP, "off", "on", 1), (LAMP, "on", "off", 1, "person"), (LAMP, "off", "on", 2))
+    recorded.log = [({"entity_id": LAMP, "at": turns[made["during_turn"] - 1]["source"]["at"], "old": {
+        "state": made["old"]}, "new": {"state": made["new"], "context": {"id": made["by"]}}}, made)
+        for made in recorded.changes[LAMP]]
+    recorded.caused = {"assistant": (0, "")}
+    [first] = went(turns, (LAMP, "off", "on"))
+    assert [c["new"] for c in measures.replay_view(turns, recorded, [first]).changes[LAMP]] == ["on", "off"]
+    first["changes"].append({**first["changes"][0], "during_turn": 2})
+    home = measures.replay_view(turns, recorded, [first, {"turn": 3, "changes": []}])
+    assert [(c["during_turn"], c["new"]) for c in home.changes[LAMP]] == [(1, "on"), (1, "off"), (2, "on")]
 
 
 QUESTION = {"turns": 4, "goals": [

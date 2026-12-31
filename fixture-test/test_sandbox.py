@@ -7,6 +7,7 @@ import time
 
 import pytest
 from homeassistant.core import Context, async_get_hass
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
 
 from recordings import kept_home
@@ -886,7 +887,6 @@ async def test_every_entity_domain_has_a_stand_in_and_each_service_on_it_changes
     import voluptuous as vol
     from homeassistant.const import EVENT_STATE_CHANGED, EVENT_STATE_REPORTED, Platform
     from homeassistant.core import SupportsResponse, callback
-    from homeassistant.exceptions import HomeAssistantError
     from homeassistant.helpers.service import async_get_all_descriptions
     from custom_components.assist_improver.standin import standable
     sandbox = await started(every_domain(), "UTC")
@@ -1172,6 +1172,32 @@ async def test_a_gap_whose_waits_cant_pass_at_once_takes_its_real_seconds_then_t
 
 
 @pytest.mark.asyncio
+async def test_an_integrations_own_action_fails_only_where_it_failed_at_home_in_that_turn(hass, effect_guards):
+    """DETAILS P11.4: the relay didn't answer one of its integration's own actions in turn 1. Then, that one fails, and
+    whatever Home Assistant itself asks of the relay, but not the integration's other one. A turn later, none does."""
+    turns = [f"2026-03-01T06:0{n}:00+00:00" for n in (0, 1)]
+    sandbox = await started({**RELAY_AND_PORCH, "at": turns[0]}, "UTC", recorded={"failed": [
+        {"entity_id": "switch.relay", "errors": {"acme.blink": "It didn't answer"}, "at": turns[0]}]},
+        setup={"services": {"acme": {"blink": "none", "glow": "none"}}})
+
+    async def failing(h, at):
+        await observe(h, {"at": at}, {})
+        failed = []
+        for action in ("acme.blink", "acme.glow", "switch.turn_off"):
+            try:
+                await h.services.async_call(*action.split("."), {"entity_id": "switch.relay"}, blocking=True)
+            except HomeAssistantError as err:
+                failed.append((action, str(err)))
+        return failed
+    try:
+        found = [await sandbox.run(failing, at) for at in turns]
+    finally:
+        await sandbox.stop()
+    assert found == [[(a, "It didn't answer") for a in ("acme.blink", "switch.turn_off")], []]
+    assert [o["answer"] for o in sandbox.outside] == ["recorded", *["not simulated"] * 3] and effect_guards == []
+
+
+@pytest.mark.asyncio
 async def test_others_move_on_a_helper_between_turns_goes_through_home_assistant_so_a_toggle_after_acts_on_it(
         hass, effect_guards):
     """Someone switched the household's toggle helper on between turns; then it's toggled: the helper itself took the
@@ -1188,7 +1214,8 @@ async def test_others_move_on_a_helper_between_turns_goes_through_home_assistant
         return moved, h.states.get("input_boolean.guest").state
     moves = {"input_boolean.guest": {"state": "on", "attributes": {}, "removed": []}}
     try:
-        await sandbox.run(lambda h: observe(h, {"at": "2026-03-01T06:01:00+00:00"}, moves))
+        found = await sandbox.run(lambda h: observe(h, {"at": "2026-03-01T06:01:00+00:00"}, moves))
+        assert "input_boolean.guest" not in found["home"]  # A test that branches here makes the move itself.
         assert await sandbox.run(toggled) == ("on", "off")
     finally:
         await sandbox.stop()

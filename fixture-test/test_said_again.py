@@ -14,6 +14,8 @@ from voice_home import home, without_ai  # noqa: F401 - fixtures.
 from custom_components.assist_improver import evidence, measures, replay, simulate
 from custom_components.assist_improver.cases import failed_calls, recording_turns, user_of
 from custom_components.assist_improver.changes import setup_from_changes
+from custom_components.assist_improver.exploration import SessionView
+from custom_components.assist_improver.simulation import BY_ASSISTANT
 
 OURS, AI, SENTENCE = "conversation.home_assistant", "conversation.stand_in", "sentence_trigger"
 
@@ -94,15 +96,19 @@ async def test_a_conversation_replays_as_it_went_whoever_answered(home, provider
 
 
 async def replays(home, record, turns):
-    """The conversation as recorded, and its replay on the home's setup today: each turn as it's written here."""
+    """The conversation as recorded, and its replay on the home's setup today: each turn as it's written here. What it
+    moved is Assist's in both: a turn's snapshot was taken before Home Assistant did anything about its words."""
     plan, today = await simulate.planned(home.hass, record)
     found = await simulate.Trial(home.hass, plan, record, today).run()
     went = [(t["answered_by"], t["messages"][-1]["content"]) for t in recording_turns(record)]
+    view = SessionView(record)
     assert found["status"] == "reproduced", found["error"]
     for (words, _, who, answer, lamps), was, step in zip(turns, went, found["steps"], strict=True):
         again = step["answered_by"], step["reply"]
         assert again[0] == was[0] == who and (answer is None or again[1] == was[1] == answer), words
-        assert {m["entity_id"] for m in moves(step["changes"])} == {f"light.{lamp}_lamp" for lamp in lamps}, words
+        assert {m["entity_id"] for m in moves(step["changes"])} == {f"light.{lamp}_lamp" for lamp in lamps} == {
+            e for e, changes in view.changes.items() for c in changes
+            if c["old"] != c["new"] and (c["by"], c["during_turn"]) == (BY_ASSISTANT, step["turn"])}, words
 
 
 NO_AI = [("turn on the anglepoise", "Study", OURS, "Sorry, I am not aware of any device called anglepoise", []),

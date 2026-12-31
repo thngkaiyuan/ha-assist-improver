@@ -286,27 +286,24 @@ def answered_otherwise(goals, facts):
 def replay_view(turns, session_view, steps):
     """What the home did in a replay, as judge() reads it: from the first recorded turn's home, each step's changes, by
     whoever made them, with what people did to devices neither the recorded Assist nor the replay had touched by then,
-    and, on the devices the recorded Assist changed, what others moved between the turns it said, as the replay's
+    and, on the devices the recorded Assist changed, what others moved between the recorded turns, as the replay's
     sandbox applies it (simulation.moved_by_others); what happened in each step (calls, actions: happened.py); and each
     recorded turn's home as it began (sources), as the conversation's view has it. turns: the recording's turns; steps:
     the replay's, each {turn, output (Assist's messages), actions (its call log), changes (simulation.told)}."""
     assistant = {e for e, cs in session_view.changes.items() if any(c["by"] in ASSISTANT for c in cs)}
-    changes, touched, said = {}, {}, 1
-    for step in steps:
-        number = step["turn"]
-        at = datetime.fromisoformat(turns[number - 1]["source"]["at"])
-        for turn in turns[said:number]:  # What others moved before this turn, each turn the replay passed.
-            for entity, move in moved_by_others(session_view, turns, turn).items():
-                if entity in assistant and "state" in move:
-                    was = (changes.get(entity) or [{}])[-1].get("new") or (
-                        (turns[0]["source"].get("states") or {}).get(entity) or {}).get("state")
-                    changes.setdefault(entity, []).append({
-                        "at": turn["source"]["at"], "during_turn": turn["number"] - 1, "old": was,
-                        "new": move["state"], "by": BETWEEN_TURNS})
-        said = max(said, number)
-        for n, change in enumerate(step.get("changes") or [], 1):  # In order, whatever the replay's own time.
+    did = [c for step in steps for c in step.get("changes") or []]
+    changes, touched = {}, {}
+    for turn in turns:  # What others moved before it, then what the replay did in it, said or passed.
+        number, at = turn["number"], turn["source"]["at"]
+        for entity, move in moved_by_others(session_view, turns, turn).items() if number > 1 else ():
+            if entity in assistant and "state" in move:
+                was = (changes.get(entity) or [{}])[-1].get("new") or (
+                    (turns[0]["source"].get("states") or {}).get(entity) or {}).get("state")
+                changes.setdefault(entity, []).append({
+                    "at": at, "during_turn": number - 1, "old": was, "new": move["state"], "by": BETWEEN_TURNS})
+        for n, change in enumerate((c for c in did if c["during_turn"] == number), 1):  # In order, not at its own time.
             changes.setdefault(change["entity_id"], []).append(
-                {**change, "at": (at + timedelta(milliseconds=n)).isoformat()})
+                {**change, "at": (datetime.fromisoformat(at) + timedelta(milliseconds=n)).isoformat()})
             touched.setdefault(change["entity_id"], number)
     for entity, recorded in session_view.changes.items():
         if entity in assistant:

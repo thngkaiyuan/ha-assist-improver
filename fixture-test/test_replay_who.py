@@ -18,7 +18,7 @@ from custom_components.assist_improver.cases import calls_in, recording_turns
 from custom_components.assist_improver.exploration import SessionView
 from custom_components.assist_improver.replay import SandboxHome
 from custom_components.assist_improver.simulation import (BY_ASSISTANT, BY_FOLLOW_ON, BY_PERSON, NOBODY,
-                                                          assist_settings, moved_by_others, told)
+                                                          assist_settings, moved_by_others, told, underway)
 
 HOME = {"latitude": 52.37, "longitude": 4.9, "elevation": 2}
 DAY = datetime(2026, 1, 15, tzinfo=UTC)
@@ -37,13 +37,13 @@ def by(record, *entities):
 
 def test_what_a_request_set_off_is_assists_in_any_later_turn_and_down_any_chain():
     """In turn 2 a script turn 1 started takes another step, an automation follows that, and another follows it: all
-    Assist's, never the person's whose words turn 1 were; so is an automation Assist itself turned off, and what the
-    request did before its words were logged. What someone else's change set off isn't."""
+    Assist's, never the person's whose words turn 1 were; so is an automation Assist itself turned off. What someone
+    else's change set off isn't, nor what came under the request's context before its words."""
     record = home("chain001", [SAID, ("Thanks.", [], "Sure.")])  # Turn 2 begins 7 seconds in.
     first = record["turns"][0]["prepared"]["context"]["context"]
     with_device(record, "automation.nightly", "on", (4.2, "off", "assistant"))
     with_device(record, "switch.first", "off", (0.5, "on", "assistant"))
-    assert by(record, "automation.nightly", "switch.first", RELAY) == [BY_ASSISTANT] * 3
+    assert by(record, "automation.nightly", "switch.first", RELAY) == [BY_ASSISTANT, BY_PERSON, BY_ASSISTANT]
     for name, context in (
             ("step", first), ("one", {"id": "one", "parent_id": first["id"]}),
             ("two", {"id": "two", "parent_id": "one"}), ("elsewhere", {"id": "three", "parent_id": "else"}),
@@ -150,16 +150,17 @@ def test_the_brightness_assist_set_is_carried_through_until_it_turns_the_light_o
 
 
 def test_a_replay_is_held_to_a_setting_its_request_moved_not_to_one_only_a_result_names():
-    """In a recording from before the call log: Assist set the kitchen light to half, and someone dimmed the hall's."""
-    hall, record = "light.hall", home("setting1", [SAID])
+    """In a recording from before the call log: Assist set the kitchen light to half, and someone dimmed the hall's. An
+    automation's run dimmed the porch's before it asked Assist: under the same context, but not the request's doing."""
+    hall, porch, record = "light.hall", "light.porch", home("setting1", [SAID])
     record["chat_log"]["content"][3]["result"]["data"]["data"]["success"].append({"name": "Hall", "id": hall})
-    for light, by_whom in ((KITCHEN, "assistant"), (hall, ITSELF)):
-        with_device(record, light, "on", (5, "on", by_whom))
+    for light, seconds, by_whom in ((KITCHEN, 5, "assistant"), (hall, 5, ITSELF), (porch, 1, "assistant")):
+        with_device(record, light, "on", (seconds, "on", by_whom))
         [change] = [c for c in record["state_changes"] if c["entity_id"] == light]
         change["old"]["attributes"], change["new"]["attributes"] = {"brightness": 255}, {"brightness": 128}
     view = SessionView(record)
     assert by(record, KITCHEN, hall) == [BY_ASSISTANT] * 2
-    assert assist_settings(view, view.turns[0]) == {KITCHEN: {"brightness": 128}}
+    assert assist_settings(view, view.turns[0]) == {KITCHEN: [{"brightness": 128}]}
 
 
 def test_only_what_no_request_caused_is_done_between_a_replays_turns():
@@ -534,8 +535,22 @@ async def test_a_conversation_replays_as_it_went_whichever_way_assist_did_it(has
     assert found["status"] == "not_reproducible" and effect_guards == []
 
 
+def test_something_is_underway_while_what_was_set_off_before_has_more_to_do_whoever_set_it_off():
+    """Someone's move at 1 sets off an automation, whose wait is over at 3 and which acts again at 5; at 6 the sensor
+    moves by itself. What a voice satellite's listening set off at 7 is done with when the request it heard acts at 8. A
+    recording from before contexts were kept (None) tells nothing."""
+    run, log = {"id": "run", "parent_id": "move"}, []
+    for second, context in ((0, None), (1, {"id": "move", "parent_id": None}), (3, run), (5, run),
+                            (6, {"id": "itself", "parent_id": None}), (7, {"id": "listening", "parent_id": "words"}),
+                            (8, {"id": "words", "parent_id": None}), (9, None)):
+        log.append(({"at": f"2026-03-01T06:00:0{second}+00:00", "new": {"context": context}}, {}))
+    began = [{"at": f"2026-03-01T06:00:0{second}+00:00", "states": {}} for second in range(10)]
+    assert [n for n, source in enumerate(began) if underway(log, source)] == [2, 3, 4, 5]
+
+
 OFF, MOTION = {"trigger": "state", "entity_id": TARGET, "to": "off"}, "binary_sensor.motion"
-PUMP, LAMP = "switch.pump", "light.lamp"
+PUMP, LAMP, EVENING = "switch.pump", "light.lamp", "scene.evening"  # The scene turns the fan on.
+TV, SATELLITE = "media_player.tv", "assist_satellite.kitchen"
 A_MINUTE = {**OFF, "for": "00:01:00"}
 
 
@@ -547,23 +562,29 @@ def automated(*actions, trigger=A_MINUTE):
 def at_home(record, *changes, call_log=True):
     """record's first two turns, with these changes after the relay's at home: each (seconds in, entity, its new state,
     or None for one that didn't answer; what caused it: turn 1's request (""), an automation it set off ("a"), one that
-    set off ("ab"), turn 2's request ("2"), or None; the attributes it set). call_log: whether it keeps the calls."""
+    set off ("ab"), turn 2's request ("2"), an automation that set off ("2a"), one automation's run that asked both
+    turns ("run"), an automation someone else set off ("else"), or None; the attributes it set). call_log: whether it
+    keeps the calls, from each turn's words on."""
     record["turns"], first, second = record["turns"][:2], *record["turns"][:2]
+    said = (datetime.fromisoformat(second["source"]["at"]) + timedelta(seconds=10)).isoformat()
     record["chat_log"]["content"] = [m for m in record["chat_log"]["content"] if m.get("created", "") < (
         second["source"]["at"])] + [{"role": "assistant", "agent_id": "conversation.fixture", "content": "Ok.",
-                                     "created": second["source"]["at"]}]
+                                     "created": said}]
     states, (request, later) = deepcopy(first["source"]["states"]), (
         t["prepared"]["context"]["context"] for t in record["turns"])
-    said = datetime.fromisoformat(second["source"]["at"]) + timedelta(seconds=10)
-    record.update(state_changes=[], last_activity=said.isoformat())  # What comes later is recorded still.
+    if "run" in {by for _, _, _, by, *_ in changes}:
+        later.update(request)
+    record.update(state_changes=[], last_activity=said)  # What comes later is recorded still.
     for turn in record["turns"]:
         turn["actions"] = [] if call_log else None
     for seconds, entity_id, state, by, *attributes in ((2, TARGET, "off", ""), *changes):
         when = (START + timedelta(seconds=seconds)).isoformat()
-        context = {"": request, "2": later}.get(by) or {
-            "id": by or "itself", "parent_id": by and (by[:-1] or request["id"]), "user_id": None}
-        if by is not None and call_log:
-            (second if by == "2" else first)["actions"].append({
+        context = {"": request, "2": later, "run": later, "else": {**ITSELF, "id": "else"}}.get(by) or {
+            "id": by or f"itself-{seconds}", "user_id": None,
+            "parent_id": by and {"": request["id"], "2": later["id"]}.get(by[:-1], by[:-1])}
+        turn = second if by in ("2", "2a", "run") else first
+        if by not in (None, "else") and call_log and when > turn["source"]["at"]:
+            turn["actions"].append({
                 "action": f"{entity_id.split('.')[0]}.turn_{state or 'on'}", "at": when, "context": context,
                 "data": {"entity_id": [entity_id], **(attributes or [{}])[0]},
                 **({} if state else {"error": "It didn't answer", "error_type": "HomeAssistantError"})})
@@ -602,34 +623,49 @@ def at_home(record, *changes, call_log=True):
                     act("switch.turn_on", FAN), trigger=OFF), None,
      [(180, MOTION, "off", None), (180.1, FAN, "on", "a")], [1, 2]),
     (300, automated(act("switch.turn_on", PUMP)), None, [(62, PUMP, None, "a")], [1]),
+    (0, [], [{"delay": 6.5}, act("switch.turn_on", FAN)],  # The next words come 6 seconds in.
+     [(2.1, "script.slow", "on", ""), (8.6, FAN, "on", ""), (8.7, "script.slow", "off", None)], [1]),
+    (30, [], [{"delay": 40}, act("switch.turn_off", TARGET)],
+     [(2.1, "script.slow", "on", ""), (37, TARGET, "on", "2"), (42.2, TARGET, "off", ""),
+      (42.3, "script.slow", "off", None)], [1]),
+    (300, [], None, [(2.1, EVENING, "2026-03-01T06:00:12+00:00", ""), (2.2, FAN, "on", "")], [1, 2]),
     (300, [], None, [(2.1, TARGET, "on", "a")], None),
 ], ids=["there and back, for a minute", "a script run, for a minute", "for a minute, after what it set off",
         "for a minute, past the next words", "a wait, past the next words", "a script's wait, past the next words",
         "a script's wait, as the next words come", "a wait, over as the next turn's goes on", "a setting, for a minute",
         "a setting, set again after a wait", "waits for motion", "one that fails, for a minute",
-        "put back by an automation gone since"])
+        "a short wait, past the next words", "a wait, over after the next request did the opposite",
+        "a scene", "put back by an automation gone since"])
 @pytest.mark.parametrize("call_log, sentence", [(True, False), (False, False), (True, True)],
                          ids=["", "no call log", "by a sentence's automation"])
 @pytest.mark.asyncio
 async def test_what_a_request_does_late_is_its_own_whenever_it_comes(
         hass, monkeypatch, effect_guards, provider, gap, automations, steps, changes, said, call_log, sentence):
-    """Assist switches the relay off, after running the household's script in some, and that does more later: before the
-    next words, after them, or after the last reply. The replay does the same, compared as that request's doing (DETAILS
-    P6.6.1), and ends as the conversation did. So does a test of a change, which says turn 2, where the person wants the
-    fan off again, only if it's on by then (said: its turns). A home that no longer does it (None) isn't reproduced. All
-    the same where an automation of today's home listens for turn 1's words, and does what Assist did (sentence)."""
+    """Assist switches the relay off, after running the household's script or scene in some, and that does more later:
+    before the next words, after them, or after the last reply. The replay does the same, as that request's doing
+    (DETAILS P6.6.1), and ends as the conversation did. So does a test of a change, which says turn 2, where the person
+    wants the fan off again, only if it's on by then (said: its turns). A home that has since put back what the request
+    did at once (None) isn't reproduced. All the same where an automation of today's home listens for turn 1's words,
+    and does what Assist did (sentence)."""
     record = conversation(timedelta(seconds=gap))
     for entity_id, state in ((FAN, "off"), (PUMP, "off"), (MOTION, "on"), ("script.slow", "off")):
         device(record, entity_id, state)
     device(record, LAMP, "on", brightness=255, supported_color_modes=["brightness"], color_mode="brightness")
+    device(record, EVENING, "unknown")
+    for turn in record["turns"]:
+        turn["source"]["scenes"] = [{"id": "evening", "name": "Evening", "entities": {FAN: "on"}}]
+        turn["source"]["entities"][EVENING] |= {"platform": "homeassistant", "unique_id": "evening"}
     at_home(record, *changes, call_log=call_log or None in (state for _, _, state, *_ in changes))
-    slow = {by: [call("intent__HassTurnOn", name="Slow")] for _, e, state, by, *_ in changes if state and "slow" in e}
-    says = [*relay_off(*slow.get("", [])), *([slow["2"]] if "2" in slow else []), [{"type": "text", "text": "Ok."}]]
+    names = {"script.slow": "Slow", EVENING: "Evening", TARGET: "Fixture relay"}
+    asks = {by: e for _, e, state, by, *_ in changes if by == "2" or state and by == "" and e in names and e != TARGET}
+    on = {by: [call("intent__HassTurnOn", name=names[e])] for by, e in asks.items()}
+    says = [*relay_off(*on.get("", [])), *([on["2"]] if "2" in on else []), [{"type": "text", "text": "Ok."}]]
     if sentence:
         heard(record)
         automations, says = [*automations, {"id": "said", "alias": "Said", "triggers": [
             {"trigger": "conversation", "command": ["toggle the fixture relay"]}], "actions": [
-            *[act("script.turn_on", "script.slow")] * ("" in slow), act("switch.turn_off", TARGET)]}], says[2:]
+            *[act(f"{e.split('.')[0]}.turn_on", e) for by, e in asks.items() if not by],
+            act("switch.turn_off", TARGET)]}], says[2:]
     found, _ = await replayed(hass, monkeypatch, record, deepcopy(says), through=2, automations=automations,
                               scripts=steps and {"slow": {"alias": "Slow", "sequence": steps}})
     assert found["status"] == ("reproduced" if said else "not_reproducible"), found.get("error")
@@ -641,11 +677,81 @@ async def test_what_a_request_does_late_is_its_own_whenever_it_comes(
         provider.blocks = says
         test = await simulate.Trial(hass, simulate.after_plan(plan, {}, goals), record, today, goals=goals).run()
         assert (test["status"], test["said"]) == ("done", said), test.get("error")
+        if any(e == FAN and seconds > gap + 10 for seconds, e, *_ in changes):  # In turn 2, though it isn't said.
+            assert {c["during_turn"] for c in test["steps"][0]["changes"] if c["entity_id"] == FAN} == {2}
         last = {e: (state, by) for _, e, state, by, *_ in changes}
-        ends = {e: [(state, BY_ASSISTANT)] if state else [] for e, (state, by) in last.items() if by is not None}
+        ends = {e: [(state, BY_ASSISTANT)] if state else [] for e, (state, by) in last.items()
+                if by is not None and e != EVENING}  # Its state is when it was used.
         for did in (found["steps"], test["steps"]):
             home = measures.replay_view(recording_turns(record), SessionView(record), did)
             assert {e: [(c["new"], c["by"]) for c in home.changes.get(e, [])[-1:]] for e in ends} == ends
+    assert effect_guards == []
+
+
+@pytest.mark.parametrize("gap, automations, steps, changes, asked, met", [
+    (100, automated({"delay": 60}, act("switch.turn_off", FAN), trigger={**OFF, "entity_id": MOTION}), None,
+     [(90, MOTION, "off", None), (90.1, "automation.a", "on", "else", {"last_triggered": "2026-03-01T06:01:40+00:00"}),
+      (107, FAN, "on", "2"), (150.1, FAN, "off", "else")], (FAN, "on"), "unmet"),
+    (300, [], None, [(50, TARGET, "on", None), (307, TARGET, "off", "2")], (TARGET, "off"), "met"),
+    (300, [], [{"delay": 60}, act("text.set_value", "text.sign", value="{{ now().isoformat() }}")],
+     [(2.1, "script.slow", "on", ""), (62, "text.sign", "2026-03-01T06:01:12+00:00", ""),
+      (62.1, "script.slow", "off", None), (307, FAN, "on", "2")], (FAN, "on"), "met"),
+    (300, automated(act("switch.turn_on", PUMP)), None, [(62, FAN, "on", "a")], (FAN, "on"), None),
+    (100, automated({"delay": 120}, act("switch.turn_off", FAN), trigger=OFF), None,
+     [(2.1, "automation.a", "on", "a", {"current": 1}), (107, FAN, "on", "2"),
+      (122, "automation.a", "on", None, {"current": 0}), (130, FAN, "off", None)], (FAN, "on"), "unmet"),
+    (300, automated(act("media_player.media_pause", TV), trigger={**OFF, "entity_id": SATELLITE, "to": "listening"}),
+     None, [(304, TV, "paused", "2a"), (307, FAN, "on", "2")], (FAN, "on"), "met"),
+    (300, [], None, [(304, PUMP, "on", "2"), (307, FAN, "on", "2")], (FAN, "on"), "met"),
+    (300, [], None, [(307, TARGET, None, "run")], (TARGET, "on"), "unmet"),
+    (100, automated({"delay": 120}, act("switch.turn_on", PUMP), trigger=OFF), None,
+     [(107, TARGET, "on", "run"), (122, PUMP, "on", "a")], (TARGET, "on"), "met"),
+], ids=["someone's automation, waiting as the next words come", "undone by someone, and asked again",
+        "a late step that writes the time", "a late step gone since",
+        "an automation, waiting as the next words come, and a fan slow to say it's off",
+        "the TV paused as a satellite listens", "an automation's run that acts, then asks",
+        "one automation's run that asks both, the second failing",
+        "one automation's run that asks both, what the first set off waiting"])
+@pytest.mark.asyncio
+async def test_a_change_that_does_nothing_is_never_better(hass, monkeypatch, effect_guards, gap, automations, steps,
+                                                          changes, asked, met):
+    """Assist switches the relay off, and in turn 2 is asked for something more (asked), met by the conversation's end
+    or not. With an unrelated switch exposed it goes as it does without, whoever set off what goes on meanwhile
+    (DETAILS P6.2), and whatever came of turn 2's request before its words (P6.6.1). A home that no longer comes to it
+    (None) isn't tested."""
+    record = conversation(timedelta(seconds=gap))
+    for entity_id, state in ((FAN, "off"), (PUMP, "off"), (MOTION, "on"), ("script.slow", "off"),
+                             ("automation.a", "on"), ("text.sign", "-"), (PORCH, "off"), (TV, "playing")):
+        device(record, entity_id, state)
+    for turn in at_home(record, *changes)["turns"]:
+        turn["source"]["exposure"][PORCH] = False
+        turn["source"].update(automations=deepcopy(automations), scripts={
+            "slow": {"alias": "Slow", "sequence": deepcopy(steps)}} if steps else {})
+    record["last_activity"] = (START + timedelta(seconds=gap + 300)).isoformat()
+    _, client, runtime = await setup(hass, monkeypatch, record)
+    entity_id, state = asked
+    again = call(f"intent__HassTurn{state.capitalize()}", name="Fixture fan" if entity_id == FAN else "Fixture relay")
+    says = {record["turns"][0]["user"]["content"]: relay_off(
+                *[call("intent__HassTurnOn", name="Slow")] if steps else [])[0],
+            record["turns"][1]["user"]["content"]: [again]}
+
+    async def reply(body):  # As at home, whichever turns are said.
+        return says.get(str(body["messages"][-1]["content"])) or [{"type": "text", "text": "Done."}]
+    client.reply = reply
+    goals = measures.goals_of({"turns": 2, "goals": [
+        {"turn": 1, "summary": "Relay off", "kind": "state", "entity_id": TARGET, "state": "off"},
+        {"turn": 2, "summary": "And this", "kind": "state", "entity_id": entity_id, "state": state,
+         "serves": 1 if asked == (TARGET, "off") else None}]})
+    nothing = {"title": "Nothing", "changes": [{"kind": "registry", "entity_id": PORCH, "expose": True}]}
+    if met is None:
+        with pytest.raises(simulate.Untestable, match="Tried 3 times without the change"):
+            await run(hass, runtime, goals, nothing)
+    else:
+        test = await run(hass, runtime, goals, nothing)
+        assert not test["validated"] and test["after"]["goals"]["2:1"] == met
+        without, with_it = ((*(test[k][same] for same in ("goals", "turns_per_root_goal")),
+                             [s["entity_id"] for s in test[k]["side_effects_left"]]) for k in ("before", "after"))
+        assert with_it == without
     assert effect_guards == []
 
 

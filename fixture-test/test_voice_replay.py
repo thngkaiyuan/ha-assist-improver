@@ -156,7 +156,7 @@ async def test_a_sentences_automation_is_its_turns_doing_steps_after_a_delay_amo
     [night], _, _ = await talk([("good night",)])
     turn = night.turn
     assert [a["action"] for a in turn["actions"]] == ["light.turn_off", "light.turn_on"]
-    assert {c["entity_id"]: turn["caused"].get(c["new"]["context"]["id"]) for c in turn["changes"]
+    assert {c["entity_id"]: turn["caused"].get(c["new"]["context"]["id"], [None])[0] for c in turn["changes"]
             if c["entity_id"].startswith("light.")} == {DESK: 0, HALL: 0}
     assert effect_guards == []
 
@@ -170,7 +170,7 @@ async def test_what_another_automation_on_the_sentence_first_does_after_the_answ
     [night], _, _ = await talk([("good night",)], home={**rooms(), "automations": [answers, late]})
     [lamp] = [c for c in night.turn["changes"] if c["entity_id"] == HALL]
     assert night.says == "Sleep well." and night.lamps == ("on", "on") and night.turn["actions"] == []
-    assert night.turn["caused"][lamp["new"]["context"]["id"]] is None and effect_guards == []
+    assert night.turn["caused"][lamp["new"]["context"]["id"]][0] is None and effect_guards == []
 
 
 @pytest.mark.asyncio

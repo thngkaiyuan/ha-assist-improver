@@ -26,7 +26,7 @@ from custom_components.assist_improver.hypotheses.goals import scenario
 def requests(turn):
     """The contexts a turn's calls were made under, in order: its requests, as every reader tells them."""
     found = list(dict.fromkeys(a["context"]["id"] for a in turn["actions"]))
-    assert requests_of(turn) == {*found}
+    assert requests_of(turn) == dict.fromkeys(found, turn["source"]["at"])
     return found
 
 

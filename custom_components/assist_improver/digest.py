@@ -56,18 +56,18 @@ def kept(change, requests=(), machinery=(), cut=()):
 
 
 def requests_of(turn):
-    """The context IDs of a turn's requests, recorded or replayed, which the changes made for it carry: the one it was
-    asked under, and each its calls ran under that none of these set off (one for Home Assistant's own command; one for
-    each automation a sentence runs)."""
+    """A turn's requests, recorded or replayed, as causes takes them: {context ID the changes made for it carry: when
+    its words came}: the one it was asked under, and each its calls ran under that none of these set off (one for Home
+    Assistant's own command; one for each automation a sentence runs)."""
     given = asked(turn)["context"]["id"]
     ran = {c["id"]: c.get("parent_id") for a in turn.get("actions") or [] if (c := a.get("context"))}
     known = {given, *ran} - {None}
-    return {i for i in known if ran.get(i) not in known}
+    return {i: turn["source"]["at"] for i in known if ran.get(i) not in known}
 
 
 def requests(recording):
-    """The context IDs of a conversation's requests (requests_of)."""
-    return {request for turn in recording.get("turns", []) for request in requests_of(turn)}
+    """A conversation's requests, as requests_of gives a turn's; one of several turns', since the first."""
+    return {i: at for turn in reversed(recording.get("turns", [])) for i, at in requests_of(turn).items()}
 
 
 def machinery(recording):

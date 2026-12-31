@@ -722,7 +722,7 @@ def test_a_turn_that_kept_no_call_log_is_told_from_one_whose_call_log_is_empty_w
     views = view_of(untold), view_of(empty)
     assert [v.actions for v in views] == [{1: None}, {1: []}]
     assert [named(v.turns[0]) for v in views] == [None, set()]
-    assert [assist_settings(v, v.turns[0]) for v in views] == [{SPEAKER: {"volume_level": 0.5}}, {}]
+    assert [assist_settings(v, v.turns[0]) for v in views] == [{SPEAKER: [{"volume_level": 0.5}]}, {}]
     home_did = [simulate._recorded_turn(v, 1)[4]["home_did"] for v in views]
     assert "ran_scripts" in home_did[0] and "ran_scripts" not in home_did[1]
     assert build_digest(untold) == build_digest(empty)
