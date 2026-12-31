@@ -1277,8 +1277,9 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     (Kai, 2026-10-24)
   - **P9.1.4** It sees all the context Assist had, as the other AI roles do. Its tokens are cheap, and worth spending
     to save costlier ones later. (Kai, 2026-10-24: "these filter should basically have all the context that assist
-    has.. just like the other AI roles") As they do, it sees what failed at home in each turn (P8.2.10), which Assist
-    may never have been told: a sentence's automation says "Done" with the lamp dead.
+    has.. just like the other AI roles") As they do, it sees what heard each request, and the room that's in (P7.6.1),
+    and what failed at home in each turn (P8.2.10), which Assist may never have been told: a sentence's automation says
+    "Done" with the lamp dead.
   - **P9.1.5** It's told what a later turn usually means: the user repeating, correcting, answering a question, or
     telling Assist how it behaved. (DESIGN.md; TEXT-REVIEW.md, 2026-10-25)
   - **P9.1.6** Complaints and feedback on how Assist behaved, and a note sent with a conversation, are trouble to it:

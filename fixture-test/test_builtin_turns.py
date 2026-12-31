@@ -386,13 +386,13 @@ async def test_each_role_reads_who_answered_each_turn_and_what_failed_at_home_in
 
 @pytest.mark.asyncio
 async def test_each_role_reads_what_heard_each_request_and_the_room_its_in_or_that_its_in_none(home):
-    """The analyzer and the proposer, the overview and a turn in full. The room is the one Home Assistant goes by: a
-    satellite's own before its device's."""
+    """The quick check, the analyzer and the proposer, the overview and a turn in full. The room is the one Home
+    Assistant goes by: a satellite's own before its device's."""
     dr.async_get(home.hass).async_update_device(home.speakers["Hall"], area_id=None)
     for at in ("Study", "Hall"):
         await home.said("what time is it", at=at)
     view = SessionView(recording := await home.over())
-    for read in (view.overview()["conversation"], view.read_turns([1, 2])["turns"],
+    for read in (triage.payload(view)["turns"], view.overview()["conversation"], view.read_turns([1, 2])["turns"],
                  scenario({"recording_id": "kept", "goals": []}, view)["turns"]):
         assert [t["heard_by"] for t in read] == ["Study speaker, in Study", "Hall speaker, in no room"]
     recording["turns"][0]["source"]["entities"]["assist_satellite.study"] = {"area_id": "porch"}
