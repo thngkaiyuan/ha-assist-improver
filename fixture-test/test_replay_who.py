@@ -37,13 +37,13 @@ def by(record, *entities):
 
 def test_what_a_request_set_off_is_assists_in_any_later_turn_and_down_any_chain():
     """In turn 2 a script turn 1 started takes another step, an automation follows that, and another follows it: all
-    Assist's, never the person's whose words turn 1 were; so is an automation Assist itself turned off, and what the
-    request did before its words were logged. What someone else's change set off isn't."""
+    Assist's, never the person's whose words turn 1 were; so is an automation Assist itself turned off. What someone
+    else's change set off isn't, nor what came under the request's context before its words."""
     record = home("chain001", [SAID, ("Thanks.", [], "Sure.")])  # Turn 2 begins 7 seconds in.
     first = record["turns"][0]["prepared"]["context"]["context"]
     with_device(record, "automation.nightly", "on", (4.2, "off", "assistant"))
     with_device(record, "switch.first", "off", (0.5, "on", "assistant"))
-    assert by(record, "automation.nightly", "switch.first", RELAY) == [BY_ASSISTANT] * 3
+    assert by(record, "automation.nightly", "switch.first", RELAY) == [BY_ASSISTANT, BY_PERSON, BY_ASSISTANT]
     for name, context in (
             ("step", first), ("one", {"id": "one", "parent_id": first["id"]}),
             ("two", {"id": "two", "parent_id": "one"}), ("elsewhere", {"id": "three", "parent_id": "else"}),
@@ -150,11 +150,12 @@ def test_the_brightness_assist_set_is_carried_through_until_it_turns_the_light_o
 
 
 def test_a_replay_is_held_to_a_setting_its_request_moved_not_to_one_only_a_result_names():
-    """In a recording from before the call log: Assist set the kitchen light to half, and someone dimmed the hall's."""
-    hall, record = "light.hall", home("setting1", [SAID])
+    """In a recording from before the call log: Assist set the kitchen light to half, and someone dimmed the hall's. An
+    automation's run dimmed the porch's before it asked Assist: under the same context, but not the request's doing."""
+    hall, porch, record = "light.hall", "light.porch", home("setting1", [SAID])
     record["chat_log"]["content"][3]["result"]["data"]["data"]["success"].append({"name": "Hall", "id": hall})
-    for light, by_whom in ((KITCHEN, "assistant"), (hall, ITSELF)):
-        with_device(record, light, "on", (5, "on", by_whom))
+    for light, seconds, by_whom in ((KITCHEN, 5, "assistant"), (hall, 5, ITSELF), (porch, 1, "assistant")):
+        with_device(record, light, "on", (seconds, "on", by_whom))
         [change] = [c for c in record["state_changes"] if c["entity_id"] == light]
         change["old"]["attributes"], change["new"]["attributes"] = {"brightness": 255}, {"brightness": 128}
     view = SessionView(record)
@@ -533,16 +534,20 @@ async def test_a_conversation_replays_as_it_went_whichever_way_assist_did_it(has
 
 def test_something_is_underway_while_what_was_set_off_before_has_more_to_do_whoever_set_it_off():
     """Someone's move at 1 sets off an automation, whose wait is over at 3 and which acts again at 5; at 6 the sensor
-    moves by itself. A recording from before contexts were kept (None) tells nothing."""
+    moves by itself. What a voice satellite's listening set off at 7 is done with when the request it heard acts at 8. A
+    recording from before contexts were kept (None) tells nothing."""
     run, log = {"id": "run", "parent_id": "move"}, []
     for second, context in ((0, None), (1, {"id": "move", "parent_id": None}), (3, run), (5, run),
-                            (6, {"id": "itself", "parent_id": None}), (7, None)):
+                            (6, {"id": "itself", "parent_id": None}), (7, {"id": "listening", "parent_id": "words"}),
+                            (8, {"id": "words", "parent_id": None}), (9, None)):
         log.append(({"at": f"2026-03-01T06:00:0{second}+00:00", "new": {"context": context}}, {}))
-    assert [n for n in range(9) if underway(log, f"2026-03-01T06:00:0{n}+00:00")] == [2, 3, 4, 5]
+    began = [{"at": f"2026-03-01T06:00:0{second}+00:00", "states": {}} for second in range(10)]
+    assert [n for n, source in enumerate(began) if underway(log, source)] == [2, 3, 4, 5]
 
 
 OFF, MOTION = {"trigger": "state", "entity_id": TARGET, "to": "off"}, "binary_sensor.motion"
 PUMP, LAMP, EVENING = "switch.pump", "light.lamp", "scene.evening"  # The scene turns the fan on.
+TV, SATELLITE = "media_player.tv", "assist_satellite.kitchen"
 A_MINUTE = {**OFF, "for": "00:01:00"}
 
 
@@ -554,8 +559,9 @@ def automated(*actions, trigger=A_MINUTE):
 def at_home(record, *changes, call_log=True):
     """record's first two turns, with these changes after the relay's at home: each (seconds in, entity, its new state,
     or None for one that didn't answer; what caused it: turn 1's request (""), an automation it set off ("a"), one that
-    set off ("ab"), turn 2's request ("2"), an automation someone else set off ("else"), or None; the attributes it
-    set). call_log: whether it keeps the calls."""
+    set off ("ab"), turn 2's request ("2"), an automation that set off ("2a"), one automation's run that asked both
+    turns ("run"), an automation someone else set off ("else"), or None; the attributes it set). call_log: whether it
+    keeps the calls, from each turn's words on."""
     record["turns"], first, second = record["turns"][:2], *record["turns"][:2]
     said = (datetime.fromisoformat(second["source"]["at"]) + timedelta(seconds=10)).isoformat()
     record["chat_log"]["content"] = [m for m in record["chat_log"]["content"] if m.get("created", "") < (
@@ -563,15 +569,19 @@ def at_home(record, *changes, call_log=True):
                                      "created": said}]
     states, (request, later) = deepcopy(first["source"]["states"]), (
         t["prepared"]["context"]["context"] for t in record["turns"])
+    if "run" in {by for _, _, _, by, *_ in changes}:
+        later.update(request)
     record.update(state_changes=[], last_activity=said)  # What comes later is recorded still.
     for turn in record["turns"]:
         turn["actions"] = [] if call_log else None
     for seconds, entity_id, state, by, *attributes in ((2, TARGET, "off", ""), *changes):
         when = (START + timedelta(seconds=seconds)).isoformat()
-        context = {"": request, "2": later, "else": {**ITSELF, "id": "else"}}.get(by) or {
-            "id": by or "itself", "parent_id": by and (by[:-1] or request["id"]), "user_id": None}
-        if by not in (None, "else") and call_log:
-            (second if by == "2" else first)["actions"].append({
+        context = {"": request, "2": later, "run": later, "else": {**ITSELF, "id": "else"}}.get(by) or {
+            "id": by or f"itself-{seconds}", "user_id": None,
+            "parent_id": by and {"": request["id"], "2": later["id"]}.get(by[:-1], by[:-1])}
+        turn = second if by in ("2", "2a", "run") else first
+        if by not in (None, "else") and call_log and when > turn["source"]["at"]:
+            turn["actions"].append({
                 "action": f"{entity_id.split('.')[0]}.turn_{state or 'on'}", "at": when, "context": context,
                 "data": {"entity_id": [entity_id], **(attributes or [{}])[0]},
                 **({} if state else {"error": "It didn't answer", "error_type": "HomeAssistantError"})})
@@ -676,17 +686,28 @@ async def test_what_a_request_does_late_is_its_own_whenever_it_comes(
      [(2.1, "script.slow", "on", ""), (62, "text.sign", "2026-03-01T06:01:12+00:00", ""),
       (62.1, "script.slow", "off", None), (307, FAN, "on", "2")], (FAN, "on"), "met"),
     (300, automated(act("switch.turn_on", PUMP)), None, [(62, FAN, "on", "a")], (FAN, "on"), None),
+    (100, automated({"delay": 120}, act("switch.turn_off", FAN), trigger=OFF), None,
+     [(2.1, "automation.a", "on", "a", {"current": 1}), (107, FAN, "on", "2"),
+      (122, "automation.a", "on", None, {"current": 0}), (130, FAN, "off", None)], (FAN, "on"), "unmet"),
+    (300, automated(act("media_player.media_pause", TV), trigger={**OFF, "entity_id": SATELLITE, "to": "listening"}),
+     None, [(304, TV, "paused", "2a"), (307, FAN, "on", "2")], (FAN, "on"), "met"),
+    (300, [], None, [(304, PUMP, "on", "2"), (307, FAN, "on", "2")], (FAN, "on"), "met"),
+    (300, [], None, [(307, TARGET, None, "run")], (TARGET, "on"), "unmet"),
 ], ids=["someone's automation, waiting as the next words come", "undone by someone, and asked again",
-        "a late step that writes the time", "a late step gone since"])
+        "a late step that writes the time", "a late step gone since",
+        "an automation, waiting as the next words come, and a fan slow to say it's off",
+        "the TV paused as a satellite listens", "an automation's run that acts, then asks",
+        "one automation's run that asks both, the second failing"])
 @pytest.mark.asyncio
 async def test_a_change_that_does_nothing_is_never_better(hass, monkeypatch, effect_guards, gap, automations, steps,
                                                           changes, asked, met):
     """Assist switches the relay off, and in turn 2 is asked for something more (asked), met by the conversation's end
     or not. With an unrelated switch exposed it goes as it does without, whoever set off what goes on meanwhile
-    (DETAILS P6.2). A home that no longer comes to it (None) isn't tested."""
+    (DETAILS P6.2), and whatever came of turn 2's request before its words (P6.6.1). A home that no longer comes to it
+    (None) isn't tested."""
     record = conversation(timedelta(seconds=gap))
     for entity_id, state in ((FAN, "off"), (PUMP, "off"), (MOTION, "on"), ("script.slow", "off"),
-                             ("automation.a", "on"), ("text.sign", "-"), (PORCH, "off")):
+                             ("automation.a", "on"), ("text.sign", "-"), (PORCH, "off"), (TV, "playing")):
         device(record, entity_id, state)
     for turn in at_home(record, *changes)["turns"]:
         turn["source"]["exposure"][PORCH] = False
@@ -706,7 +727,7 @@ async def test_a_change_that_does_nothing_is_never_better(hass, monkeypatch, eff
     goals = measures.goals_of({"turns": 2, "goals": [
         {"turn": 1, "summary": "Relay off", "kind": "state", "entity_id": TARGET, "state": "off"},
         {"turn": 2, "summary": "And this", "kind": "state", "entity_id": entity_id, "state": state,
-         "serves": 1 if entity_id == TARGET else None}]})
+         "serves": 1 if asked == (TARGET, "off") else None}]})
     nothing = {"title": "Nothing", "changes": [{"kind": "registry", "entity_id": PORCH, "expose": True}]}
     if met is None:
         with pytest.raises(simulate.Untestable, match="Tried 3 times without the change"):

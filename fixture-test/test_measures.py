@@ -254,7 +254,7 @@ def went(turns, *changes):
             "state": new, "attributes": now, "context": turn["prepared"]["context"]["context"]}}
         steps.append({"turn": turn["number"], "changes": told(
             [entry(change, turn["number"])], {turn["number"]: {**turn, "messages": []}}, turn["source"],
-            causes([], {turn["prepared"]["context"]["context"]["id"]}))})
+            causes([], {turn["prepared"]["context"]["context"]["id"]: ""}))})
     return steps
 
 
@@ -276,7 +276,7 @@ def test_a_replays_view_holds_what_others_moved_between_turns_on_a_device_assist
     recorded.log = [({"entity_id": LAMP, "at": made["at"], "old": {"state": made["old"]},
                       "new": {"state": made["new"], "context": {"id": made["by"]}}}, made)
                     for made in recorded.changes[LAMP][:2]]
-    recorded.caused = {"assistant": 0}
+    recorded.caused = {"assistant": (0, "")}
     home = measures.replay_view(turns, recorded, went(turns, (LAMP, "off", "on"), (LAMP, "off", "on")))
     assert [(c["during_turn"], c["new"], c["by"]) for c in home.changes[LAMP]] == [
         (1, "on", "assistant"), (1, "off", "someone else, between turns"), (2, "on", "assistant")]
@@ -292,7 +292,7 @@ def test_a_replays_view_dates_each_change_by_the_turn_it_came_in_said_or_passed(
     recorded.log = [({"entity_id": LAMP, "at": turns[made["during_turn"] - 1]["source"]["at"], "old": {
         "state": made["old"]}, "new": {"state": made["new"], "context": {"id": made["by"]}}}, made)
         for made in recorded.changes[LAMP]]
-    recorded.caused = {"assistant": 0}
+    recorded.caused = {"assistant": (0, "")}
     [first] = went(turns, (LAMP, "off", "on"))
     assert [c["new"] for c in measures.replay_view(turns, recorded, [first]).changes[LAMP]] == ["on", "off"]
     first["changes"].append({**first["changes"][0], "during_turn": 2})

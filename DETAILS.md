@@ -467,11 +467,12 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     Assist could have known then. (PRODUCT-SPEC.md, 2026-10-21)
 - **P6.2** A baseline replays the whole conversation. A test branches from it at the first turn of the earliest root
   goal with trouble (P6.8) not set aside (P6.6.2), or an earlier turn the baseline shows an objection in (P6.1.9), or
-  the last one before it that began with nothing underway, whoever set it off (a script in a delay, an automation's
-  wait): what is doesn't carry over, nor does a timer Assist itself set. The turns before are the baseline's, its
-  replies, history and home after them, timers and when a script or automation last ran included, never said again.
-  (Kai, 2026-11-05: "the fix must branch its counterfactual from that baseline, instead of replaying the conversation
-  from scratch", superseding Kai, 2026-10-26)
+  the last one before it that began with nothing underway, whoever set it off: no script or automation running, as
+  Home Assistant counts their runs (`current`), nor a trigger that holds for a while (a later change has a context an
+  earlier one had). What is underway doesn't carry over, nor does a timer Assist itself set. The turns before are the
+  baseline's, its replies, history and home after them, timers and when a script or automation last ran included, never
+  said again. (Kai, 2026-11-05: "the fix must branch its counterfactual from that baseline, instead of replaying the
+  conversation from scratch", superseding Kai, 2026-10-26)
   - **P6.2.1 Accuracy first.** A replay is the conversation as it would happen in the household's setup today
     (P6.2.4). (Kai, 2026-10-26: "Simulation accuracy comes first."; Kai, 2026-11-05: "The concept is to replay just
     the conversation, as it would happen in the user's HA setup today.")
@@ -505,7 +506,7 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     recorded changes, only other people's carry over, each through what holds it: a device's stand-in, or Home
     Assistant itself as a scene sets a state (a helper's value, an automation on or off); what a scene can't set (the
     sun, a script running) goes on as the sandbox runs it. A test makes those just before its first turn itself, so
-    what they set off runs in it. (MILESTONE-6.md)
+    what they set off runs in it, but for a timer's: the home it starts from has that already. (MILESTONE-6.md)
   - **P6.2.9 Delays settle at once.** A script's delay runs its course, as it would at home, but in no time: while a
     turn's tool calls run and its result settles, the clock moves straight on to each next timer, never past the next
     recorded turn's time (after the last turn, the conversation's end). Otherwise a replay runs at real speed. Code's
@@ -576,11 +577,12 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     recorded (their states, the settings it set on them as its calls asked, and a device that failed there, and that
     its request left as it was, failing again), however the model words its tool calls, and every goal code decides
     ends as in the conversation, in the same turns, with side effects left on the same devices. What the request
-    changed is what Home Assistant's contexts tie to it, down any chain. A turn is held to that as of its reply (the
-    replay may be further along on those devices); what came later shows in how the conversation ends. A scene, a
-    button or a script counts as used, never when. A device only an action's result names may have moved by itself
-    (someone at its switch), so a replay isn't held to that, and it carries over between turns as others' changes do
-    (P6.2.8). (Kai, 2026-10-24: "The former sounds good"; MILESTONE-6.md; ROADMAP.md)
+    changed is what Home Assistant's contexts tie to it from its words on, down any chain: a voice satellite listening
+    for them, or an automation's run that asks Assist, has the same context before. A turn is held to that as of its
+    reply (the replay may be further along on those devices); what came later shows in how the conversation ends. A
+    scene, a button or a script counts as used, never when. A device only an action's result names may have moved by
+    itself (someone at its switch), so a replay isn't held to that, and it carries over between turns as others' changes
+    do (P6.2.8). (Kai, 2026-10-24: "The former sounds good"; MILESTONE-6.md; ROADMAP.md)
   - **P6.6.2** An objection (or a filing) the baseline doesn't show still open is set aside for that test: the
     friction didn't happen again, so it can't be told either way, and its turn is said (P6.4). So is a question the
     baseline answered otherwise at any reply of its run, with the steps and filing under it (a reply varies from run

@@ -46,16 +46,19 @@ def entry(change, turn, label="change"):
 
 
 def causes(log, requests):
-    """{context ID: how directly these requests (their context IDs) caused the changes that carry it: 0, their own; 1,
-    set off by them, down any chain; None, something else's}, for each context a log of changes explains. Home
-    Assistant ties what a change sets off to it by its parent; an automation with none ran by itself (at its time), and
-    changes under the context of what it does. A context that isn't here is explained by nothing."""
-    out = dict.fromkeys(requests, 0)
+    """{context ID: (how directly these requests caused the changes that carry it, from when on)}, for each context a
+    log of changes explains: 0, their own; 1, set off by them, down any chain; None, something else's. requests:
+    {context ID: when its words came}, as nothing before them is its doing: a voice satellite listening for them has
+    its context already. Home Assistant ties what a change sets off to it by its parent; an automation with none ran by
+    itself (at its time), and changes under the context of what it does. A context that isn't here is explained by
+    nothing."""
+    out = {i: (0, at) for i, at in requests.items()}
     for change in log:
         context = (change.get("new") or {}).get("context") or {}
         parent = context.get("parent_id")
         if context.get("id") and (parent or change["entity_id"].startswith("automation.")):
-            out.setdefault(context["id"], None if out.get(parent) is None else 1)
+            how, since = out.get(parent, (None, ""))
+            out.setdefault(context["id"], (None if how is None or change["at"] < since else 1, ""))
     return out
 
 
@@ -116,7 +119,8 @@ def _who(change, turn, caused):
     to-do intents pass no context on, nor does a slow device, and a recording from before identity capture has none. A
     signed-in person, or nobody known."""
     context = change.pop("context")
-    how, person = caused.get(context.get("id"), 2), context.get("user_id")
+    (how, since), person = caused.get(context.get("id"), (2, "")), context.get("user_id")
+    how = None if change["at"] < since else how
     # Before identity capture, what Assist did carried the person's too. Nothing Assist calls sets a reading.
     if how in (0, 1) or how == 2 and change["entity_id"] in turn.acted and not (
             person and turn.request or change.get("reading") and change["old"] != change["new"]):
@@ -177,7 +181,8 @@ class _Assisted:
 def its_own(change, caused):
     """Whether a request caused a logged change, by its context (causes): all that a replay is held to, since a device
     only Assist's results name may have moved by itself (someone at its switch, a TV losing its connection)."""
-    return caused.get(((change["new"] or {}).get("context") or {}).get("id")) is not None
+    how, since = caused.get(((change["new"] or {}).get("context") or {}).get("id"), (None, ""))
+    return how is not None and change["at"] >= since
 
 
 def assist_changes(log, caused):
@@ -192,15 +197,15 @@ def assist_transitions(log, caused):
     return [{k: c[k] for k in ("entity_id", "old", "new")} for c in assist_changes(log, caused) if c["old"] != c["new"]]
 
 
-def underway(log, at):
-    """Whether something was underway in the home at a moment (ISO), whoever set it off: a change of the conversation's
-    log ([(change, as told)]) from then on carries a context, or a parent, that one before it carried (a script's late
-    step, what an automation does after its wait)."""
-    before, since = set(), set()
-    for change, _ in log:
-        context = (change["new"] or {}).get("context") or {}
-        (since if change["at"] >= at else before).update((context.get("id"), context.get("parent_id")))
-    return bool(before & since - {None})
+def underway(log, source):
+    """Whether something was underway in the home as a turn began (source: its snapshot), whoever set it off: an
+    automation or a script was running (Home Assistant's count of its runs, current), or a change of the conversation's
+    log ([(change, as told)]) from then on carries a context, or a parent, that one before it had as its own (a trigger
+    that holds for a while)."""
+    contexts = [(c["at"] < source["at"], (c["new"] or {}).get("context") or {}) for c, _ in log]
+    before = {c.get("id") for early, c in contexts if early} - {None}
+    return any(before & {c.get("id"), c.get("parent_id")} for early, c in contexts if not early) or any(
+        s["attributes"].get("current") for e, s in source["states"].items() if e.startswith(("automation.", "script.")))
 
 
 def moved_by_others(view, turns, turn):
@@ -305,7 +310,7 @@ def failed_on(turn, changes):
     the recording's, or a replay's own actions and changes in it."""
     if not (failed := [a for a in turn.get("actions") or [] if at_home(a)]):
         return {}
-    caused = causes(changes, {request_of(turn)})
+    caused = causes(changes, {request_of(turn): turn["source"]["at"]})
     spared = follow_ons(turn) | {c["entity_id"] for c in changes if its_own(c, caused)}
     out = {}
     for a in failed:
@@ -339,7 +344,8 @@ def assist_settings(view, turn):
                 set_to(entity, action.get("at", ""), {attribute_of(domain, k): v for k, v in data.items()
                                                       if targets.known(domain, k)})
     else:
-        for change in assist_changes(view.log, causes((c for c, _ in view.log), {request_of(turn)})):
+        caused = causes((c for c, _ in view.log), {request_of(turn): turn["source"]["at"]})
+        for change in assist_changes(view.log, caused):
             settable = targets.settable(change["entity_id"].split(".", 1)[0])
             set_to(change["entity_id"], change["at"], {k: new for k, (_, new) in (
                 change.get("attributes_changed") or {}).items() if k in settable and new is not None})
