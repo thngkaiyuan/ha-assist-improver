@@ -625,7 +625,7 @@ def test_what_a_crash_left_between_stages_is_held_cut_off_when_the_record_is_rea
 
 @pytest.mark.asyncio
 async def test_a_question_no_one_can_answer_an_earlier_version_left_ends_as_no_fix_found(improver, monkeypatch):
-    """0.40.46 kept a conversation at Your review where Home Assistant had answered a turn itself, its question that
+    """0.40.47 kept a conversation at Your review where Home Assistant had answered a turn itself, its question that
     turn (Can't improve). From the next start it's No fix found: nothing waits on the household, every page that shows
     it opens, and sent in again it goes through as any other."""
     fine, goals = "Switch the fixture relay off.", kit.GOALS["Switch the fixture relay off."]

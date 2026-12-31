@@ -74,8 +74,8 @@ class Flow:
     def recover(self):
         """What a run left between stages when Home Assistant stopped mid-run is held there, cut off, for a manual
         full run or its stage's run to pick up (P0.8): no conversation is left in a round that nothing will move, nor
-        at Your review with a question no one can answer (0.40.46 and earlier kept one there where Home Assistant
-        answered a turn itself): it ends, to be sent in again."""
+        at Your review with a question no one can answer (0.40.47 and earlier kept one there where Home Assistant
+        answered a turn itself): it ends, since what that turn did wasn't kept then, and no fix for it can be tested."""
         for conv in self.conversations.values():
             if isinstance(self.question(conv["id"]), dict):
                 self._end(conv, "no fix found")
