@@ -186,16 +186,18 @@ async def _replay(recording, today, setup=None):
 
 async def _say(hass, turn, agent_id, said):
     """A turn's rows (replay_calls): its words said (said: replay.as_said's), Home Assistant deciding who answers, the
-    AI's stand-in saying what was said at home, so what follows a question goes to it; then the calls the AI made with
-    Home Assistant's tools (its provider's, and Home Assistant's own commands', are external)."""
+    AI's stand-in saying what was said at home, so what follows a question goes to it: the devices acted on and what was
+    said, the AI's as they were at home, where it answered there; then the calls the AI made with Home Assistant's tools
+    (its provider's, and Home Assistant's own commands', are external)."""
     sandbox, number = hass.data[SANDBOX_KEY], turn["number"]
     sandbox.standins[AI].says = turn["messages"][-1].get("content")
     found = await run_turn(hass, conversation_id="check", agent_id=agent_id, **said)
-    who = who_answered(found["content"], reply := found["content"][-1])
+    who = who_answered(found["content"], found["content"][-1])
     answer = {"answered_by": NOT_AI.get(who, "the AI")}
-    if not is_ai(who):
-        did = happened.reached(calls_in(found["content"]), found["actions"], sandbox.home)
-        answer |= {"acted_on": sorted(e for e in did if "." in e), "says": reply.get("content")}  # No area's ID.
+    if not is_ai(who) or is_ai(turn["answered_by"]):
+        content, actions = (turn["messages"], turn["actions"]) if is_ai(who) else (found["content"], found["actions"])
+        did = happened.reached(calls_in(content), actions, sandbox.home)
+        answer |= {"acted_on": sorted(e for e in did if "." in e), "says": content[-1].get("content")}  # No area's ID.
     api = await llm.async_get_api(hass, llm.LLM_API_ASSIST, llm_context(turn))
     calls = [{"tool": c["tool_name"], "args": c["tool_args"]} for c in turn["calls"] if not c.get("external")]
     return [(number, {"said": said["text"]}, answer),

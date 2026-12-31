@@ -248,9 +248,11 @@ async def test_a_new_alias_is_matched_by_has_own_name_matching(hass, effect_guar
 async def test_recorded_calls_replay_and_changed_resolutions_are_signals(hass, effect_guards):
     found, record = sessions()
     calls = await replay_calls(record, TODAY)
-    said = {"answered_by": "the AI"}  # Whoever answers, no model is asked.
+    said = lambda n, *on: {"answered_by": "the AI", "acted_on": [*on],  # noqa: E731 - no model is asked: as at home.
+                           "says": f"Recorded response {n}."}
     assert [what.get("tool") or came for _, what, came in calls] == [
-        said, "intent__HassTurnOff", said, said, "intent__HassTurnOn", said, "intent__HassTurnOff", "intent__HassTurnOn"]
+        said(1, TARGET), "intent__HassTurnOff", said(2), said(3, TARGET), "intent__HassTurnOn", said(4, TARGET),
+        "intent__HassTurnOff", "intent__HassTurnOn"]
     assert calls[1][2]["acted_on"] == [TARGET]
     evidence = Evidence(found, TODAY)
     hiding = hypothesis({"kind": "registry", "entity_id": TARGET, "expose": False})  # Hiding the relay breaks them.

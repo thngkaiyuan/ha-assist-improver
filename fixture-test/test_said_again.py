@@ -263,7 +263,7 @@ async def ai_without_tools(home):
 @dataclass
 class Check:
     """What was said (CONVERSATIONS' turns), a change since, and each thing that comes out differently with it: (turn,
-    the words or the AI's tool, what came of it, what comes of it now): who answers, or not, and the lamps acted on."""
+    the words or the AI's tool, what came of it, what comes of it now): who answers, or not, and the lamps acted on, the AI's at home."""
     turns: list
     change: list
     signals: list = field(default_factory=list)
@@ -282,10 +282,10 @@ CHECKS = {
         [MILK], [sentence(listens("List", "add {item} to the shopping list", lamp("on", "porch"), says("Added.")))],
         [(1, MILK[0], [OURS], [SENTENCE, "porch"])]),
     "an alias takes what the AI did": Check(
-        [ANGLEPOISE], [of("desk", aliases=["anglepoise"])], [(1, ANGLEPOISE[0], [AI], [OURS, "desk"])]),
+        [ANGLEPOISE], [of("desk", aliases=["anglepoise"])], [(1, ANGLEPOISE[0], [AI, "hall"], [OURS, "desk"])]),
     "the calls of an AI no longer asked aren't made": Check(
         [ANGLEPOISE], [of("desk", aliases=["anglepoise"]), of("hall", expose=False)],
-        [(1, ANGLEPOISE[0], [AI], [OURS, "desk"])]),
+        [(1, ANGLEPOISE[0], [AI, "hall"], [OURS, "desk"])]),
     "a name moves to another lamp": Check(
         [("turn off the hall lamp", "Study", OURS, None, [])],
         [of("hall", name="Landing lamp"), of("desk", name="Hall lamp")],
@@ -295,7 +295,7 @@ CHECKS = {
         [(1, "turn on the hall lamp", [OURS, "hall"], [AI])], home=twins),
     "a sentence takes another request, whatever it names": Check(
         [DESK, COSY], [sentence(listens("Mood", "make it {mood}", lamp("on", "porch"), says("So be it.")))],
-        [(2, COSY[0], [AI], [SENTENCE, "porch"])]),
+        [(2, COSY[0], [AI, "hall"], [SENTENCE, "porch"])]),
     "a sentence no longer listened for": Check(
         [("where am I", "Study", SENTENCE, "At home.", [])], [{"kind": "automation", "id": "Finder", "on": False}],
         [(1, "where am I", [SENTENCE], [AI])], automations=(listens("Finder", "where am I", says("At home.")),)),
