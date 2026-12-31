@@ -13,6 +13,7 @@ from kit import variant
 from custom_components.assist_improver import evidence, hypotheses, sessions as session_set, triage
 from custom_components.assist_improver.analyzer import to_analysis
 from custom_components.assist_improver.exploration import SessionView
+from custom_components.assist_improver.hypotheses.goals import HOME_COULDNT
 
 FIRST = "Toggle the fixture relay."
 
@@ -41,6 +42,18 @@ def test_the_proposer_gets_open_friction_in_full_and_the_rest_one_line_each(monk
     assert "1 sessions without friction" in overview["other_sessions"]  # Smooth sessions are a count.
     assert {u["session"] for u in overview["friction_scenarios"]} | {m["session"] for m in more} == \
         {s for s, _ in s.open_friction()}  # Every open goal is in front of the proposer, one way or the other.
+
+
+def test_a_goals_one_line_says_each_device_it_missed_and_which_the_home_couldnt_do():
+    """A request for several devices whose first one was reached: its summary alone would name what was done."""
+    s = household(("roughaa01", FIRST, True))
+    goals = s.analyses["roughaa0"]["goals"]
+    goals += [{"turn": 1, "summary": f"{name} off", "kind": "state", "entity_id": f"switch.{name.lower()}",
+               "state": "off", "serves": 1, "reached": False, **why}
+              for name, why in (("Fan", {}), ("Pump", {"home_couldnt": "failed"}))]
+    assert s._goal_line("roughaa0", 1) == {
+        "turn": 1, "summary": goals[0]["summary"], "friction": ["extra turn", "unmet"],
+        "unmet": [{"summary": "Fan off"}, {"summary": "Pump off", "home_couldnt": HOME_COULDNT["failed"]}]}
 
 
 def test_every_other_session_is_a_page_away_filtered_by_what_a_rule_touches(monkeypatch):

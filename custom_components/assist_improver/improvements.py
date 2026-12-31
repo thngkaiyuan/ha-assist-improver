@@ -23,7 +23,7 @@ from .failures import contained
 from . import contracts, editor, evidence, records
 from .household import EMPTY, edit
 from .instructions import is_edit
-from .measures import compared, helped
+from .measures import compared, helped, newly_met
 from .records import Improvement
 from .trace import journal, span, timed
 
@@ -309,7 +309,7 @@ class Improvements:
         """The improvement for an idea the proposer sent on (hypothesis), with both its stamps, for the one
         conversation it came from and was tested on (SPEC.md P0.10), in that conversation's round: a verbatim copy of
         the round's test that validated its changes, the root goals that test helped (measures.helped) and the devices
-        they want. revises: the improvement the household sent back for this round (a revision, or a conflict), which
+        they and their sub-goals want. revises: the improvement the household sent back for this round (a revision, or a conflict), which
         this new version beside it replaces: marked revised while still pending or in conflict. Its id."""
         improvement_id = digest({"changes": test["changes"], "conversation": recording_id, "round": round_number})[:16]
         roots = helped(test["before"], test["after"], test["judged"])
@@ -319,7 +319,8 @@ class Improvements:
                  "changes": deepcopy(hypothesis["changes"]), "test": deepcopy(test), "round": round_number,
                  "conversation": recording_id,
                  "fixes": [f"{recording_id[:8]}:{test['judged'][root]['turn']}" for root in roots],
-                 "devices": sorted(touched | {e for root in roots for e in test["judged"][root]["devices"]}),
+                 "devices": sorted(touched | {e for g in test["judged"].values() if g["root"] in roots
+                                              for e in g["devices"]}),
                  "setup": deepcopy(test["setup"]), "tested": deepcopy(test["tested"]),
                  "provider": deepcopy(test["provider"]), "user_ids": [test["user_id"]],
                  "reach": [reach(change) for change in hypothesis["changes"]], "checked_on": list(checked_on)}
@@ -534,46 +535,54 @@ def display_title(item):
 
 
 def row(test):
-    """A test as the screens show it (the review, the editor, read_improvement): the root goals it helped, whether it
-    validated, the turns those whose turns compare took (measures.compared), the goals newly met, the parts of the
-    others (parts_met) and those done before a step asked again (sooner), the side effects left without the change and
-    those gone with it, what the household objected to that the change fixed (feedback: their words), what it still does
-    (open: their words, the first reply that does it, by its place among the replies with the change, and the judge's
-    reason) and what couldn't be told (set_aside), each goal it helped (goals; with home_couldnt, its devices when the
-    home couldn't do it either way, and because: failed or unavailable), those still unmet with it the home could do
-    (unmet), the conversation as it went
-    beside its replay with the change (with the steps that failed in each turn), and the turns no longer needed."""
+    """A test as the screens show it (the review, the editor, read_improvement): what it helped (goals, and their
+    summary: each root goal by what's newly met of it, itself or else its parts, or itself where nothing is; then, with
+    home_couldnt, its devices, and because, failed or unavailable, each thing asked at once that the home couldn't do
+    either way), whether it validated, the turns those whose turns compare took (measures.compared), the goals newly
+    met (something asked at once is, and nothing of it is missed), what's newly met of the others (parts_met) and those
+    done before a step asked again (sooner), the side effects left without the change and those gone with it, what the
+    household objected to that the change fixed (feedback: their words), what it still does (open: their words, the
+    first reply that does it, by its place among the replies with the change, and the judge's reason) and what couldn't
+    be told (set_aside), what's still unmet with it that the home could do (unmet), the conversation as it went beside
+    its replay with the change (with the steps that failed in each turn), and the turns no longer needed."""
     before, after, judged = test["before"], test["after"], test["judged"]
-    roots = set(before["turns_per_root_goal"])
-    both = compared(after, before)
-    newly = [r for r in roots if after["goals"].get(r) == "met" and before["goals"].get(r) != "met"]
+    both, met = compared(after, before), newly_met(after, before)
+    missed = {k for k, state in after["goals"].items() if state == "unmet"}
+    couldnt_do = {k for k, g in judged.items() if g.get("home_couldnt") and after["goals"].get(k) != "met"}
+    asked = {}  # Each root goal, with its parts asked at once with it.
+    for k, g in judged.items():
+        if k == g["root"] or g.get("kind") not in REACTIONS and g["turn"] == judged[g["root"]]["turn"]:
+            asked.setdefault(g["root"], []).append(k)
+    newly = [r for r, parts in asked.items() if met.intersection(parts) and missed.isdisjoint(parts)]
+
+    def named(root):
+        """What names a goal the change helped: itself, or its parts newly met where only they are."""
+        parts = [k for k in asked[root] if k in met]
+        return parts if parts and root not in parts else [root]
     gone = {s["entity_id"] for s in before["side_effects_left"]} - {s["entity_id"] for s in after["side_effects_left"]}
-    followed = [goal.get("quote") or "" for key, goal in judged.items() if goal.get("kind") == "conduct"
-                and before["goals"].get(key) != "met" and after["goals"].get(key) == "met"]
+    followed = [g.get("quote") or "" for k, g in judged.items() if g.get("kind") == "conduct" and k in met]
     conduct = after.get("conduct") or {}
     replied = {r["turn"]: n for n, r in enumerate(after["replies"], 1)}  # A reply's place among those said with it.
     objected = [{"quote": judged[key].get("quote") or "", "reply": replied.get(shown["turn"]), "why": shown["why"]}
                 for key, found in conduct.items() if found.get("state") == "unmet" and key in judged
                 for shown in [next((a for a in found.get("answers") or [] if a["shows"]), {"turn": None, "why": ""})]]
     recorded, roots_helped = test["recorded"], helped(before, after, judged)
+    goals = [k for r in roots_helped for k in dict.fromkeys([*named(r), *(k for k in asked[r] if k in couldnt_do)])]
     counted = {n for turns in before["counted"].values() for n in turns}
     still = {n for turns in after["counted"].values() for n in turns}
-    return {"summary": "; ".join(judged[r]["summary"] or "" for r in roots_helped),
-            "goals": [{"goal": judged[r]["summary"] or "", **({"home_couldnt": judged[r]["devices"], "because": couldnt(
-                judged[r]["home_couldnt"])} if judged[r].get("home_couldnt") and after["goals"].get(r) != "met" else {})}
-                      for r in roots_helped],
-            "unmet": [judged[r]["summary"] or "" for r in roots_helped
-                      if after["goals"].get(r) == "unmet" and not judged[r].get("home_couldnt")],
+    summary = {k: g["summary"] or "" for k, g in judged.items()}
+    return {"summary": "; ".join(summary[k] for k in goals),
+            "goals": [{"goal": summary[k], **({"home_couldnt": judged[k]["devices"], "because": couldnt(
+                judged[k]["home_couldnt"])} if k in couldnt_do else {})} for k in goals],
+            "unmet": [summary[k] for r in roots_helped for k in asked[r] if k in missed - couldnt_do],
             "improved": test["validated"],
             "turns_before": sum(before["turns_per_root_goal"][r] for r in both),
             "turns_after": sum(after["turns_per_root_goal"][r] for r in both),
-            "newly_met": [judged[r]["summary"] for r in newly],
-            "parts_met": [g["summary"] or "" for k, g in judged.items() if k != g["root"] and g["root"] not in newly
-                          and g.get("kind") not in REACTIONS and after["goals"].get(k) == "met"
-                          and before["goals"].get(k) != "met"],
-            "sooner": list(dict.fromkeys(judged[g["root"]]["summary"] or "" for k, g in judged.items()
-                                         if g.get("kind") == "step" and g["root"] not in newly
-                                         and after["goals"].get(k) == "met" and before["goals"].get(k) != "met")),
+            "newly_met": ["; ".join(summary[k] for k in named(r)) for r in newly],
+            "parts_met": [summary[k] for k, g in judged.items() if k in met and g["root"] not in newly
+                          and g.get("kind") not in REACTIONS],
+            "sooner": list(dict.fromkeys(summary[g["root"]] for k, g in judged.items() if k in met
+                                         and g["root"] not in newly and g.get("kind") == "step")),
             "side_effects": [{k: s[k] for k in ("entity_id", "name", "start")} for s in before["side_effects_left"]],
             "side_effects_gone": sorted(gone), "feedback": list(dict.fromkeys(followed)), "open": objected,
             "set_aside": [judged[key].get("quote") or "" for key, found in conduct.items()

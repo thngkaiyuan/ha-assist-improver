@@ -134,6 +134,13 @@ def root_turn(goals, turn):
     return None
 
 
+def asked_at_once(goals, goal):
+    """Whether a goal was asked for at once with its root, as one world state (P0.3): the root itself, or a part of it
+    (another device, a question, an action) at the root's own turn. A repair and a reaction weren't."""
+    return goal.get("serves") is None or (
+        goal.get("kind") not in REACTIONS and root_turn(goals, goal["serves"]) == goal.get("turn"))
+
+
 def destination(goals, step):
     """What a step wants met: its parent, the goals at the turn it serves that aren't reactions (the goal and its
     parts, or a repair), found back through the steps it continues; empty when there are none."""
@@ -264,14 +271,13 @@ def reached(view, goal, until_turn=None):
 
 
 def home_couldnt(view, goal, goals):
-    """Why the home couldn't have reached a root goal whatever Assist did, in every turn its tree took (its own, as
-    the user asked for it, and each of its sub-goals'): "failed", its command failed at home there (a call of the
-    turn's call log on it ended in an error Home Assistant didn't refuse as invalid, happened.at_home, as a replay's
-    sandbox refuses it again: simulation.recorded), or
-    "unavailable", its device was unavailable; None when it could. Context for an unmet root goal, not a state of its
-    own. For an action, every device it's for, none of whose entities with a state was available (a satellite and its
-    speaker are one device). An unknown device is a sleeping one a command wakes (its stand-in takes the command), so
-    it isn't one."""
+    """Why the home couldn't have reached a root goal, or a part asked at once with it, whatever Assist did, in every
+    turn the root's tree took (its own, as the user asked for it, and each of its sub-goals'): "failed", its command
+    failed at home there (a call of the turn's call log on it ended in an error Home Assistant didn't refuse as
+    invalid, happened.at_home, as a replay's sandbox refuses it again: simulation.recorded), or "unavailable", its
+    device was unavailable; None when it could. Context for an unmet goal, not a state of its own. For an action, every
+    device it's for, none of whose entities with a state was available (a satellite and its speaker are one device). An
+    unknown device is a sleeping one a command wakes (its stand-in takes the command), so it isn't one."""
     turn = goal.get("turn")
     entities = [goal["entity_id"]] if goal.get("entity_id") else goal.get("entity_ids") or []
     took = {turn} | {g["turn"] for g in goals if g.get("serves") is not None and root_turn(goals, g["serves"]) == turn}
@@ -307,14 +313,13 @@ def side_effects_left(view, goals):
     brightness or colour), with the turn of Assist's last change to each. Assist left one as its last change and that
     change's own follow-on (a blind opening, then open) left it: anyone or anything else putting it back later (a
     person, an automation, its own timer) doesn't clear it, since putting it back was work Assist caused; Assist
-    putting it back itself (in its turn, or asked to later) does. Asked for: by a root goal, or a sub-goal asked at once
-    with it (one world state, P0.3), or, for changes in its request's turns from its own, an action's (a speaker left
-    playing or idle by what it spoke); a later sub-goal that repairs a device doesn't make it wanted, nor does a
-    question about it. A device whose start was unknown or unavailable (one asleep) can't be told to have changed, so
-    it isn't one; nor is one that keeps no state to reach (standin.trigger_only: a button's last press, a script
-    running), whose doings count on the devices they changed."""
-    wanted = {g.get("entity_id") for g in goals
-              if g.get("serves") is None or root_turn(goals, g["serves"]) == g.get("turn")} | {
+    putting it back itself (in its turn, or asked to later) does. Asked for: by a root goal or a part of one
+    (asked_at_once), or, for changes in its request's turns from its own, an action's (a speaker left playing or idle
+    by what it spoke); a later sub-goal that repairs a device doesn't make it wanted, nor does a question about it. A
+    device whose start was unknown or unavailable (one asleep) can't be told to have changed, so it isn't one; nor is
+    one that keeps no state to reach (standin.trigger_only: a button's last press, a script running), whose doings
+    count on the devices they changed."""
+    wanted = {g.get("entity_id") for g in goals if asked_at_once(goals, g)} | {
         e for g in goals if g.get("kind") == "ask" for e in g.get("entity_ids") or []}
     spoke = {}  # A device an action is for: the turns where what speaking leaves on it is wanted.
     for g in goals:
@@ -354,8 +359,8 @@ def side_effects_left(view, goals):
 def to_analysis(recording_id, output, view, notes=()):
     """The model's goals, plus what code derives from the recording. Every goal, root or sub-goal (P0.3), is reached
     (met), not (unmet) or None (indeterminate) as measures.judge finds it in the conversation as it went; an unmet
-    root goal the home couldn't reach is marked home_couldnt, with why (failed or unavailable). notes: the turns after
-    those said, in order (records.AnalysisResult.notes)."""
+    root goal, or part of one, the home couldn't reach is marked home_couldnt, with why (failed or unavailable). notes:
+    the turns after those said, in order (records.AnalysisResult.notes)."""
     from .measures import goals_of, judge
     goals = [clean_goal(g) for g in output.get("goals", [])]
     count = len(view.digest["turns"])
@@ -371,7 +376,7 @@ def to_analysis(recording_id, output, view, notes=()):
     states = judge(goals_of(analysis), view, range(1, count + 1))["goals"]
     for i, goal in enumerate(goals):
         goal["reached"] = {"met": True, "unmet": False}.get(states[f"{goal['turn']}:{i}"])
-        if goal["reached"] is False and goal.get("serves") is None and (why := home_couldnt(view, goal, goals)):
+        if goal["reached"] is False and asked_at_once(goals, goal) and (why := home_couldnt(view, goal, goals)):
             goal["home_couldnt"] = why
     return analysis
 

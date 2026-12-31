@@ -442,6 +442,76 @@ def test_an_unmet_goal_whose_device_was_unavailable_as_asked_carries_that_the_ho
         assert missed["goals"][0]["reached"] is False and "home_couldnt" not in missed["goals"][0]
 
 
+BOTH_OFF = "Turn off the relay and the fridge."
+FRIDGE_OFF = {**RELAY_OFF, "summary": "Fridge off", "entity_id": FRIDGE}
+EITHER_FIRST = pytest.mark.parametrize("first, other", [(RELAY_OFF, FRIDGE_OFF), (FRIDGE_OFF, RELAY_OFF)],
+                                       ids=["relay first", "fridge first"])
+
+
+def asked_for_both(record, first=RELAY_OFF, other=FRIDGE_OFF, then=()):
+    """The analysis of a recording whose first turn asked for two things at once: one the root goal, one its part."""
+    return analyzer.to_analysis(record["id"], {"goals": [first, {**other, "serves": 1}, *then], "not_requests": [],
+                                               "question_for_user": ""}, view_of(record))
+
+
+def missed(analysis):
+    """What each unmet goal of the friction at turn 1 says: {its summary: why the home couldn't do it, or None}."""
+    return {f["summary"]: f.get("home_couldnt") for f in friction_by_goal(analysis).get(1, []) if f["kind"] == "unmet"}
+
+
+@EITHER_FIRST
+def test_each_device_missed_of_several_asked_for_at_once_is_trouble_whichever_the_analysis_names_first(first, other):
+    """DETAILS P9.11.4: both switches asked off, and Assist switched off the relay alone. The fridge is trouble in its
+    own words, on the request's turn, and the proposer's script shows it unmet there, beside the relay, met. Done on
+    the next turn, that turn is the trouble; both done at once, there's none."""
+    relay = ("Off", "Fixture relay", [RELAY])
+    record = home("partdone", [(BOTH_OFF, [relay], "Done.")])
+    analysis = asked_for_both(record, first, other)
+    assert friction_by_goal(analysis) == {1: [{"turn": 1, "kind": "unmet", "summary": "Fridge off"}]}
+    started = scenario(analysis, view_of(record))["turns"][0]["goals_started"]
+    assert {g["summary"]: g["reached"] for g in started} == {"Relay off": True, "Fridge off": False}
+    fridge = ("Off", "Fixture fridge", [FRIDGE])
+    later = asked_for_both(home("partlate", [(BOTH_OFF, [relay], "Done."), ("The fridge too.", [fridge], "Done.")]),
+                           first, other, [{"turn": 2, "summary": "The fridge too", "kind": "step", "serves": 1}])
+    assert [f["kind"] for f in friction_by_goal(later)[1]] == ["extra turn"]
+    both = home("bothdone", [(BOTH_OFF, [relay, fridge], "Done.")])
+    assert friction_by_goal(asked_for_both(both, first, other)) == {}
+
+
+def test_an_action_or_a_sequence_missed_beside_a_device_is_trouble_and_what_wasnt_asked_with_it_or_cant_be_told_isnt():
+    """A part is anything asked for at once with the goal. A question beside it that no judge answered can't be told;
+    a later turn's repair, and an objection on any turn, are no part of it: they're trouble of their own kinds."""
+    record = home("beside01", [(BOTH_OFF, [("Off", "Fixture relay", [RELAY])], "Done."), ("And now?", [], "Done.")])
+    record["turns"][0]["actions"] = []  # Its call log: nothing spoken.
+    for part in ({"kind": "sequence", "entity_id": FRIDGE, "states": ["off", "on"]},
+                 {"kind": "action", "outcome": "announce", "entity_ids": ["media_player.speaker"]}):
+        beside = {"turn": 1, "summary": "Beside it", **part}
+        assert missed(asked_for_both(record, RELAY_OFF, beside)) == {"Beside it": None}, part
+        assert missed(asked_for_both(record, beside, FRIDGE_OFF)) == {"Beside it": None, "Fridge off": None}, part
+        assert missed(asked_for_both(record, beside, RELAY_OFF)) == {"Beside it": None}, part
+    for other in ({"turn": 1, "kind": "fact", "fact": "The time"}, {**FRIDGE_OFF, "turn": 2},
+                  *({"turn": turn, "kind": "conduct", "about": 1, "quote": "And now?"} for turn in (1, 2))):
+        assert missed(asked_for_both(record, RELAY_OFF, {"summary": "Not a part", **other})) == {}, other
+
+
+@EITHER_FIRST
+def test_each_device_missed_says_whether_the_home_could_do_it_whichever_the_analysis_names_first(first, other):
+    """DETAILS P9.10.6: the fridge was unavailable, or its command failed at home, and Assist did the relay, or missed
+    it too: the friction says so of the fridge alone. Both down, it says so of both."""
+    from custom_components.assist_improver.hypotheses.goals import HOME_COULDNT
+    relay = [("Off", "Fixture relay", [RELAY])]
+    for why in ("unavailable", "failed"):
+        for calls, relays in ((relay, {}), ([], {"Relay off": None})):
+            record = home("onedown1", [(BOTH_OFF, calls, "Done.")], start={FRIDGE: why} if why == "unavailable" else {})
+            if why == "failed":
+                record["turns"][0]["actions"] = [{"action": "switch.turn_off", "data": {"entity_id": [FRIDGE]},
+                                                  "error": "The device didn't answer"}]
+            assert missed(asked_for_both(record, first, other)) == {**relays, "Fridge off": HOME_COULDNT[why]}
+    both = home("bothdown", [(BOTH_OFF, [], "Done.")], start={RELAY: "unavailable", FRIDGE: "unavailable"})
+    assert missed(asked_for_both(both, first, other)) == dict.fromkeys(("Relay off", "Fridge off"),
+                                                                       HOME_COULDNT["unavailable"])
+
+
 def test_the_proposer_and_the_reviewer_are_told_every_kind_of_friction_a_goal_left_unmet_among_them():
     """The proposer hears as many kinds of friction as there are (FRICTION_KINDS), and both roles hear of a goal
     left unmet as their input shows it: a goal started with reached false, why or home_couldnt; a kind unmet."""
@@ -462,7 +532,7 @@ def test_the_proposer_and_the_reviewer_are_told_every_kind_of_friction_a_goal_le
 def test_the_home_couldnt_do_it_only_when_the_device_was_unavailable_in_every_turn_its_goal_took():
     """The snapshot of each turn counts, as Assist saw the home then: a relay unavailable in the turn it was asked
     for but back by the retry Assist also missed was Assist's to reach; one unavailable only in a later turn was there
-    when asked. A sub-goal on an unavailable device is never marked: the context is its root goal's."""
+    when asked. A device asked for with another is marked itself, never the one done; a repair never is."""
     retried = [(CARELESS, [("Off", "Fixture relay", [])], "Done."), ("The relay, off.", [], "Done.")]
     again = {"turn": 2, "summary": "Relay off, again", "kind": "step", "serves": 1}
     answer = {"goals": [RELAY_OFF, again], "not_requests": [], "question_for_user": ""}
@@ -475,7 +545,11 @@ def test_the_home_couldnt_do_it_only_when_the_device_was_unavailable_in_every_tu
     fridge = {"turn": 1, "summary": "Fridge off too", "kind": "state", "entity_id": FRIDGE, "state": "off",
               "serves": 1}
     record = home("parts001", [(CARELESS, [("Off", "Fixture relay", [RELAY])], "Done.")], start={FRIDGE: "unavailable"})
-    goals = analyzer.to_analysis("parts001", {"goals": [RELAY_OFF, fridge], "not_requests": [],
+    [relay, part] = analyzer.to_analysis("parts001", {"goals": [RELAY_OFF, fridge], "not_requests": [],
+                                                      "question_for_user": ""}, view_of(record))["goals"]
+    assert (part["reached"], part["home_couldnt"]) == (False, "unavailable") and "home_couldnt" not in relay
+    record = home("repair01", retried, start={FRIDGE: "unavailable"})
+    goals = analyzer.to_analysis("repair01", {"goals": [RELAY_OFF, {**fridge, "turn": 2}], "not_requests": [],
                                               "question_for_user": ""}, view_of(record))["goals"]
     assert goals[1]["reached"] is False and "home_couldnt" not in goals[1]
 
