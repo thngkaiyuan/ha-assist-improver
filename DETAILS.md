@@ -524,11 +524,11 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   - **P6.2.14** A recording without the request's identity (its user and context) can't be replayed. (INSTALL.md;
     MILESTONE-6.md)
   - **P6.2.15 Said to the voice assistant, whole.** A turn that came through a voice assistant is said to it again: the
-    recorded words, device, satellite and language, by Home Assistant's own way in for voice devices, to the voice
-    assistant as it's set up today (as recorded, if it's gone), its AI the one that answered. Home Assistant decides
-    who answers: a sentence an automation listens for, its own commands where the voice assistant tries them first, or
-    the AI. So a test shows a change that has Home Assistant answer in the AI's place, or stop. A turn the recording
-    names no voice assistant for (an action's, an older recording's) is said to its AI.
+    recorded words, device and satellite, by Home Assistant's own way in for voice devices, to the voice assistant as
+    it's set up today, its language too (as recorded, if it's gone), its AI the one that answered. Home Assistant
+    decides who answers: a sentence an automation listens for, its own commands where the voice assistant tries them
+    first, or the AI. So a test shows a change that has Home Assistant answer in the AI's place, or stop. A turn the
+    recording names no voice assistant for (an action's, an older recording's) is said to its AI.
     - **P6.2.15.1** After an AI's reply that asks something, the next turn goes to the AI, as at home, across a test's
       branch too (P6.2).
     - **P6.2.15.2** A test whose turns before the branch include an answer of Home Assistant's own starts at the first

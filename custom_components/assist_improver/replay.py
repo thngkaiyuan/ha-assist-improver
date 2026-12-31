@@ -133,9 +133,9 @@ class SandboxHome:
 
     async def turn(self, turn, agent_id, conversation_id):
         """One recorded turn said in the sandbox (sandbox.run_turn), in the context it was recorded in: its words,
-        identity, language, device and satellite, and what the AI was told besides; its clock never past the next
-        recorded moment (horizon). To the voice assistant it was recorded running through, as it's set up today (as
-        recorded, for one that's gone), its AI the one that answered (agent_id); to that AI itself where none was."""
+        identity, device and satellite, and what the AI was told besides; its clock never past the next recorded moment
+        (horizon). To the voice assistant it was recorded running through, as it's set up today (as recorded, for one
+        that's gone), its AI the one that answered (agent_id); where none was, to that AI itself, in its language."""
         ctx, ran = turn["prepared"]["context"], turn.get("pipeline")
         identity = ctx.get("context") or {}
         return await self.sandbox.call(
