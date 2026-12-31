@@ -133,7 +133,8 @@ async def test_a_tool_that_makes_its_calls_itself_gives_the_one_that_failed_its_
 
 @pytest.mark.asyncio
 async def test_a_call_a_tool_passes_no_context_on_to_is_its_turns_with_its_error(home):
-    """Home Assistant's tool that sets a temperature: the call has a context of its own, which is the turn's too."""
+    """Home Assistant's tool that sets a temperature: up to 2026.12 the call has a context of its own, which is the
+    turn's too. From 2027.1 the tool passes the turn's on."""
     class Hall(ClimateEntity):
         _attr_name, _attr_should_poll, _attr_temperature_unit = "Hallway", False, "°C"
         _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
@@ -148,7 +149,7 @@ async def test_a_call_a_tool_passes_no_context_on_to_is_its_turns_with_its_error
     assert [(a["action"], a["error"]) for a in turn["actions"] if "error" in a] == [
         ("climate.set_temperature", "It didn't answer")]
     given, own = turn["prepared"]["context"]["context"]["id"], turn["actions"][0]["context"]["id"]
-    assert requests_of(turn).keys() == {given, own} and given != own
+    assert requests_of(turn).keys() == {given, own}
 
 
 @pytest.mark.asyncio
