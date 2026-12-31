@@ -103,8 +103,8 @@ REPLAY_ENGINE = engine_version(Path(__file__).parent)  # Read once, as the integ
 
 
 def agent_of(recording):
-    """The AI that answered a conversation (its entity id; None where Home Assistant answered it all itself), and what
-    limits its replay (notes): Untestable (conversation) when it can't be replayed."""
+    """The AI that answered a conversation (its entity id), or None where Home Assistant answered it all itself.
+    Untestable (conversation) when it can't be replayed."""
     if "practice" in recording:  # Left by earlier versions: its devices were simulated, so there's nothing to match.
         raise Untestable("It can't be replayed: it was recorded in sandbox mode", conversation=True)
     try:
@@ -114,10 +114,7 @@ def agent_of(recording):
     agents = {t["answered_by"] for t in turns if is_ai(t["answered_by"])}
     if len(agents) > 1:
         raise Untestable("More than one AI answered this conversation, so it can't be replayed.", conversation=True)
-    notes = ["replay_from_start_carries_its_own_native_history; no_historical_native_backfill"]
-    if any(map(hosted, turns)):
-        notes.append("hosted_tools_run_at_the_provider; their_receipts_are_outside_receipts")
-    return next(iter(agents), None), notes
+    return next(iter(agents), None)
 
 
 # What of an entity Assist can't see a replay doesn't depend on: how it's named, and whether it has a state now.
@@ -150,17 +147,16 @@ def before_plan(recording, today, attempt=1):
     """The replay without a change: the whole recorded conversation, said to its assistant in today's setup (today:
     replay.today's). It doesn't depend on the goals, so a conversation has one per setup and try (attempt: 1 to TRIES,
     P6.6.6). Untestable (conversation) when it can't be replayed."""
-    agent, notes = agent_of(recording)
-    platform = today["assistant"] and today["assistant"]["entry"]["domain"]
-    options = (today["provider"] or {}).get("options") or {}
-    if platform not in (None, *TESTED_PROVIDERS):
-        notes = [*notes, "provider_not_yet_tested_for_replay"]
+    agent, options, notes = agent_of(recording), today["provider"].get("options") or {}, []
+    if any(map(hosted, recording_turns(recording))):
+        notes.append("hosted_tools_run_at_the_provider; their_receipts_are_outside_receipts")
+    if today["assistant"] and today["assistant"]["entry"]["domain"] not in TESTED_PROVIDERS:
+        notes.append("provider_not_yet_tested_for_replay")
     if any(options.get(k) not in (None, False, "off") for k in ("code_execution", "web_fetch", "web_search")):
-        notes = [*notes, "hosted_tools_kept_on; provider_execution_is_not_intercepted_by_HA"]
+        notes.append("hosted_tools_kept_on; provider_execution_is_not_intercepted_by_HA")
     plan = {"kind": "before", "try": attempt, "recording_id": recording["id"], "recording_digest": digest(recording),
             "core_version": CORE_VERSION, "replay_engine": REPLAY_ENGINE, "setup": setup_digest(today),
-            "agent_id": agent, "provider": deepcopy(today["provider"]), "platform": platform,
-            "provider_tested": platform in TESTED_PROVIDERS,
+            "agent_id": agent, "provider": deepcopy(today["provider"]),
             "expected_effects": "recorded_changes",  # What a turn's effects are compared with.
             "user_inputs": [t["messages"][0]["content"] for t in recording_turns(recording)], "notes": notes}
     plan["id"] = digest(plan)
@@ -178,7 +174,7 @@ async def planned(hass, recording):
     """(before, today): today's setup for replaying a conversation (replay.today), read once for its baseline and
     the tests compared with it, and its replay without a change on it (before_plan). Untestable (conversation) when
     it can't be replayed."""
-    agent, _ = await hass.async_add_executor_job(agent_of, recording)
+    agent = await hass.async_add_executor_job(agent_of, recording)
     try:
         today = await setup_today(hass, agent, recording["turns"])
     except CaseError as err:
@@ -208,7 +204,7 @@ def setup_for(hypothesis, recording, today, hass):
     if not isinstance(hypothesis, dict) or not hypothesis.get("changes"):
         raise CaseError("The idea has no changes to test.")
     turn = recording_turns(recording)[0]
-    source, config = at_moment(today["home"], turn["source"]), today["provider"] or {}
+    source, config = at_moment(today["home"], turn["source"]), today["provider"]
     if not config and any(map(household_line, hypothesis["changes"])):  # Accepted, it would have no reader.
         raise CaseError("No AI answers this conversation, so nothing reads a household line: leave it out.")
     scripts = source.get("scripts") or {}
@@ -741,15 +737,16 @@ class Trial:
         new = found["content"]
         last = new[-1] if new else {}
         answered_by, reply = last.get("agent_id"), last.get("content") or ""
+        ai = is_ai(answered_by)  # Its own error is Home Assistant's answer, and it says some with no words.
         # The AI's hosted tools run at its provider, and calls beyond the home are stood in (sandbox.outside): outside
         # receipts (DETAILS P11.7), as is what wasn't simulated (unemulated), the turn's own.
         external = [{"name": c["tool_name"], "args": deepcopy(c["tool_args"]), "provenance": "provider_execution"}
                     for m in new if m.get("role") == "assistant" for c in m.get("tool_calls") or []
-                    if c.get("external") and is_ai(answered_by)]
-        if is_ai(answered_by) and found["reply"].get("response_type") == "error":
-            # The provider or HA failed it: the machinery's, not the run's. Home Assistant's own error is its answer.
+                    if c.get("external") and ai]
+        if ai and found["reply"].get("response_type") == "error":
+            # The provider or HA failed it: the machinery's, not the run's.
             raise HomeAssistantError(((found["reply"].get("speech") or {}).get("plain") or {}).get("speech") or "error")
-        if last.get("role") != "assistant" or last.get("tool_calls") or is_ai(answered_by) and not reply:
+        if last.get("role") != "assistant" or last.get("tool_calls") or ai and not reply:
             raise CaseError("The assistant didn't finish this turn")
         step = {"turn": number, "input": turn["messages"][0]["content"], "answered_by": answered_by, "reply": reply,
                 "output": new, "changes": [], "external_calls": external, "commands": found["commands"],
@@ -1014,5 +1011,5 @@ async def replay_recording(hass, recorder, recording_id, last_turn=1):
     recording = await recorder.export(recording_id)
     plan, today = await planned(hass, recording)
     found = await Trial(hass, plan, on_today(recording, today["home"]), today, through=last_turn).run()
-    return {"agent_id": plan["agent_id"], "model": (plan["provider"] or {}).get("options", {}).get("chat_model"),
+    return {"agent_id": plan["agent_id"], "model": (plan["provider"].get("options") or {}).get("chat_model"),
             **{k: v for k, v in found.items() if k != "plan"}}

@@ -294,8 +294,7 @@ async def test_a_recording_from_another_ha_version_replays_like_any_other(effect
     from recordings import make_recording
     from custom_components.assist_improver.simulate import agent_of
     monkeypatch.setattr(homeassistant.const, "__version__", "2099.1.0")
-    agent, notes = agent_of(make_recording())  # Recorded on 2026.10.2.
-    assert agent == "conversation.fixture" and not any("2026.10.2" in n for n in notes)
+    assert agent_of(make_recording()) == "conversation.fixture"  # Recorded on 2026.10.2.
     assert effect_guards == []
 
 
