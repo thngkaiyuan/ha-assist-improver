@@ -226,8 +226,7 @@ SENDABLE = ("waiting", "sent", "active", "smooth", "fine", "nofix", "unreproduci
 RUNNABLE = ("waiting", "sent", "smooth")
 # The flow stage each chip stands at (one held at Triage shows New or Sent in, as one at Your Assist does).
 AT = {"active": "Your Assist", "waiting": "Your Assist", "sent": "Your Assist", "queued": "Analyze",
-      "working": "Propose", "writing": "Write up", "review": "Your review", "unclear": "Your review",
-      "cannot": "Your review"}
+      "working": "Propose", "writing": "Write up", "review": "Your review", "unclear": "Your review"}
 
 
 def can(row):
@@ -6072,55 +6071,7 @@ def test_each_place_a_conversation_can_be_has_its_own_chip(open_panel, standing,
     expect(chip).to_have_text(text)
 
 
-CANT_IMPROVE = ("Home Assistant's built-in commands answered “Turn on the porch light”, not your AI assistant, and "
-                "Assist Improver can only improve your AI assistant. To let it help with requests like this, turn off "
-                "Prefer handling commands locally in Nova's settings.")
-
-
-@pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
-@pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
-def test_a_conversation_home_assistant_answered_itself_says_why_it_cant_be_improved_and_how_to_let_it(
-        open_panel, size, dark):
-    """DETAILS P9.9.9: it waits at Your review with an amber Can't improve chip, whose bubble (a tap on a phone, a
-    hover on a desktop, or focus) says what to do; it can be archived, never sent in, since it would come back the
-    same."""
-    phone, told = size is PHONE, {"cant_improve": {"quote": "Turn on the porch light", "assistant": "Nova"}}
-    row = {**CHATS[3], "status": "cannot", **told}
-    opened = {**chat("cannot", id="c4"), **told}
-    panel = open_panel(replies(conversations=listing([CHATS[0], row]), conversation=opened), size=size, dark=dark,
-                       touch=phone)
-    chip = panel.find(".cs-row").nth(1).locator(".chip")
-    expect(chip).to_have_text("Can't improve")
-    amber = panel.page.evaluate("""() => { const root = document.querySelector('assist-improver-panel').shadowRoot;
-        const chip = root.querySelector('.chip.cs-cannot'), probe = document.createElement('span');
-        probe.style.color = 'var(--warn-fg)'; chip.parentElement.append(probe);
-        const found = [getComputedStyle(chip).color, getComputedStyle(probe).color]; probe.remove(); return found; }""")
-    assert amber[0] == amber[1], amber
-    assert panel.contrast(".chip.cs-cannot") >= 4.5
-    chip.tap() if phone else chip.hover()
-    tip = panel.find("#tip")
-    expect(tip).to_have_text(CANT_IMPROVE)
-    box = tip.bounding_box()
-    assert box["x"] >= 8 - 0.5 and box["x"] + box["width"] <= size["width"] - 8 + 0.5, box
-    expect(panel.find(".cs-turn")).to_have_count(0)  # Reading it opens nothing: it's beside the row.
-    panel.click("[data-cs='c4']")
-    expect(panel.find(".cs-turn")).to_have_count(2)
-    expect(panel.find("#cs-send")).to_have_count(0)
-    panel.click("#cs-actions")
-    expect(panel.find("#cs-archive")).to_be_visible()
-
-
-def test_the_status_filter_finds_the_conversations_that_cant_be_improved(open_panel):
-    row = {**CHATS[3], "status": "cannot", "cant_improve": {"quote": "Turn on the porch light", "assistant": "Nova"}}
-    panel = open_panel(replies(conversations=listing([CHATS[0], row])))
-    panel.click("#cs-status")
-    expect(panel.find(".cs-status-opt .cs-status-name")).to_have_text(["All", "New", "Can't improve"])
-    panel.click("#cs-status-all")  # None: then just these.
-    panel.click("[data-cs-status='cannot']")
-    assert panel.calls("conversations")[-1]["statuses"] == ["cannot"]
-
-
-# A chip that explains itself, as Can't improve does: its words in its bubble (DETAILS P17.5.1), on a phone at a tap.
+# A chip that explains itself: its words in its bubble (DETAILS P17.5.1), on a phone at a tap.
 # Each status's that has words (P14.3, P17.20), and held's (P4.3), as the list shows them: the row, its chip, its words.
 EXPLAINED = [({"status": "smooth"}, "Looked smooth",
               "Nothing to improve, at a quick look. Send it in for a full analysis."),
@@ -6155,9 +6106,9 @@ def assert_bubble(panel, words, width):
 
 def test_a_status_chip_with_words_shows_its_bubble_at_a_tap_on_a_phone_and_opens_nothing(open_panel):
     """DETAILS P17.5.1 (Kai, 2026-11-19: "approved the fix"): on a touch phone, a tap on each chip with words (every
-    status's, held's) shows its bubble with them, as Can't improve's does, in the list and below Show archived, and
-    opens nothing; screen readers read its name and words. A tap on the row's words,
-    or beside its chip, opens the row as before, and so does one on a chip with nothing more to say (New, Archived)."""
+    status's, held's) shows its bubble with them, in the list and below Show archived, and opens nothing; screen readers
+    read its name and words. A tap on the row's words, or beside its chip, opens the row as before, and so does one on a
+    chip with nothing more to say (New, Archived)."""
     rows, away = explaining_rows()
     panel = open_panel(replies(conversations=listing(rows, hidden=len(away))), mobile=True)
     panel.answer("conversations?archived", listing(away, hidden=len(away)))

@@ -6,8 +6,8 @@ declines the improvement and archives the conversation. don't bother with adding
 coming back."
 """
 
-from household import (ANSWERED_BY_AN_AUTOMATION, ANSWERED_LOCALLY, ANSWERED_LOCALLY_COVERED, ANSWERED_LOCALLY_FINE,
-                       BROKEN, DECISIONS, FINE, FRICTION, SAME_CAUSE, UNCLEAR, UNMET, Household)
+from household import (ANSWERED_BY_AN_AUTOMATION, ANSWERED_LOCALLY, BROKEN, DECISIONS, FINE, FRICTION, SAME_CAUSE,
+                       UNCLEAR, UNMET, Household)
 from spec_graph import refines
 
 
@@ -221,39 +221,13 @@ def test_a_question_for_the_household_waits_at_your_review_beside_the_improvemen
 
 
 @refines("test_a_question_for_the_household_waits_at_your_review_beside_the_improvements_until_it_is_answered")
-def test_a_conversation_home_assistant_answered_itself_waits_as_cant_improve_with_nothing_spent_on_a_fix():
-    """DETAILS P9.9.9: a turn Home Assistant answered itself can't be replayed, so no fix for it can be tested.
-    Analysed (Kai: it still reaches the analyzer "if we can't determine confidently that all goals were met"), and
-    with trouble, its conversation waits at Your review as a question for the household, quoting what they said
-    there, with no idea proposed and no test run; the household archives it. Positive controls: the same missed goal,
-    answered by the AI, goes on to a fix; one Home Assistant answered with no trouble ends as any other."""
+def test_a_conversation_home_assistant_answered_itself_is_no_question_for_the_household():
+    """Whether its own commands or an automation's sentence answered, trouble goes on to a fix, as any other's."""
     home = Household()
-    local, by_ai, fine = (home.converse(kind) for kind in (ANSWERED_LOCALLY, UNMET, ANSWERED_LOCALLY_FINE))
+    local, automation = home.converse(ANSWERED_LOCALLY), home.converse(ANSWERED_BY_AN_AUTOMATION)
     home.run()
-    assert home.received("Analyze", local) and home.place(fine).outcome == "no trouble found"
-    [asked] = [item for item in home.review_queue() if item.conversation == local]
-    assert asked.question["turn"] == 1 and asked.question["quote"] == local.said
-    assert home.place(local).stage == "Your review" and home.ideas(local) == [] and home.tests(local) == []
-    assert home.improvements(by_ai)
-    home.archive(local)
-    assert home.place(local).outcome == "archived" and asked not in home.review_queue()
-
-
-@refines("test_a_conversation_home_assistant_answered_itself_waits_as_cant_improve_with_nothing_spent_on_a_fix")
-def test_only_home_assistants_own_commands_make_a_conversation_cant_improve_whatever_improvement_covers_it():
-    """Trouble an existing improvement covers is still Can't improve when Home Assistant's commands answered the turn:
-    that improvement can't reach it while Home Assistant answers first, and the household should hear of the setting.
-    A turn an automation's sentence trigger answered is no such turn: no setting gives it to the AI, so it goes on as
-    any other, to Propose (where its replay without a change decides whether an idea can be tested on it, DETAILS
-    P6.6.7)."""
-    home = Household()
-    home.converse(UNMET)
-    covered, automation = home.converse(ANSWERED_LOCALLY_COVERED), home.converse(ANSWERED_BY_AN_AUTOMATION)
-    home.run()
-    assert [item for item in home.review_queue() if item.conversation == covered and item.question]
-    assert home.place(covered).outcome is None and home.place(covered).stage == "Your review"
-    assert not [item for item in home.review_queue() if item.conversation == automation]
-    assert "Propose" in home.path(automation)
+    assert not [item for item in home.review_queue() if item.question]
+    assert "Propose" in home.path(local) and "Propose" in home.path(automation)
 
 
 @refines("test_a_decline_leaves_every_other_conversation_where_it_was_even_a_duplicate_its_improvement_covered")

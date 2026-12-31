@@ -16,7 +16,8 @@ from test_conversations import ask
 from kit import candidate_turn, improver, variant  # noqa: F401 - improver is a fixture.
 from test_on_demand import file
 import kit
-from custom_components.assist_improver import analysis, async_setup_entry, async_unload_entry, panel, simulate
+from custom_components.assist_improver import (analysis, async_setup_entry, async_unload_entry, devview, panel,
+                                               simulate)
 from custom_components.assist_improver.const import CONF_AI_TASK, CONF_CHECK_AI_TASK, CONF_TRIAGE_AI_TASK
 from custom_components.assist_improver.reflective import RoleRuns
 
@@ -621,3 +622,30 @@ def test_what_a_crash_left_between_stages_is_held_cut_off_when_the_record_is_rea
     assert flow.conversations["review"]["held"] is None
     assert flow.conversations["held"]["held"]["cause"] == "failures"
 
+
+@pytest.mark.asyncio
+async def test_a_question_no_one_can_answer_an_earlier_version_left_ends_as_no_fix_found(improver, monkeypatch):
+    """0.40.46 kept a conversation at Your review where Home Assistant had answered a turn itself, its question that
+    turn (Can't improve). From the next start it's No fix found: nothing waits on the household, every page that shows
+    it opens, and sent in again it goes through as any other."""
+    fine, goals = "Switch the fixture relay off.", kit.GOALS["Switch the fixture relay off."]
+    monkeypatch.setitem(kit.GOALS, fine, {**goals, "question_for_user": "Which relay did you mean?"})
+    await improver.arrives(variant(make_recording(), "fine0001", fine, turns=2))
+    await improver.run()
+    flow = improver.runtime.flow
+    for kept in (flow.round_of("fine0001")["records"]["Your review"], flow.round_of("fine0001")["handoffs"][-1]["record"]):
+        assert kept["question"] == "Which relay did you mean?"
+        kept["question"] = {"turn": 1, "quote": fine, "agent_id": None, "pipeline_id": None}
+    await flow.save()
+    monkeypatch.setitem(kit.GOALS, fine, goals)
+    counts, notice = waiting_signals(improver, monkeypatch)
+    hass, runtime = improver.hass, await restarted(improver)
+    assert runtime.flow.place("fine0001")["outcome"] == "no fix found" and notice() is None and set(counts) <= {0}
+    assert (await ask(hass, panel.ws_list))[1]["questions"] == []
+    [row] = (await ask(hass, panel.ws_conversations, archived=True))[1]["conversations"]
+    opened = (await ask(hass, panel.ws_conversation, recording_id="fine0001"))[1]
+    assert (row["status"], row["sendable"]) == (opened["status"], opened["sendable"]) == ("nofix", True)
+    assert (await devview.lookup(hass, runtime, "fine0001"))["match"]["id"] == "fine0001"
+    assert (await ask(hass, panel.ws_conversation_send, recording_id="fine0001", note=""))[0] == "ok"
+    await runtime.pipeline._task  # A run of its own.
+    assert runtime.flow.place("fine0001") == {**runtime.flow.place("fine0001"), "round": 2, "outcome": "no trouble found"}

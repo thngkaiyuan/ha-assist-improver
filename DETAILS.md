@@ -1412,14 +1412,6 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     its own (P5.12); that stage reads it with its question, not as a turn. (Kai, 2026-11-04)
   - **P9.9.8** A goal whose destination can't be established gets no tests: nothing is spent on fixing it until it
     is. (PRODUCT-SPEC.md, 2026-10-21; ROADMAP.md)
-  - **P9.9.9** A turn Home Assistant answered itself (its built-in commands, not the AI) can't be replayed, so no fix
-    for its conversation can be tested. When the analysis finds trouble in such a conversation, it waits in Your
-    review's queue as Can't improve, with no Propose and no test: its bubble quotes what the household said in the
-    first such turn and names the voice assistant whose Prefer handling commands locally setting let it happen. The
-    household archives it; sent in again, it would come back the same, since the recording keeps Home Assistant's
-    answer. One the analysis finds no trouble in ends as any other. (Kai, 2026-10-29: "Approved ur suggestions to
-    send those to your review, and ur new phrasing"; it still reaches the analyzer "if we can't determine
-    confidently that all goals were met")
 - **P9.10 Met, unmet, can't be told.** Whether a goal was met (P2.3.3) is mostly deterministic: the home's start
   state plus the actions Assist ran give its end state. Code derives it, not a model. (Kai, 2026-10-23: '"reached" is
   deterministic from house's start state + actions run on drivers = house's end state')

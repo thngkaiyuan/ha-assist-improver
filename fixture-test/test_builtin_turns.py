@@ -83,9 +83,9 @@ async def test_a_turn_that_called_nothing_keeps_no_request(home):
 
 
 @pytest.mark.asyncio
-async def test_each_turn_keeps_the_voice_assistant_it_ran_through_and_the_conversation_its_first(home, monkeypatch):
-    """A conversation picked up through another voice assistant keeps each turn's own, whole, and is known by its
-    first. With Home Assistant's log of its runs changed, a turn keeps none, it's reported, and all else is kept."""
+async def test_each_turn_keeps_the_voice_assistant_it_ran_through(home, monkeypatch):
+    """A conversation picked up through another voice assistant keeps each turn's own, whole. With Home Assistant's log
+    of its runs changed, a turn keeps none, it's reported, and all else is kept."""
     runs, first = home.hass.data[KEY_ASSIST_PIPELINE], assist_pipeline.async_get_pipeline(home.hass)
     second = await runs.pipeline_store.async_create_item(
         {**{k: v for k, v in first.to_json().items() if k != "id"}, "name": "Second"})
@@ -93,7 +93,6 @@ async def test_each_turn_keeps_the_voice_assistant_it_ran_through_and_the_conver
     await home.said("turn off the desk lamp", pipeline_id=second.id)
     turns = await home.turns()
     assert [t["pipeline"] for t in turns] == [first.to_json(), second.to_json()]
-    assert home.recorder.sessions[home.recorder.keys[home.conversation_id]]["pipeline_id"] == first.id
     _gone(monkeypatch, "pipeline_debug")
     await home.said("turn on the hall lamp")
     turn = (await home.turns())[-1]

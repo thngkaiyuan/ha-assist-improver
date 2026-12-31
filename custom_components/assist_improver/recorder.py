@@ -165,8 +165,7 @@ def _heard(hass, conversation_id):
     """What heard the turn being answered, by Home Assistant's log of its voice assistants' last runs: the run whose
     intent step is going and names this conversation. {pipeline: its voice assistant (Assist pipeline), whole;
     heard_by: the device, satellite and language it was given, the first two None from the app or a browser}. {} for a
-    turn that didn't come through a voice assistant (an action's), or once that log can't be read: the household's view
-    then names the assistant by the AI that answered (household.voice_assistant)."""
+    turn that didn't come through a voice assistant (an action's), or once that log can't be read."""
     if "assist_pipeline" not in hass.config.components:  # Not set up: not known.
         return {}
     # No public API names a conversation's pipeline run: assist_pipeline's own debug log of runs, read only here.
@@ -519,8 +518,6 @@ class Recorder:
             task.add_done_callback(self.sourcing.discard)
         if session["turns"] and "heard_by" not in (turn := session["turns"][-1]):
             turn.update(_heard(self.hass, conversation_id))
-            if turn.get("pipeline"):
-                session.setdefault("pipeline_id", turn["pipeline"]["id"])
         try:  # The chat log of the request being answered, which says what its AI is given.
             active = touchpoints.get(self.hass, "current_chat_log").get()
         except touchpoints.Broken:

@@ -179,40 +179,19 @@ def as_assist(apis):
     return list(dict.fromkeys(llm.LLM_API_ASSIST if a == API_ID else a for a in api_ids(apis)))
 
 
-def _assistants(hass):
-    """Home Assistant's assistants (Assist pipelines) and the preferred one's ID; none before they're loaded."""
+def pipelines(hass):
+    """Home Assistant's assistants (Assist pipelines), the preferred one first: [{id, name, preferred}]; none before
+    they're loaded."""
     try:
         found = async_get_pipelines(hass)
     except KeyError:  # Not loaded yet.
-        return [], None
+        return []
     try:
         preferred = async_get_pipeline(hass).id
     except PipelineNotFound:
         preferred = None
-    return found, preferred
-
-
-def pipelines(hass):
-    """Home Assistant's assistants (Assist pipelines), the preferred one first: [{id, name, preferred}]."""
-    found, preferred = _assistants(hass)
     out = [{"id": pipeline.id, "name": pipeline.name, "preferred": pipeline.id == preferred} for pipeline in found]
     return sorted(out, key=lambda p: not p["preferred"])
-
-
-def voice_assistant(hass, pipeline_id, agent_id):
-    """The name of the voice assistant (Assist pipeline) a conversation ran through, whose settings let Home Assistant
-    answer a request first: the one the recording kept; else the one using its AI (any AI, when the recording names
-    none) that answers first, if just one; else the AI's own name; else Assist."""
-    kept = {pipeline.id: pipeline for pipeline in _assistants(hass)[0]}
-    if pipeline_id in kept:
-        return kept[pipeline_id].name
-    first = [p for p in kept.values() if p.prefer_local_intents and (
-        p.conversation_engine == agent_id if agent_id else p.conversation_engine != "conversation.home_assistant")]
-    if len(first) == 1:
-        return first[0].name
-    if agent_id and (state := hass.states.get(agent_id)) is not None:
-        return state.name
-    return "Assist"
 
 
 def plain(knowledge, names=None):

@@ -64,8 +64,6 @@ UNSPOKEN_EVERYWHERE = "unspoken everywhere"  # UNSPOKEN on every speaker; a fix 
 UNSPOKEN_ASKED_AGAIN = "unspoken, asked again"  # UNSPOKEN_EVERYWHERE asked in reported speech, then "it didn't
                              # work"; a fix speaking other words on every speaker meets it at once
 ANSWERED_LOCALLY = "answered locally"  # a goal missed in a turn Home Assistant answered itself, not the AI
-ANSWERED_LOCALLY_FINE = "answered locally, fine"  # the same, but the goal met: nothing to improve
-ANSWERED_LOCALLY_COVERED = "answered locally, covered"  # ANSWERED_LOCALLY, its trouble covered by UNMET's improvement
 ANSWERED_BY_AN_AUTOMATION = "answered by an automation"  # a goal missed in a turn a sentence trigger answered
 UNREACHABLE_AND_REPAIR = "unreachable and repair"  # the porch light is unavailable, so its goal is unmet whatever
                              # Assist does; Assist turns the fan on instead and is asked to turn it back off; a fix

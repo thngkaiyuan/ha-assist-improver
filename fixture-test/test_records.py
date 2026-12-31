@@ -18,7 +18,7 @@ from custom_components.assist_improver.retention import unpack
 BASIC = {dict: dict, list: list, str: str, int: int, bool: bool}
 # The fields only earlier versions wrote, by the record type they were in: deleted from records.py with their last
 # reader, and left out of the check of the household's own stores, which keep them.
-LEFTOVERS = {"Recording": {"filed", "practice", "flaps_not_kept"}, "Goal": {"because", "message"},
+LEFTOVERS = {"Recording": {"filed", "practice", "flaps_not_kept", "pipeline_id"}, "Goal": {"because", "message"},
              "AnalysisResult": {"feedback", "journeys", "not_journeys", "wants"}, "PipelineRun": {"force"},
              "Proposal": {"friction", "tested", "to_test", "seeded_reviews"},
              "RecordingSummary": {"filed", "hidden"}}  # A send-in's and Archive's marks, the flow record's since.

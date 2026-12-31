@@ -64,7 +64,6 @@ class Recording(TypedDict, total=False):
     core_version: str
     integration_version: str
     status: str  # As in its summary.
-    pipeline_id: str  # The voice assistant its first turn to come through one ran through.
     events: list[dict]  # The chat log's events: at, type, data.
     turns: list[Turn]
     state_changes: list[dict]  # at, entity_id, old, new: every one while active, labelled by readers (digest.kept).
@@ -471,13 +470,6 @@ class Checked(TypedDict):  # Triage → Analyze: the quick check found it needs 
     smooth: bool
 
 
-class CantImprove(TypedDict, total=False):  # The question when Home Assistant answered a turn itself (DETAILS P9.9.9).
-    turn: int  # The first turn it answered, not the AI.
-    quote: str  # What the household said there.
-    agent_id: str | None  # The AI the conversation was with, where it answered a turn.
-    pipeline_id: str | None  # The voice assistant it ran through, where the recording kept it.
-
-
 class Analysed(TypedDict):  # Analyze → Propose: the goals it carries.
     conversation: str
     round: int
@@ -499,7 +491,7 @@ class Written(TypedDict):  # Write up → Your review: what waits there for the 
 class Asked(TypedDict):  # Analyze or Propose → Your review: a question for the household; the round pauses there.
     conversation: str
     round: int
-    question: str | CantImprove
+    question: str
 
 
 class Answered(TypedDict):  # Your review → the stage that asked: the household's answer; the round goes on.

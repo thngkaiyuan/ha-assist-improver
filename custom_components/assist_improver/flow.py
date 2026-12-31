@@ -22,12 +22,10 @@ from .hypotheses import REVIEWS_PER_ROUND, friction_by_goal
 from .improvements import PENDING, display_title
 from .measures import goals_of, note_labels
 from .proposal import propose
-from .cases import CLOSED, CaseError, digest, recording_turns, started_from
+from .cases import CLOSED, CaseError, digest, started_from
 from .const import CONF_TESTS_PER_GOAL, DEFAULT_TESTS_PER_GOAL, DOMAIN
 from .settings import paused, role_model
 from .trace import span
-
-HOME_ASSISTANT, SENTENCE = "conversation.home_assistant", "sentence_trigger"  # Who answers a turn, not an AI.
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -75,8 +73,12 @@ class Flow:
 
     def recover(self):
         """What a run left between stages when Home Assistant stopped mid-run is held there, cut off, for a manual
-        full run or its stage's run to pick up (P0.8): no conversation is left in a round that nothing will move."""
+        full run or its stage's run to pick up (P0.8): no conversation is left in a round that nothing will move, nor
+        at Your review with a question no one can answer (0.40.46 and earlier kept one there where Home Assistant
+        answered a turn itself): it ends, to be sent in again."""
         for conv in self.conversations.values():
+            if isinstance(self.question(conv["id"]), dict):
+                self._end(conv, "no fix found")
             if self._in_round(conv) and conv["stage"] not in ENDS and not conv["held"]:
                 self._hold(conv, "cut off", "The run was cut off before this was done.")
 
@@ -131,19 +133,18 @@ class Flow:
         return conv["rounds"].get(str(number if number is not None else conv["round"]))
 
     def question(self, rid):
-        """The question for the household it waits at Your review with, or None: the analyzer's or the proposer's, or,
-        when Home Assistant answered a turn itself, records.CantImprove."""
+        """The question for the household it waits at Your review with, or None: the analyzer's or the proposer's."""
         conv = self.record(rid)
         current = conv["rounds"].get(str(conv["round"])) or {}
         return (current.get("records", {}).get("Your review") or {}).get("question") \
             if conv["stage"] == "Your review" else None
 
     def questions(self):
-        """The questions waiting for the household's answer (P0.11), oldest conversation first, not one being deleted
-        or Home Assistant answered itself: {id: question}."""
+        """The questions waiting for the household's answer (P0.11), oldest conversation first, not one being deleted:
+        {id: question}."""
         index = self.runtime.recorder.index
         return {rid: question for rid, summary in sorted(index.items(), key=lambda kv: kv[1].get("started") or "")
-                if not summary.get("deleting") and isinstance(question := self.question(rid), str)}
+                if not summary.get("deleting") and (question := self.question(rid))}
 
     def waiting(self, rid):
         """New and waiting for a run to admit it: at Your Assist, closed, with turns, not archived or being deleted."""
@@ -486,30 +487,10 @@ class Flow:
             self._enter(conv, "Your review", question=analysis["question_for_user"])
         elif not trouble:
             self._end(conv, "no trouble found")
-        elif local := await self._answered_locally(rid):  # No replay can run it, so no fix can be tested (P9.9.9),
-            self._enter(conv, "Your review", question=local)  # and none reaches it while Home Assistant answers first.
         elif not trouble - set(covered):
             self._end(conv, "duplicate", covered_by=next(iter(covered.values())))
         else:
             self._enter(conv, "Propose")
-
-    async def _answered_locally(self, rid):
-        """The first turn Home Assistant's built-in commands answered, not the AI (records.CantImprove), or None. An
-        automation's sentence trigger answers before the AI too, but no setting gives that turn to the AI."""
-        recording = await self.runtime.recorder.export(rid)
-        replied = lambda turn: [m.get("agent_id") for m in turn["messages"]  # noqa: E731 - who answered it last.
-                                if m.get("role") == "assistant"][-1:]
-        try:
-            local = next((t for t in recording_turns(recording, replay=False)
-                          if t["handled_locally"] and replied(t) == [HOME_ASSISTANT]), None)
-        except CaseError:
-            return None
-        if local is None:
-            return None
-        agents = [m["agent_id"] for m in (recording.get("chat_log") or {}).get("content") or []
-                  if m.get("role") == "assistant" and m.get("agent_id") not in (None, HOME_ASSISTANT, SENTENCE)]
-        return {"turn": local["number"], "quote": local["messages"][0]["content"],
-                "agent_id": agents[0] if agents else None, "pipeline_id": recording.get("pipeline_id")}
 
     async def _analysed(self, rid, conv, **kwargs):
         """The analysis, kept as the round's; None when no role can read the conversation (it ended). Failed when it
@@ -879,10 +860,9 @@ class Flow:
     async def answered(self, rid, answer):
         """The household's answer to the question it waits at Your review with: it goes straight back to the stage that
         asked, in the same round, with every answer that stage has had this round (P0.6, P0.7); a way back a person
-        takes (P0.13). Not one Home Assistant answered itself: no answer changes that. Whether it went back, for a run
-        of its own."""
+        takes (P0.13). Whether it went back, for a run of its own."""
         conv, answer = self.record(rid), (answer or "").strip()[:500]
-        if not isinstance(question := self.question(rid), str) or not answer:
+        if not (question := self.question(rid)) or not answer:
             return False
         current = conv["rounds"][str(conv["round"])]
         asker = current["path"][-2]  # A question goes to Your review straight from the stage that asked.
