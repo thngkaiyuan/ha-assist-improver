@@ -38,6 +38,7 @@ from . import clock, standin
 from .cases import CaseError
 from .const import DOMAIN
 from .digest import kept
+from .happened import named
 from .recorder import Actions, change_record
 from .serialization import plain
 from .simulation import causes, its_own
@@ -757,10 +758,15 @@ def _actions(hass):
 
 
 async def _answer(hass, call):
-    """A call beyond the home, logged as an outside receipt: answered empty, as not simulated (no action's answer is
-    recorded)."""
+    """A call beyond the home, logged as an outside receipt: refused as at home when it names a device the recording
+    shows failing in the turn the sandbox is at (failures), else answered empty, as not simulated (no action's answer
+    is recorded)."""
     sandbox, name = hass.data[SANDBOX_KEY], f"{call.domain}.{call.service}"
-    sandbox.outside.append({"action": name, "data": plain(dict(call.data)), "answer": "not simulated"})
+    failed = [error for e in named(name, call.data, sandbox.home) if (error := sandbox.failures.get((e, sandbox.at)))]
+    sandbox.outside.append({"action": name, "data": plain(dict(call.data)),
+                            "answer": "recorded" if failed else "not simulated"})
+    if failed:
+        raise HomeAssistantError(failed[0])
     sandbox.unsimulated.append(name)
     return {} if call.return_response else None
 

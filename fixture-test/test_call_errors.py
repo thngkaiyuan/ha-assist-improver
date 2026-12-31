@@ -204,6 +204,9 @@ MOOD = {"template": [{"light": [{"name": "Mood light", "unique_id": "mood", "tur
      [("light.turn_on", *EVERY, *SILENT[2:])], [("light.turn_on", *EVERY, *SILENT[2:])]),  # The others came on.
     (script({"action": "light.turn_on", "target": {"area_id": "porch"}}), [STORY], math.inf,
      [("light.turn_on", *SILENT[2:])], [("light.turn_on", *SILENT[2:])]),
+    # An action of another integration's own, which a replay doesn't simulate.
+    (script({"action": "acme.effect", "target": {"entity_id": "light.porch_lamp"}}), [STORY], math.inf,
+     [("acme.effect", "light.porch_lamp", *SILENT[2:])], [("acme.effect", "light.porch_lamp", *SILENT[2:])]),
     # A replay stands in for the light itself, which never calls its lamp.
     (MOOD, [("intent__HassTurnOn", {"name": "Mood light"})], math.inf,
      [("light.turn_on", "light.mood_light", *SILENT[2:]), SILENT],
@@ -218,8 +221,12 @@ async def test_what_failed_at_home_fails_again_in_its_replay_and_what_came_on_co
     for domain, configured in has.items():
         await home.has(domain, configured)
     home.jam("Porch lamp", times=times)
-    assert failed(await answered(home, *calls)) == at_home
     porch = home.lamps["Porch lamp"]
+
+    async def effect(call):
+        await porch.before()
+    home.hass.services.async_register("acme", "effect", effect)
+    assert failed(await answered(home, *calls)) == at_home
     porch.async_set_context(Context())
     porch._attr_is_on = not porch.is_on
     porch.async_write_ha_state()
@@ -230,7 +237,7 @@ async def test_what_failed_at_home_fails_again_in_its_replay_and_what_came_on_co
     er.async_get(home.hass).async_remove(agent)
     _, client = await bind_agent(home.hass, record)
     client.blocks, client.slow = before(record), True
-    found = await (await replay(home.hass, monkeypatch, record)).run()
+    found = await (await replay(home.hass, monkeypatch, record, {"acme": {"effect": "none"}})).run()
     step, = found["steps"]
     assert found["status"] == "reproduced" and step["differences_elsewhere"] == {} and failed(step) == again
     came_on = lambda changes: {(c["entity_id"], c["new"]) for c in changes  # noqa: E731
