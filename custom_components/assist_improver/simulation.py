@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from . import happened, targets
 from .cases import CaseError, calls_in
 from .digest import request_of
-from .happened import at_home
+from .happened import at_home, for_others
 from .standin import MOVERS, TARGETS, UNDERWAY, attribute_of
 
 FOLLOW_ON = 10  # Seconds within which a same-device change counts as a follow-on of an assistant change.
@@ -237,10 +237,6 @@ def ended(recording):
     return {**last, "states": states, "at": recording.get("last_activity") or at}
 
 
-# What exists to act on other entities: an action of one of these is the request's own, not a device's.
-ACTS_ON_OTHERS = {"script", "scene", "automation", "homeassistant"}
-
-
 def _targets(action):
     """The entities an action call names (its entity_id, one or a list)."""
     named = (action.get("data") or {}).get("entity_id") or []
@@ -249,10 +245,9 @@ def _targets(action):
 
 def recorded(recording, tools=()):
     """What a replay's sandbox answers as the recording did (sandbox.seed): the tools the assistant had beyond Home
-    Assistant's Assist today (tools: today's names), as recorded; each tool call's result; each action that failed at
-    home (happened.at_home: one Home Assistant refused as invalid, it refuses again itself), with its error, by the
-    entities it named and the turn's moment (its at); and what each media search played, by the media players it
-    played on."""
+    Assistant's Assist today (tools: today's names), as recorded; each tool call's result; each device that failed in
+    a turn (failed_on), with its error and the turn's moment (its at); and what each media search played, by the media
+    players it played on."""
     turns, specs = recording.get("turns") or [], {}
     for turn in turns:
         for spec in (turn.get("prepared") or {}).get("tools") or []:
@@ -260,9 +255,8 @@ def recorded(recording, tools=()):
                 specs.setdefault(spec["name"], spec)
     calls = calls_in((recording.get("chat_log") or {}).get("content") or [])
     actions = [a for turn in turns for a in turn.get("actions") or []]
-    failed = [{"action": a["action"], "entity_ids": sorted(_targets(a)), "error": a["error"],
-               "at": (turn.get("source") or {}).get("at")} for turn in turns for a in turn.get("actions") or []
-              if at_home(a)]
+    failed = [{"entity_id": e, "error": error, "at": turn["source"]["at"]} for turn in turns
+              for e, error in failed_on(turn, recording.get("state_changes", [])).items()]
     played = [a for a in actions if a["action"] == "media_player.play_media"]
     media = [found for c in calls if isinstance(c["result"], dict) and isinstance(
         found := ((c["result"].get("data") or {}).get("speech_slots") or {}).get("media"), dict)]
@@ -276,19 +270,33 @@ def recorded(recording, tools=()):
 
 def follow_ons(turn):
     """What a device one turn's request called did with its own actions (a template light switching its helper; the
-    turn's recorded action calls, DETAILS P8.2.10): the entities called inside a call to a device (any domain but
-    those that act on others: scripts, scenes, automations, homeassistant's), but those the request called itself.
-    Home Assistant carries them out as it runs that device, so they're its follow-on, not changes Assist made itself;
-    a replay's sandbox stands in for the device instead (P11.1)."""
+    turn's recorded action calls, DETAILS P8.2.10): the entities called inside a call to a device (any but one for
+    others: happened.for_others), but those the request called itself. Home Assistant carries them out as it runs that
+    device, so they're its follow-on, not changes Assist made itself; a replay's sandbox stands in for the device
+    instead (P11.1)."""
     actions = turn.get("actions") or []
 
     def in_a_device(index):
         while (index := actions[index].get("under")) is not None:
-            if actions[index]["action"].split(".", 1)[0] not in ACTS_ON_OTHERS:
+            if not for_others(actions[index]):
                 return True
         return False
     called = {e for a in actions if a.get("under") is None for e in _targets(a)}
     return {e for i, a in enumerate(actions) if in_a_device(i) for e in _targets(a)} - called
+
+
+def failed_on(turn, changes):
+    """The devices one turn's request asked something of that failed (happened.at_home: what Home Assistant refused as
+    invalid, it refuses again itself) and that it left as they were, each with its error: a replay's sandbox refuses
+    them all that turn, and is held to them failing again. Not one the request changed all the same (tried again, one
+    lamp of several, its answer lost), nor one another device called (follow_ons). turn, changes: the recording's, or
+    a replay's own actions and changes in it."""
+    if not (failed := [a for a in turn.get("actions") or [] if at_home(a)]):
+        return {}
+    caused = causes(changes, {request_of(turn)})
+    spared = follow_ons(turn) | {c["entity_id"] for c in changes if its_own(c, caused)}
+    return {e: a["error"] for a in failed
+            for e in happened.named(a["action"], a.get("data") or {}, turn["source"]) - spared}
 
 
 def assist_settings(view, turn):

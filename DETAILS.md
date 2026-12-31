@@ -569,12 +569,12 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
 - **P6.6 The baseline.** Before any change is tested, the conversation is replayed without it. (DESIGN.md,
   2026-10-25; MILESTONE-6.md)
   - **P6.6.1** It reproduces when, on every turn, Assist gives the devices its request changed at home the effects
-    recorded (their states, the settings it set on them as its calls asked, and a command that failed at home failing
-    again), however the model words its tool calls, and every goal code decides ends as in the conversation, in the same
-    turns, with side effects left on the same devices. What the request changed is what Home Assistant's contexts tie to
-    it: a device only an action's result names may have moved by itself (someone at its switch), so a replay isn't held
-    to that, and it carries over between turns as others' changes do (P6.2.8). (Kai, 2026-10-24: "The former sounds
-    good"; MILESTONE-6.md; ROADMAP.md)
+    recorded (their states, the settings it set on them as its calls asked, and a device that failed there, and that
+    its request left as it was, failing again), however the model words its tool calls, and every goal code decides
+    ends as in the conversation, in the same turns, with side effects left on the same devices. What the request
+    changed is what Home Assistant's contexts tie to it: a device only an action's result names may have moved by
+    itself (someone at its switch), so a replay isn't held to that, and it carries over between turns as others'
+    changes do (P6.2.8). (Kai, 2026-10-24: "The former sounds good"; MILESTONE-6.md; ROADMAP.md)
   - **P6.6.2** An objection (or a filing) the baseline doesn't show still open is set aside for that test: the
     friction didn't happen again, so it can't be told either way, and its turn is said (P6.4). So is a question the
     baseline answered otherwise at any reply of its run, with the steps and filing under it (a reply varies from run
@@ -996,12 +996,14 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   - **P8.2.10** the action calls under the request: each call Home Assistant announces in the request's context chain
     (an automation it set off included), inside the call it was made in, with the error it ended in itself, its words
     and type, whatever Assist was told of it: a script's failing step, one lamp of several, one that gives up after
-    Home Assistant said it was done. What a script ends in between its steps (a template) is the script's call's. An
+    Home Assistant said it was done. A device whose own action failed (a template light's, a light group's) has the
+    error too, beside the call inside it; a script has only one of its own (a template's), not its failing step's. An
     error raised before announcing any call (an unknown action, data its schema refused, a name that matches nothing)
     goes on none. Not kept: the error of a call made in the task its turn is answered in, which may end in one for
-    reasons of its own (the provider dropped), and of one Home Assistant's own call_action tool makes, which only
-    tells the AI. A call a device makes in the task handling a call (a light group's calls to its lights) is kept
-    beside that call, not inside it. (Kai, 2026-11-05)
+    reasons of its own (the provider dropped); of one made without waiting for it (turn_on, by Home Assistant's
+    humidifier tool); and of one whose caller deals with it (Home Assistant's call_action tool, which only tells the
+    AI). A call an action makes in the task handling it (an integration's own action calling another) is kept beside
+    that call, not inside it. (Kai, 2026-11-05)
 - **P8.3** Gaps are explicit.
   - **P8.3.1** A recording that started mid-conversation says so. (fixture-test/SPEC.md)
   - **P8.3.2** A reply that relied on the provider's own history, which Home Assistant doesn't record, is marked for
@@ -1623,9 +1625,10 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   holds its devices (their ids, areas and names kept) and entities as their registry entries have them. Home Assistant
   checks each command (its fields, the device's features, options and ranges), and the stand-in reports back the way
   the device would: a field to its attribute, a command to its state, a mover through its in-between state (P6.2.7). A
-  command it can't report back is "not simulated"; one that failed at home fails the same way, with its recorded error.
-  This includes commands through Home Assistant's own intents. Gap: a template asking by integration
-  (`integration_entities('<domain>')`) finds nothing. (fixture-test/SPEC.md; ROADMAP.md)
+  command it can't report back is "not simulated"; one on a device that failed in that turn at home, and that its
+  request left as it was, fails the same way, with its recorded error. This includes commands through Home Assistant's
+  own intents. Gap: a template asking by integration (`integration_entities('<domain>')`) finds nothing.
+  (fixture-test/SPEC.md; ROADMAP.md)
 - **P11.5** Physical positions aren't simulated: a door's motion counts as done when its command succeeds. Only where
   the improvement involves a garage, door or gate cover, a valve, a lock or an alarm panel (by its domain and a cover's
   device class, never its name), or helps a sequence goal (P9.7.5: presses standing for a motion nobody can check), the

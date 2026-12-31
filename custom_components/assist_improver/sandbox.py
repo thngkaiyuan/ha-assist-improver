@@ -474,8 +474,7 @@ async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=
         hass.auth = SimpleNamespace(async_get_user=_user(person))
     sandbox.moving, sandbox.machinery, sandbox.cut = set(moving), set(machinery), set(cut)
     sandbox.recorded = recorded or {}
-    sandbox.failures = {(e, _moment(f["at"])): f["error"] for f in sandbox.recorded.get("failed") or []
-                        for e in f["entity_ids"]}
+    sandbox.failures = {(f["entity_id"], _moment(f["at"])): f["error"] for f in sandbox.recorded.get("failed") or []}
     if filing:
         from .llm import REPLAYED_FILING
         hass.data[REPLAYED_FILING] = True

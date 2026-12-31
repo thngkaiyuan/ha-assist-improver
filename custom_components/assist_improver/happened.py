@@ -55,6 +55,12 @@ def at_home(action):
         _raised(action.get("error_type")) or Exception, (probatio.Invalid, ServiceValidationError))
 
 
+def for_others(action):
+    """Whether a call is of what exists to act on other entities (a script, a scene): the request's own, not a
+    device's."""
+    return action["action"].split(".", 1)[0] in {"script", "scene", "automation", "homeassistant"}
+
+
 def _ids(value):
     """IDs as a call names them: one, a comma-separated string, or a list."""
     if isinstance(value, str):

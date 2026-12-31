@@ -31,7 +31,7 @@ from homeassistant.util.dt import utcnow
 
 from . import targets, touchpoints
 from .cases import CLOSED
-from .happened import uncalled
+from .happened import for_others, uncalled
 from .retention import pack, unpack
 from .const import DOMAIN, SAVE_DELAY, STORAGE_VERSION, VERSION
 from .digest import kept
@@ -58,11 +58,11 @@ class Actions:
     """The action calls under requests (DETAILS P8.2.10): each call Home Assistant announces (EVENT_CALL_SERVICE) in a
     request's context chain (its context, or one whose parent is in the chain: an automation it set off), kept with
     the turn of that request as {at, action, data, context}, and under: the call it was made inside, in the same
-    context (a template light's own action under the light's call). A handler that starts a task (a script, a template
-    light's action) passes it what its own task holds (_CALLING): a call in that new task is inside the call before
+    context (a template light's own action under the light's call). A handler that starts a task (a script; any
+    device's action) passes it what its own task holds (_CALLING): a call in that new task is inside the call before
     it. A call a handler makes in its own task can't be told from its caller's next call: it's kept as coming after
-    the call, not inside it (a light group's calls to its lights). Each keeps the error it ended in itself, its words
-    and type (error, error_type), by how the task it was made in ends (_mark)."""
+    the call, not inside it (an integration's own action calling another). Each keeps the error it ended in itself,
+    its words and type (error, error_type), by how the task it was made in ends (_mark)."""
 
     def __init__(self):
         self.chains = {}  # Context ID -> (recording ID, the actions of the turn whose request's chain it's in).
@@ -98,20 +98,20 @@ class Actions:
 
 def _mark(actions, last, task):
     """A task calls were made in is done: an error it ended in is its last call's, with its words and type (DETAILS
-    P8.2.10), but not where a call inside that one has its own already (a script's failing step), nor where Home
-    Assistant raised it with no call announced (happened.uncalled)."""
+    P8.2.10), but not a script's (happened.for_others) where a call inside it has the same already (its failing step),
+    nor where Home Assistant raised it with no call announced (happened.uncalled)."""
     # Not task.exception(): that counts as having dealt with the error, and Home Assistant logs those no one has.
     err = task._exception  # None too if cancelled.
     while isinstance(err, IntentError):  # An intent's own words, for the error its call ended in or for no call's.
         err = err.__context__
     if err is None or uncalled(kind := type(err).__name__):
         return
-    inside = {last[0]}
+    call, error, inside = actions[last[0]], {"error": writable(str(err)) or kind, "error_type": kind}, {last[0]}
     for n, action in enumerate(actions):
         if action.get("under") in inside:
             inside.add(n)
-    if not any("error" in actions[n] for n in inside):  # A new entry: a save may be copying the old one.
-        actions[last[0]] = {**actions[last[0]], "error": writable(str(err)) or kind, "error_type": kind}
+    if not for_others(call) or not any(error.items() <= actions[n].items() for n in inside):
+        actions[last[0]] = call | error  # A new entry: a save may be copying the old one.
 
 
 def change_record(event):

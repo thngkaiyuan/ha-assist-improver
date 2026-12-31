@@ -39,7 +39,7 @@ from .replay import SandboxHome, today as setup_today
 from .sandbox import seeded
 from .serialization import plain
 from .settings import role_model
-from .simulation import (BETWEEN_TURNS, BY_ASSISTANT, assist_settings, assist_transitions, entry, its_own,
+from .simulation import (BETWEEN_TURNS, BY_ASSISTANT, assist_settings, assist_transitions, entry, failed_on, its_own,
                          moved_by_others, per_entity, same_effects, same_settings, setting_off, told)
 from .snapshot import assist_config, at_moment, on_today, renamed, renaming
 from .trace import span
@@ -745,8 +745,8 @@ class Trial:
             return True
         # The conversation goes as it went (DETAILS P6.6.1): the devices the recorded Assist changed get the same
         # effects from its request, however the model phrased its calls: their states, the settings the recorded Assist
-        # set on them (simulation.same_settings), as the request left them, and each command that failed at home failing
-        # again. It may vary elsewhere (a question, another device): kept as notes.
+        # set on them (simulation.same_settings), as the request left them, and each device that failed at home failing
+        # again (failed_on). It may vary elsewhere (a question, another device): kept as notes.
         expected = assist_transitions(self.session.during(number), self.session.caused)
         # An intent that passes no context on may do what an action did at home: its result counts on that device.
         did, moved = list(zip(found["changes"], step["changes"])), {t["entity_id"] for t in expected}
@@ -756,13 +756,13 @@ class Trial:
             c["entity_id"]: c["new"]["attributes"] for c, _ in did if its_own(c, caused)}
         actual_by, expected_by = (per_entity(setting_off(m)) for m in (assist_transitions(did, caused), expected))
         asked, source = assist_settings(self.session, turn), turn["source"]
-        failed = lambda actions: {e for a in actions or [] if happened.at_home(a)  # noqa: E731
-                                  for e in happened.named(a["action"], a.get("data") or {}, source)}
+        failed = failed_on(turn, self.recording.get("state_changes", []))
+        again = failed_on({**turn, "actions": found["actions"]}, found["changes"])
         step.update(home=found["home"], recorded_transitions=expected,  # Its home: where a test may branch from.
                     matched=all(same_effects(actual_by.get(e, []), expected_by.get(e, [])) for e in mine)
                     and all(same_settings(e.split(".", 1)[0], settings, attributes.get(e) or {},
                                           targets.shown(source, e)) for e, settings in asked.items())
-                    and failed(turn.get("actions")) <= failed(found["actions"]),
+                    and failed.keys() <= again.keys(),
                     differences_elsewhere={e: {"replay": [list(c) for c in actual_by.get(e, [])],
                                                "recorded": [list(c) for c in expected_by.get(e, [])]}
                                            for e in sorted((set(actual_by) | set(expected_by)) - mine)
