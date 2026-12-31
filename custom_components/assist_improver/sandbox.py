@@ -478,9 +478,9 @@ def seed_options(today, turn):
 async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=False, scripts=None,
                automations=None, exposure_changes=None, moving=(), machinery=(), cut=(), recorded=None):
     """Make the sandbox the home it was started as (Sandbox.start: snapshot.at_moment's, today's setup at a recorded
-    moment): Home Assistant's own integrations set up for real (CORE, the home's storage and YAML helpers, the entity
-    domains Assist's tools come from), a stand-in entry per config entry with devices (standin.py), every other state as
-    it was; calls beyond the home stood in (outside); then its scripts, automations and scenes, which create their own
+    moment): Home Assistant's own integrations set up for real (CORE, the home's scenes, storage and YAML helpers, the
+    entity domains Assist's tools come from), a stand-in entry per config entry with devices (standin.py), every other
+    state as it was; calls beyond the home stood in (outside); then its scripts and automations, which create their own
     entities. A change comes as the home it makes (changes.changed); exposure_changes ({entity_id: exposed}), what it
     shows or hides, must name what Home Assistant loads. moving: the devices that report their movement
     (simulation.reports_movement); machinery: the voice assistant's own entities (digest.machinery), and cut: the
@@ -512,23 +512,35 @@ async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=
         if entry["domain"] in CORE and not entry.get("disabled_by"):
             await set_up(hass, entry["domain"], by=lambda: hass.config_entries.async_add(_entry(entry_id, entry)))
     platforms = {p.value for p in Platform}
-    wanted = [d for d in ("conversation", "assist_pipeline", "sun", *(setup.get("helpers") or {}), *integrations)
-              if d not in hass.config.components]
+    # The home's own scenes and helpers come before the stand-ins: Home Assistant sets an integration up once, so one a
+    # stand-in's entity brought in would never get the home's. And before _outside, which would take their actions.
+    wanted = [d for d in ("conversation", "assist_pipeline", "sun", "scene", *(setup.get("helpers") or {}),
+                          *integrations) if d not in hass.config.components]
     for domain in wanted:
         yaml = ((setup.get("helpers") or {}).get(domain) or {}).get("yaml") or {}
-        conf = {key: {i: _as_left(domain, settings) for i, settings in items.items()} for key, items in yaml.items()}
+        conf = {"scene": source.get("scenes")} if domain == "scene" else {
+            key: {i: _as_left(domain, settings) for i, settings in items.items()} for key, items in yaml.items()}
         if not await set_up(hass, domain, conf):
             raise RuntimeError(f"The sandbox could not set up {domain}")
     # Set as it was too: one with a value of its own to start at (initial) started there.
     await _reproduce(hass, _known(source, [d for d in wanted if d.startswith("input_")]))
+    await hass.async_block_till_done()  # Home Assistant adds the home's scenes after their setup has answered.
     unregistered = [e for e, s in (source.get("states") or {}).items() if e.split(".", 1)[0] in platforms
-                    and e not in (source.get("entities") or {}) and hass.states.get(e) is None
-                    and e.split(".", 1)[0] not in ("script", "automation", "scene")]
+                    and e not in (source.get("entities") or {}) and hass.states.get(e) is None]
     if unregistered:
         found = sandbox.groups.setdefault("", {"title": "Home Assistant", "registered": [],
                                                "entities": {}})["entities"]
         for entity_id in unregistered:
-            found.setdefault(entity_id.split(".", 1)[0], []).append(entity_id)
+            domain, name = entity_id.split(".", 1)
+            sets = (source["states"][entity_id].get("attributes") or {}).get("entity_id") or ()
+            as_is = {e: {**(source["states"][e].get("attributes") or {}), "state": source["states"][e]["state"]}
+                     for e in sets if domain == "scene" and e in source["states"]}
+            if as_is:
+                # Made with scene.create, so made by it again: a script that makes it anew couldn't replace a stand-in.
+                # What it sets isn't recorded, only on which devices: each as it is, as its snapshot_entities would.
+                await hass.services.async_call("scene", "create", {"scene_id": name, "entities": as_is}, blocking=True)
+            else:
+                found.setdefault(domain, []).append(entity_id)
     for group, found in sandbox.groups.items():
         made = await set_up(
             hass, standin.STANDIN, platforms=found["entities"], by=lambda: hass.config_entries.flow.async_init(
@@ -541,8 +553,7 @@ async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=
            if e.startswith("automation.")}
     automations = [{k: v for k, v in a.items() if k != "initial_state" or a.get("id") not in had}
                    for a in automations or ()]
-    own = {domain for domain, loaded in (("script", scripts), ("automation", automations),
-                                         ("scene", source.get("scenes"))) if loaded}
+    own = {domain for domain, loaded in (("script", scripts), ("automation", automations)) if loaded}
     assistant = {e for e, x in (source.get("entities") or {}).items()  # Its provider sets them up (load_assistant).
                  if setup.get("assistant") and x.get("config_entry_id") == setup["assistant"]}
     for entity_id, state in (source.get("states") or {}).items():  # What no integration here holds, as it was.
@@ -556,7 +567,7 @@ async def seed(hass, *, person=None, integrations=(), timer_device=None, filing=
     # Running, without firing HA's start events: automations are live, but none triggers on a start. They load
     # after the states are seeded, so seeding triggers none either; each restores whether it's on as the home had it.
     hass.set_state(CoreState.running)
-    for domain, conf in (("script", scripts), ("automation", automations), ("scene", source.get("scenes"))):
+    for domain, conf in (("script", scripts), ("automation", automations)):
         if conf and not await set_up(hass, domain, {domain: conf}):
             raise RuntimeError(f"The sandbox could not load the {domain}s")
     await hass.async_block_till_done()

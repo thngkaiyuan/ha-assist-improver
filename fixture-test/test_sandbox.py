@@ -732,6 +732,122 @@ def every_domain():
                                                                  **EVERY_ATTRIBUTES.get(p, {})}) for p in Platform})
 
 
+@pytest.mark.asyncio
+async def test_what_a_home_configures_itself_is_there_whatever_else_asks_for_its_integration(hass, effect_guards):
+    """Home Assistant sets an integration up once, with the configuration it has then. Beside a stand-in of every entity
+    domain, with Assist's tools from each and the improver's own, every helper, automation, script and scene the home
+    configures is still there as it left it."""
+    from homeassistant.const import Platform
+    from custom_components.assist_improver.sandbox import home_now
+    seeded, setup = left(yaml=True)
+    every = every_domain()
+    seeded |= {k: {**seeded[k], **every[k]} for k in ("entities", "states")}
+    sandbox = await started(seeded, "UTC", setup, scripts=seeded["scripts"], automations=seeded["automations"],
+                            integrations=sorted(Platform), filing=True)
+
+    async def now(h):
+        return home_now(h)
+    try:
+        assert as_left(await sandbox.run(now)) == as_left(seeded["states"])
+        assert "scene.any" in sandbox.standins and {*LEFT}.isdisjoint({*sandbox.standins, *sandbox.unheld})
+    finally:
+        await sandbox.stop()
+    assert effect_guards == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("makers, integrations", [([], ["light"]), (["hue"], ["light"]), (["hue"], [])])
+async def test_a_homes_own_scenes_work_in_a_replay_whichever_integrations_have_scenes_too(
+        hass, effect_guards, makers, integrations):
+    """The home's scenes, one made by a script (scene.create) before the conversation among them, are there beside each
+    device integration's, a change's too, edited or new, and each does what it does at home when it's called: the
+    home's sets its devices, an integration's is a command to it. So does a script that keeps how a light is in a scene
+    it makes again each time, then puts the light back. Nothing slow to set up (integrations) is needed for it."""
+    from homeassistant.core import SupportsResponse
+    from custom_components.assist_improver.changes import changed
+    shown, theirs = {"supported_color_modes": ["onoff"]}, [f"scene.{maker}" for maker in makers]
+    states = {"light.hall": ("on", shown), "light.porch": ("off", shown), "script.flash": ("off", {}),
+              "light.group": ("on", {**shown, "entity_id": ["light.hall"]}),  # In configuration.yaml: no scene, no ID.
+              "scene.movie": ("unknown", {"id": "movie", "entity_id": ["light.porch"]}),
+              **{e: ("unknown", {"entity_id": ["light.hall"]}) for e in ("scene.quiet", "scene.calm")},  # No ID.
+              "scene.before": ("unknown", {"entity_id": ["light.hall", "light.gone"]}),  # The script's.
+              **{e: ("unknown", {}) for e in theirs}}
+    entities = {**{e: {} for e in states if e not in ("light.group", "scene.quiet", "scene.calm", "scene.before")},
+                "scene.movie": {"platform": "homeassistant"}, **{f"scene.{m}": {"platform": m} for m in makers}}
+
+    def called(action, entity_id):
+        return {"action": action, "target": {"entity_id": entity_id}}
+    seeded = kept_home({
+        "at": "2026-03-01T06:00:00+00:00", "entities": entities, "exposure": dict.fromkeys(states, True),
+        "states": {e: {"state": s, "attributes": {"friendly_name": e.split(".")[1], **a}}
+                   for e, (s, a) in states.items()},
+        "scenes": [{"id": "movie", "name": "movie", "entities": {"light.porch": "on"}},
+                   *({"name": name, "entities": {"light.hall": "off"}} for name in ("quiet", "calm"))],
+        "scripts": {"flash": {"alias": "flash", "sequence": [
+            {"action": "scene.create", "data": {"scene_id": "before", "snapshot_entities": ["light.hall"]}},
+            called("light.turn_off", "light.hall"), called("scene.turn_on", "scene.before")]}}})
+    services = {"scene": dict.fromkeys(("turn_on", "reload", "apply", "create", "delete"), SupportsResponse.NONE)}
+
+    async def run(home, exposed, *calls):
+        """The home's scenes, both lights after each call, the integrations' scenes commanded, and any call outside."""
+        sandbox = await started(home, "UTC", {"services": services}, scripts=home["scripts"],
+                                integrations=integrations, exposure_changes=exposed)
+
+        async def each(h):
+            found, lights = {e.entity_id for e in h.states.async_all("scene")}, []
+            for action, entity_id in calls:
+                await h.services.async_call(*action.split("."), {"entity_id": entity_id}, blocking=True)
+                await h.async_block_till_done()
+                lights.append((h.states.get("light.hall").state, h.states.get("light.porch").state))
+            return found, lights
+        try:
+            return *await sandbox.run(each), [c["entity_id"] for c in sandbox.commands if c["entity_id"] in theirs], \
+                sandbox.outside
+        finally:
+            await sandbox.stop()
+    own = {"scene.movie", "scene.quiet", "scene.calm", "scene.before"}
+    assert await run(seeded, {}, ("script.turn_on", "script.flash"), ("scene.turn_on", "scene.movie"),
+                     ("scene.turn_on", "scene.quiet"), *(("scene.turn_on", e) for e in theirs)) == (
+        own | {*theirs}, [("on", "off"), ("on", "on"), ("off", "on"), *[("off", "on")] * len(theirs)], theirs, [])
+    change = {"scenes": {"movie": {"id": "movie", "name": "movie", "entities": {"light.hall": "off"}},
+                         "reading": {"id": "reading", "name": "reading", "entities": {"light.porch": "on"}}}}
+    assert await run(changed(seeded, change), {"scene.reading": True}, ("scene.turn_on", "scene.movie"),
+                     ("scene.turn_on", "scene.reading")) == (
+        own | {"scene.reading", *theirs}, [("off", "off"), ("off", "on")], [], [])
+    assert effect_guards == []
+
+
+@pytest.mark.asyncio
+async def test_a_scene_made_before_a_replay_sets_each_device_as_it_was_when_the_replay_starts(hass, effect_guards):
+    """A scene a script made (scene.create) before the conversation keeps a light's brightness and color and how far
+    open a blind is, as its snapshot_entities does: turned on, it changes nothing, and puts back what was changed."""
+    were = {"light.lamp": ("on", {"supported_color_modes": ["hs"], "color_mode": "hs", "brightness": 102,
+                                  "hs_color": [10.0, 90.0]}),
+            "cover.blind": ("open", {"current_position": 40, "supported_features": 15})}  # Open, close, stop, set.
+    seeded = home(**were, **{"scene.before": ("unknown", {"entity_id": [*were]})})
+    del seeded["entities"]["scene.before"]
+    sandbox = await started(seeded, "UTC")
+
+    async def turned_on(h):
+        def now():
+            lamp, blind = h.states.get("light.lamp"), h.states.get("cover.blind")
+            return (lamp.state, lamp.attributes.get("brightness"), tuple(lamp.attributes.get("hs_color") or ()),
+                    blind.state, blind.attributes["current_position"])
+        found = []
+        for *action, entity_id in (("scene", "turn_on", "scene.before"), ("light", "turn_off", "light.lamp"),
+                                   ("cover", "close_cover", "cover.blind"), ("scene", "turn_on", "scene.before")):
+            await h.services.async_call(*action, {"entity_id": entity_id}, blocking=True)
+            await h.async_block_till_done()
+            found.append(now())
+        return found
+    try:
+        at_once, _, changed, back = await sandbox.run(turned_on)
+    finally:
+        await sandbox.stop()
+    assert at_once == back == ("on", 102, (10.0, 90.0), "open", 40) and changed == ("off", None, (), "closed", 0)
+    assert effect_guards == []
+
+
 def example(field, entity_id):
     """A value for a service's field, by its selector, as one could pick it in Home Assistant's own form."""
     kind, conf = next(iter((field.get("selector") or {"text": {}}).items()))
