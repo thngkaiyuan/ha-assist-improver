@@ -1614,8 +1614,10 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
   checks each command (its fields, the device's features, options and ranges), and the stand-in reports back the way
   the device would: a field to its attribute, a command to its state, a mover through its in-between state (P6.2.7). A
   command it can't report back is "not simulated"; one that failed at home fails the same way, with its recorded error.
-  This includes commands through Home Assistant's own intents. Gap: a template asking by integration
-  (`integration_entities('<domain>')`) finds nothing. (fixture-test/SPEC.md; ROADMAP.md)
+  This includes commands through Home Assistant's own intents. Gaps: a template asking by integration
+  (`integration_entities('<domain>')`) finds nothing; a scene made with `scene.create` before the replay starts, or
+  before a test's branch, sets each device as it is then, since Home Assistant doesn't say what it sets.
+  (fixture-test/SPEC.md; ROADMAP.md)
 - **P11.5** Physical positions aren't simulated: a door's motion counts as done when its command succeeds. Only where
   the improvement involves a garage, door or gate cover, a valve, a lock or an alarm panel (by its domain and a cover's
   device class, never its name), or helps a sequence goal (P9.7.5: presses standing for a motion nobody can check), the
