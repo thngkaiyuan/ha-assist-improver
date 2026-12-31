@@ -327,7 +327,7 @@ async def test_todays_setup_has_what_the_home_taught_home_assistants_own_command
 
 
 @pytest.mark.asyncio
-async def test_a_part_of_configuration_yaml_home_assistant_would_refuse_now_is_as_if_it_werent_there(home):
+async def test_a_part_of_configuration_yaml_home_assistant_would_refuse_now_has_nothing_in_it(home):
     """Broken since Home Assistant last started, which goes on with what it read then: each part a sandbox sets up, by
     its integration's own schema, and the others stand."""
     await home.has("intent_script", {})
@@ -339,7 +339,7 @@ async def test_a_part_of_configuration_yaml_home_assistant_would_refuse_now_is_a
         (Path(home.hass.config.config_dir) / "configuration.yaml").write_text(json.dumps(parts))
         helpers = (await replay.setup_now(home.hass))["helpers"]
         assert {k: helpers[k]["yaml"] for k in good} == {
-            k: {k: v} if parts[k] is good[k] else None for k, v in good.items()}
+            k: {k: v if parts[k] is good[k] else {}} for k, v in good.items()}
 
 
 @pytest.mark.asyncio

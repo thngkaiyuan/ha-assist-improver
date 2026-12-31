@@ -2,6 +2,7 @@
 the same answers, by the same, doing the same."""
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -139,6 +140,20 @@ async def test_a_home_with_no_ai_replays_with_none(without_ai, provider):  # noq
     plan, today = await simulate.planned(without_ai.hass, record)
     assert today["assistant"] is None and plan["notes"] == []
     assert provider.asked == [] and failed_calls(record) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("file", [
+    None, "homeassistant:\n", "conversation: [\n", "intent_script: {Quiet: 5}\nconversation: {intents: 5}\n",
+    "homeassistant: {packages: {one: {conversation: {intents: {Quiet: [hush now]}}}}}\nconversation: {intents: 5}\n"],
+    ids=["gone", "without it", "not YAML", "refused", "refused, with a package that has the same"])
+async def test_a_home_whose_configuration_yaml_broke_since_it_started_replays(without_ai, provider, file):  # noqa: F811
+    """Its own intents (intent_script) are set up with none in them, as Home Assistant would start with that file."""
+    await without_ai.has("intent_script", {"Quiet": {"speech": {"text": "Hushed."}}})
+    record = await had(without_ai, provider, ([NIGHT], NO_AI))
+    path = Path(without_ai.hass.config.path("configuration.yaml"))
+    path.unlink(missing_ok=True) if file is None else path.write_text(file)
+    await replays(without_ai, record, NO_AI)
 
 
 @pytest.mark.asyncio

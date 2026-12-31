@@ -529,7 +529,7 @@ async def seed(hass, *, person=None, timer_device=None, filing=False, scripts=No
                                         *([DOMAIN] if filing else ()))) if d not in hass.config.components]
     hass.data[REPLAYED_FILING] = filing
     for domain in wanted:
-        yaml = (helpers.get(domain) or {}).get("yaml") or {}
+        yaml = helpers.get(domain, {}).get("yaml", {})
         conf = {"scene": source.get("scenes")} if domain == "scene" else {
             key: {i: _as_left(domain, settings) for i, settings in items.items()} for key, items in yaml.items()}
         if not await set_up(hass, domain, conf) and domain not in PLATFORMS:  # Home Assistant goes on without those.

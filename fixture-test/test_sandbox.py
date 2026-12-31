@@ -635,7 +635,7 @@ def left(yaml):
         items = {d: {i.pop("id"): i for i in found.values()} for d, found in items.items()}
         items["counter"]["cups"] = None
     return kept_home(seeded), {"helpers": {domain: {
-        "yaml": {domain: found} if yaml else None,
+        "yaml": {domain: found if yaml else {}},
         "storage": None if yaml else {"version": 1, "minor_version": 1, "key": domain, "data": {
             "items": [*found.values()]}}}
         for domain, found in items.items()}}
@@ -1205,7 +1205,7 @@ async def test_others_move_on_a_helper_between_turns_goes_through_home_assistant
     seeded = home(**{"input_boolean.guest": ("off", {"friendly_name": "Guest", "editable": True})})
     setup = {"helpers": {"input_boolean": {"storage": {"version": 1, "minor_version": 1, "key": "input_boolean",
                                                        "data": {"items": [{"id": "guest", "name": "Guest"}]}},
-                                           "yaml": None}}}
+                                           "yaml": {"input_boolean": {}}}}}
     sandbox = await started({**seeded, "at": "2026-03-01T06:00:00+00:00"}, time_zone="UTC", setup=setup)
 
     async def toggled(h):

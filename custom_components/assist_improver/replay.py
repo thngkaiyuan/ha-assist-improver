@@ -281,8 +281,8 @@ def _home(read):
 async def _helpers(hass, read):
     """The home's storage and YAML helpers (setup_now): each integration of Home Assistant's helper type with no config
     flow it has (a toggle, a timer), and what its own commands are configured with, SENTENCES: {domain: {storage: its
-    store as Home Assistant keeps it, yaml: its part of configuration.yaml, None where Home Assistant would refuse it
-    now}}."""
+    store as Home Assistant keeps it, yaml: {domain: its section of configuration.yaml, {} where there's no valid one,
+    as Home Assistant sets it up then}}}."""
     import json
     from homeassistant import config as conf_util
     from homeassistant.loader import async_get_loaded_integration
@@ -299,12 +299,12 @@ async def _helpers(hass, read):
     if found:
         try:
             yaml = await conf_util.async_hass_config_yaml(hass)
-        except (HomeAssistantError, OSError):  # No configuration.yaml to read: none.
+        except Exception:  # noqa: BLE001 - whatever a broken file raises is as no file.
             yaml = {}
         for domain, helper in found.items():
-            valid = yaml.get(domain) is not None and (await conf_util.async_process_component_config(
+            valid = (await conf_util.async_process_component_config(
                 hass, yaml, async_get_loaded_integration(hass, domain))).config
-            helper["yaml"] = plain({domain: yaml[domain]}) if valid else None
+            helper["yaml"] = plain({domain: yaml.get(domain, {}) if valid else {}})
     return found
 
 
