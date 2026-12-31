@@ -467,10 +467,10 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     Assist could have known then. (PRODUCT-SPEC.md, 2026-10-21)
 - **P6.2** A baseline replays the whole conversation. A test branches from it at the first turn of the earliest root
   goal with trouble (P6.8) not set aside (P6.6.2), or an earlier turn the baseline shows an objection in (P6.1.9): the
-  turns before are the baseline's, its replies, history and home after them, never said again. Anything still running
-  then (a timer, say), and when a script or automation last ran, doesn't carry over. (Kai, 2026-11-05: "the fix must
-  branch its counterfactual from that baseline, instead of replaying the conversation from scratch", superseding Kai,
-  2026-10-26)
+  turns before are the baseline's, its replies, history and home after them, timers and when a script or automation
+  last ran included, never said again. Anything else still running then (a script in a delay, a timer Assist itself
+  set) doesn't carry over. (Kai, 2026-11-05: "the fix must branch its counterfactual from that baseline, instead of
+  replaying the conversation from scratch", superseding Kai, 2026-10-26)
   - **P6.2.1 Accuracy first.** A replay is the conversation as it would happen in the household's setup today
     (P6.2.4). (Kai, 2026-10-26: "Simulation accuracy comes first."; Kai, 2026-11-05: "The concept is to replay just
     the conversation, as it would happen in the user's HA setup today.")
@@ -808,13 +808,14 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
       with tools has it, and its handles last for the role call. A result within 64,000 characters comes as it is.
       (Kai, 2026-11-25: "make sure we give them a tool to manage the size, not remove that ability. pagination, or
       search, some way for them to selectively browse, solves the problem rather than just cutting it off abruptly")
-  - **P7.6.14** The proposer and reviewer also read the live home through every tool Home Assistant ships and marks
-    read-only, as the improver's service user (P7.6.15): whatever the running version offers, with no list kept, so one
-    Home Assistant adds reaches them as it ships. On 2026.11 that's ten: numeric sensors' long-term statistics, a
+  - **P7.6.14** The proposer and reviewer also read the live home through every tool Home Assistant ships in its Home
+    Assistant API and marks read-only, as the improver's service user (P7.6.15): whatever the running version offers,
+    with no list kept, so one Home Assistant adds reaches them as it ships. On 2026.11 that's ten: numeric sensors' long-term statistics, a
     template rendered, the system log and its entries, the config entries, system health, the time, and searches of the
     registries, integrations and actions; 2026.12 adds twenty: automations, scripts and scenes with their configurations
     and runs, blueprints, repairs, flows in progress, the settings of floors, areas, devices, entities and labels,
-    energy, statistics search and the core configuration. Where the Supervisor runs, its log reader stands in for the
+    energy, statistics search and the core configuration; 2027.1 adds 33, history, dashboards, updates, backups and
+    network devices among them. Where the Supervisor runs, its log reader stands in for the
     core's, and from 2026.12 it adds its apps. Never a tool that acts, never a custom integration's, and never the
     Assist API (under an AI Task it writes an exposure option into every entity). The improver's own lookups all stay:
     each gives what Home Assistant's don't (the conversation's moment, exposure, who changed what, the sandbox, paging,
