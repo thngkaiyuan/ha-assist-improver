@@ -125,8 +125,8 @@ class SubmitReview(Submit):
 class ReadSessionTurn(RoleTool):
     name = "read_session_turn"
     description = ("Read turns of one session: what the user and the assistant said, every tool the assistant "
-                   "called with the result, and the state changes during the turn. Give the session and one turn "
-                   "or several.")
+                   "called with the result, what failed at home, and the state changes during the turn. Give the "
+                   "session and one turn or several.")
     parameters = probatio.Schema({probatio.Required("session"): str, probatio.Optional("turn"): int,
                                   probatio.Optional("turns"): [int]})
 

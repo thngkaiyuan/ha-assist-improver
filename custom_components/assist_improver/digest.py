@@ -216,9 +216,12 @@ def build_digest(recording):
                 steps.append({"result_of": message.get("tool_name"), "result": result})
         for entity_id in named:
             mentioned.setdefault(entity_id, turn["number"])
+        # Whatever Assist was told, or said, of it: a script's step, an automation's.
+        failed = [{k: a[k] for k in ("action", "data", "error")} for a in turn["actions"] or [] if a.get("error")]
         out_turns.append({"turn": turn["number"], "at": turn["messages"][0]["created"],
                           "user_says": turn["messages"][0]["content"], "assistant": steps,
-                          "answered_by": NOT_AI.get(turn["answered_by"], "the AI")})
+                          "answered_by": NOT_AI.get(turn["answered_by"], "the AI"),
+                          **({"failed_at_home": failed} if failed else {})})
 
     changes, found = {}, []  # found: the readings, (entity_id, reading), listed last.
     for change, label in labelled(recording):

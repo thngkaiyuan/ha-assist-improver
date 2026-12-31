@@ -328,17 +328,25 @@ async def test_todays_setup_has_who_answers_each_voice_assistant_and_in_what_lan
 
 
 @pytest.mark.asyncio
-async def test_each_role_reads_who_answered_each_turn(home):
+async def test_each_role_reads_who_answered_each_turn_and_what_failed_at_home_in_it(home):
     """The quick check, the analyzer and the proposer: Home Assistant's own commands, an automation's sentence or the
-    AI, the only one that had instructions to read. A call Home Assistant's own commands made is no provider's."""
+    AI, the only one that had instructions to read. A call Home Assistant's own commands made is no provider's. The
+    automation and a script the AI ran called a dead lamp, which neither answer says."""
+    home.jam("Porch lamp")
+    porch = {"action": "light.turn_on", "target": {"entity_id": "light.porch_lamp"}, "continue_on_error": True}
+    await home.has("script", {"story": {"alias": "Story time", "sequence": [porch]}})
     await home.has("automation", [{"alias": "Night", "triggers": [{"trigger": "conversation", "command": "good night"}],
-                                   "actions": [{"set_conversation_response": "Sleep well."}]}])
+                                   "actions": [porch, {"set_conversation_response": "Sleep well."}]}])
+    home.ai.calls = [("script__story", {})]
     for words in ("turn on the desk lamp", "good night", "make it cosy"):
         await home.said(words, at="Study")
     view = SessionView(await home.over())
     quick = triage.payload(view)["turns"]
     who = ["Home Assistant itself, not the AI", "an automation's sentence trigger, not the AI", "the AI"]
-    for read in (quick, view.conversation(), scenario({"recording_id": "kept", "goals": []}, view)["turns"]):
-        assert [t["answered_by"] for t in read] == who
+    failed = [{"action": "light.turn_on", "data": {"entity_id": ["light.porch_lamp"]},
+               "error": "The lamp didn't answer"}]
+    for read in (quick, view.conversation(), view.read_turns([1, 2, 3])["turns"],
+                 scenario({"recording_id": "kept", "goals": []}, view)["turns"]):
+        assert [(t["answered_by"], t.get("failed_at_home")) for t in read] == list(zip(who, (None, failed, failed)))
     assert ["assist_instructions" in t for t in quick] == [False, False, True]
     assert "provider_hosted" not in json.dumps(view.digest) and "hosted_tools_called" not in view.assistant_setup()
