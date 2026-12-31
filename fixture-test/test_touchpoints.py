@@ -121,19 +121,14 @@ async def test_the_integration_sets_up_without_any_one_touchpoint(recording_hass
 
 @pytest.mark.asyncio
 async def test_a_constant_home_assistant_moved_stops_only_what_reads_it_and_is_reported(recording_hass, monkeypatch):
-    """The file Home Assistant's script editor keeps, and how long HA puts a device's report down to a request, are
-    read where they're used: one HA moved stops only what reads it, and shows its feature's notice."""
-    from custom_components.assist_improver import changeset, simulation
+    """The file Home Assistant's script editor keeps is read where it's used: once HA moved it, only what reads it
+    stops, and its feature's notice shows."""
+    from custom_components.assist_improver import changeset
     hass = recording_hass
-    for name in ("script_config_path", "recent_context"):
-        _gone(monkeypatch, name)
+    _gone(monkeypatch, "script_config_path")
     with pytest.raises(touchpoints.Broken):
         await changeset.read(hass, "script", "fixture_press")
-    turn = {"source": {"at": "2026-11-05T10:00:00+00:00"}, "ended": "2026-11-05T10:00:05+00:00", "prepared": {}}
-    with pytest.raises(touchpoints.Broken):
-        simulation.recorded_transitions({"state_changes": []}, turn)
-    assert set(hass.data[touchpoints.BROKEN]) == {"script_config_path", "recent_context"}
-    assert _issues(hass) == ["update_changes", "update_replays"]
+    assert set(hass.data[touchpoints.BROKEN]) == {"script_config_path"} and _issues(hass) == ["update_changes"]
 
 
 @pytest.mark.asyncio

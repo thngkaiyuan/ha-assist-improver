@@ -16,11 +16,12 @@ import pytest_asyncio
 
 from conftest import assist_home
 from recordings import (PROFILE, REPLAY_ENTITIES, SCRIPT, TARGET, at_home, before, bind_agent, make_recording,
-                        prepared_recording, recorded_today, relay_renamed, replay)
+                        moves, prepared_recording, recorded_today, relay_renamed, replay)
 from test_ai_roles import ANALYSIS
 from test_milestone1 import fake_entry
 from custom_components.assist_improver import measures, simulate
 from custom_components.assist_improver.cases import CaseError, recording_turns, replay_readiness, started_from
+from custom_components.assist_improver.exploration import SessionView
 from custom_components.assist_improver.simulation import moved_by_others, setting_off
 
 PORCH = "switch.porch"
@@ -303,7 +304,7 @@ async def test_a_test_whose_trouble_starts_at_a_later_turn_branches_from_the_bas
     without, with_change = (runtime.replays.items[test[k]["plan"]] for k in ("before", "after"))
     assert with_change["plan"]["branch"] == 3 and with_change["said"] == [1, 2, 3, 4]
     assert with_change["steps"][:2] == without["steps"][:2]
-    assert with_change["steps"][2]["commands"] and with_change["steps"][2]["transitions"] == []
+    assert with_change["steps"][2]["commands"] and moves(with_change["steps"][2]["changes"]) == []
     assert test["before"]["goals"]["3:2"] == "unmet" and test["after"]["goals"]["3:2"] == "met"
     history = client.requests[7]["messages"]  # The first with the change: turn 3's.
     said = [m["content"] for m in history if m["role"] == "user" and isinstance(m["content"], str)]
@@ -518,7 +519,7 @@ async def test_states_a_device_reports_on_its_own_on_the_way_dont_stop_the_repla
     record["state_changes"][2:2] = bounce
     found = await replayed_as_it_went(hass, monkeypatch, record)
     assert found["status"] == "reproduced" and effect_guards == []
-    assert len(found["steps"][2]["recorded_transitions"]) == 3 and len(found["steps"][2]["transitions"]) == 1
+    assert len(found["steps"][2]["recorded_transitions"]) == 3 and len(moves(found["steps"][2]["changes"])) == 1
     # Not the other way round: a turn that left the device elsewhere doesn't match.
     record["state_changes"][3] = bounce[0]
     found = await replayed_as_it_went(hass, monkeypatch, record)
@@ -562,7 +563,7 @@ async def test_a_script_is_compared_by_its_start_not_by_when_it_got_done(hass, m
         change(SCRIPT, "on", "off", 17, {"id": "later", "parent_id": None, "user_id": None})])
     found = await replayed_as_it_went(hass, monkeypatch, record)
     assert found["status"] == "reproduced" and effect_guards == []
-    assert [(t["entity_id"], t["new"]) for t in found["steps"][1]["transitions"]] == [
+    assert [(t["entity_id"], t["new"]) for t in moves(found["steps"][1]["changes"])] == [
         (SCRIPT, "on"), (TARGET, "on"), (SCRIPT, "off")]
     # A script Assist stopped, running since an earlier turn, is still compared.
     stopped = [{"entity_id": SCRIPT, "old": "on", "new": "off"}]
@@ -599,9 +600,9 @@ def test_only_others_moves_carry_over_between_turns_not_assists_own_once_home_as
         change(gate, "open", "closing", at(2, 0.2), record["turns"][1]["prepared"]["context"]["context"]),
         change(gate, "closing", "closing", at(3, 0.1), {"id": "later", "parent_id": None, "user_id": None}),
         change(gate, "closing", "closed", at(3, 0.3), {"id": "later", "parent_id": None, "user_id": None})]
-    turns = recording_turns(record)
-    assert moved_by_others(record, turns, turns[1]) == {hall: {"state": "on", "attributes": {}, "removed": []}}
-    assert moved_by_others(record, turns, turns[2]) == moved_by_others(record, turns, turns[3]) == {}
+    turns, view = recording_turns(record), SessionView(record)
+    assert moved_by_others(view, turns, turns[1]) == {hall: {"state": "on", "attributes": {}, "removed": []}}
+    assert moved_by_others(view, turns, turns[2]) == moved_by_others(view, turns, turns[3]) == {}
 
 
 KITCHEN = "light.kitchen"
@@ -643,7 +644,7 @@ async def test_the_before_compares_a_lights_brightness_where_the_replay_knows_it
                           + [reply("Ok.")] * 3)
     found = await (await replay(hass, monkeypatch, record)).run()
     assert found["status"] == status, found["steps"]
-    assert found["steps"][0]["transitions"] == [{"entity_id": KITCHEN, "old": "off", "new": "on"}]
+    assert moves(found["steps"][0]["changes"]) == [{"entity_id": KITCHEN, "old": "off", "new": "on"}]
     assert effect_guards == []
 
 
@@ -660,7 +661,7 @@ async def test_the_before_compares_every_setting_the_recorded_request_left_in_an
                                          reply("Done.")] + [reply("Ok.")] * 3)
     found = await (await replay(hass, monkeypatch, record)).run()
     assert found["status"] == status, found["steps"]
-    assert found["steps"][0]["transitions"] == [{"entity_id": KITCHEN, "old": "off", "new": "on"}]
+    assert moves(found["steps"][0]["changes"]) == [{"entity_id": KITCHEN, "old": "off", "new": "on"}]
     assert effect_guards == []
 
 
@@ -740,7 +741,7 @@ async def test_a_command_that_failed_at_home_must_fail_in_the_before_too(hass, m
     await bind_openrouter(hass, record, first + [reply("Ok.")] * 3)
     found = await (await replay(hass, monkeypatch, record)).run()
     assert found["status"] == status, found["steps"]
-    assert found["steps"][0]["transitions"] == []
+    assert moves(found["steps"][0]["changes"]) == []
     assert any(a.get("error") for a in found["steps"][0]["actions"]) is not asks and effect_guards == []
 
 
@@ -1659,7 +1660,7 @@ def test_the_judge_hears_what_a_replays_sandbox_spoke_where_the_scripts_result_s
         "actions": [{"action": "script.announce_on_speakers", "data": {"message": "Jordan and Riley, please come in."}},
                     {"action": "tts.speak", "data": {"media_player_entity_id": players, "entity_id": ["tts.speech"],
                                                      "message": "Jordan and Riley, please come in."}, "under": 0}],
-        "transitions": [], "changes": []}
+        "changes": []}
     turn = simulate._replayed_turn(step, [{"source": {}}])
     assert turn[3] == {"assistant_replied": "Sent to the speakers."} and turn[4] == {"home_did": {"spoke": [
         {"message": "Jordan and Riley, please come in.", "on": sorted([*players, "tts.speech"])}], "called": [
@@ -1717,7 +1718,7 @@ async def test_a_device_whose_command_failed_at_home_refuses_it_the_same_way_in_
     without, with_it = (runtime.replays.items[test[kind]["plan"]]["steps"][0] for kind in ("before", "after"))
     for first in (without, with_it):
         assert [c["service"] for c in first["commands"]] == ["switch.turn_off"]
-        assert [t for t in first["transitions"] if t["entity_id"] == TARGET] == []
+        assert [t for t in moves(first["changes"]) if t["entity_id"] == TARGET] == []
     assert without["output"][1]["result"]["error"]  # Home Assistant's intent says it failed, as at home.
     assert with_it["output"][1]["tool_result"] == {"error": "HomeAssistantError",
                                                    "error_text": "The relay didn't answer"}

@@ -11,8 +11,8 @@ import pytest_asyncio
 
 from conftest import assist_home
 from kit import press_script
-from recordings import (PROFILE, REPLAY_ENTITIES, TARGET, at_home, bind_agent, make_recording, prepared_recording,
-                        recorded_today, replay)
+from recordings import (PROFILE, REPLAY_ENTITIES, TARGET, at_home, bind_agent, make_recording, moves,
+                        prepared_recording, recorded_today, replay)
 from custom_components.assist_improver import worker as worker_module
 from custom_components.assist_improver.simulate import Trial, after_plan, planned, setup_for
 
@@ -86,8 +86,8 @@ async def test_the_same_command_on_a_door_that_reports_its_movement_reproduces(h
     result = await before(hass, monkeypatch, garage_recording(), [call("intent__HassTurnOff", {"name": "Garage door", "domain": [
         "cover"]}, "c1"), reply("Closing the garage door.")], through=1)
     [step] = result["steps"]
-    assert step["transitions"] and step["transitions"][0]["new"] in ("closing", "closed")  # HA closed the door.
-    assert result["status"] == "reproduced", (step["transitions"], step["recorded_transitions"])
+    assert moves(step["changes"]) and moves(step["changes"])[0]["new"] in ("closing", "closed")  # HA closed the door.
+    assert result["status"] == "reproduced", (moves(step["changes"]), step["recorded_transitions"])
     assert effect_guards == []
 
 
@@ -111,7 +111,7 @@ async def test_a_household_script_that_waits_for_the_door_to_close_finishes_in_a
         world = await home.snapshot()
     finally:
         await home.stop()
-    assert [(t["old"], t["new"]) for t in world["transitions"] if t["entity_id"] == GARAGE] == [
+    assert [(t["old"], t["new"]) for t in moves(world["changes"]) if t["entity_id"] == GARAGE] == [
         ("open", "closing"), ("closing", "closed")]
     assert effect_guards == []
 
@@ -119,7 +119,7 @@ async def test_a_household_script_that_waits_for_the_door_to_close_finishes_in_a
 @pytest.mark.asyncio
 async def test_what_the_door_getting_there_sets_off_is_the_replays_own(hass, monkeypatch, effect_guards):
     """Whatever a device's movement causes is recorded as the replay's: the household's automation that turns the garage
-    light off once the door is closed changes the light in the replay's own transitions, as the household's automation
+    light off once the door is closed changes the light in the replay's own changes, as the household's automation
     did in the conversation."""
     from test_openrouter_replay import call, reply
     light = "switch.garage_light"
@@ -135,7 +135,7 @@ async def test_what_the_door_getting_there_sets_off_is_the_replays_own(hass, mon
         reply("Closing the garage door.")], through=1)
     [step] = result["steps"]
     assert result["status"] == "reproduced", result["error"]
-    assert {"entity_id": light, "old": "on", "new": "off"} in step["transitions"], step["transitions"]
+    assert {"entity_id": light, "old": "on", "new": "off"} in moves(step["changes"]), moves(step["changes"])
     assert effect_guards == []
 
 
@@ -225,7 +225,7 @@ async def test_the_households_timed_automations_dont_fire_in_a_replay_of_an_earl
         await home.start()
         await asyncio.sleep(1)
         world = await home.snapshot()
-        assert world["commands"] == [] and world["transitions"] == [], world
+        assert world["commands"] == [] and moves(world["changes"]) == [], world
     finally:
         await home.stop()
         await worker_module.shutdown(hass)
@@ -261,7 +261,7 @@ async def test_a_script_assist_runs_and_the_automation_it_sets_off_read_the_conv
         world = await home.snapshot()
     finally:
         await home.stop()
-    devices = [t for t in world["transitions"] if t["entity_id"] in (TARGET, porch)]  # Not the script's own.
+    devices = [t for t in moves(world["changes"]) if t["entity_id"] in (TARGET, porch)]  # Not the script's own.
     assert devices == [{"entity_id": TARGET, "old": "on", "new": "off"},
-                       {"entity_id": porch, "old": "off", "new": "on"}], world["transitions"]
+                       {"entity_id": porch, "old": "off", "new": "on"}], moves(world["changes"])
     assert effect_guards == []
