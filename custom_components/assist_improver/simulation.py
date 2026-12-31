@@ -197,15 +197,15 @@ def assist_transitions(log, caused):
     return [{k: c[k] for k in ("entity_id", "old", "new")} for c in assist_changes(log, caused) if c["old"] != c["new"]]
 
 
-def underway(log, at):
-    """Whether something was underway in the home at a moment (ISO), whoever set it off: a change of the conversation's
-    log ([(change, as told)]) from then on carries a context, or a parent, that one before it carried (a script's late
-    step, what an automation does after its wait)."""
-    before, since = set(), set()
-    for change, _ in log:
-        context = (change["new"] or {}).get("context") or {}
-        (since if change["at"] >= at else before).update((context.get("id"), context.get("parent_id")))
-    return bool(before & since - {None})
+def underway(log, source):
+    """Whether something was underway in the home as a turn began (source: its snapshot), whoever set it off: an
+    automation or a script was running (Home Assistant's count of its runs, current), or a change of the conversation's
+    log ([(change, as told)]) from then on carries a context, or a parent, that one before it had as its own (a trigger
+    that holds for a while)."""
+    contexts = [(c["at"] < source["at"], (c["new"] or {}).get("context") or {}) for c, _ in log]
+    before = {c.get("id") for early, c in contexts if early} - {None}
+    return any(before & {c.get("id"), c.get("parent_id")} for early, c in contexts if not early) or any(
+        s["attributes"].get("current") for e, s in source["states"].items() if e.startswith(("automation.", "script.")))
 
 
 def moved_by_others(view, turns, turn):

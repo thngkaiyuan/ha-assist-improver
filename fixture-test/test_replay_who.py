@@ -534,12 +534,15 @@ async def test_a_conversation_replays_as_it_went_whichever_way_assist_did_it(has
 
 def test_something_is_underway_while_what_was_set_off_before_has_more_to_do_whoever_set_it_off():
     """Someone's move at 1 sets off an automation, whose wait is over at 3 and which acts again at 5; at 6 the sensor
-    moves by itself. A recording from before contexts were kept (None) tells nothing."""
+    moves by itself. What a voice satellite's listening set off at 7 is done with when the request it heard acts at 8. A
+    recording from before contexts were kept (None) tells nothing."""
     run, log = {"id": "run", "parent_id": "move"}, []
     for second, context in ((0, None), (1, {"id": "move", "parent_id": None}), (3, run), (5, run),
-                            (6, {"id": "itself", "parent_id": None}), (7, None)):
+                            (6, {"id": "itself", "parent_id": None}), (7, {"id": "listening", "parent_id": "words"}),
+                            (8, {"id": "words", "parent_id": None}), (9, None)):
         log.append(({"at": f"2026-03-01T06:00:0{second}+00:00", "new": {"context": context}}, {}))
-    assert [n for n in range(9) if underway(log, f"2026-03-01T06:00:0{n}+00:00")] == [2, 3, 4, 5]
+    began = [{"at": f"2026-03-01T06:00:0{second}+00:00", "states": {}} for second in range(10)]
+    assert [n for n, source in enumerate(began) if underway(log, source)] == [2, 3, 4, 5]
 
 
 OFF, MOTION = {"trigger": "state", "entity_id": TARGET, "to": "off"}, "binary_sensor.motion"
@@ -683,12 +686,16 @@ async def test_what_a_request_does_late_is_its_own_whenever_it_comes(
      [(2.1, "script.slow", "on", ""), (62, "text.sign", "2026-03-01T06:01:12+00:00", ""),
       (62.1, "script.slow", "off", None), (307, FAN, "on", "2")], (FAN, "on"), "met"),
     (300, automated(act("switch.turn_on", PUMP)), None, [(62, FAN, "on", "a")], (FAN, "on"), None),
+    (100, automated({"delay": 120}, act("switch.turn_off", FAN), trigger=OFF), None,
+     [(2.1, "automation.a", "on", "a", {"current": 1}), (107, FAN, "on", "2"),
+      (122, "automation.a", "on", None, {"current": 0}), (130, FAN, "off", None)], (FAN, "on"), "unmet"),
     (300, automated(act("media_player.media_pause", TV), trigger={**OFF, "entity_id": SATELLITE, "to": "listening"}),
      None, [(304, TV, "paused", "2a"), (307, FAN, "on", "2")], (FAN, "on"), "met"),
     (300, [], None, [(304, PUMP, "on", "2"), (307, FAN, "on", "2")], (FAN, "on"), "met"),
     (300, [], None, [(307, TARGET, None, "run")], (TARGET, "on"), "unmet"),
 ], ids=["someone's automation, waiting as the next words come", "undone by someone, and asked again",
         "a late step that writes the time", "a late step gone since",
+        "an automation, waiting as the next words come, and a fan slow to say it's off",
         "the TV paused as a satellite listens", "an automation's run that acts, then asks",
         "one automation's run that asks both, the second failing"])
 @pytest.mark.asyncio

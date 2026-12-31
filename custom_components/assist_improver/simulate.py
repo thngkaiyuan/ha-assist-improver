@@ -938,7 +938,7 @@ async def test(hass, entry, runtime, rid, goals, hypothesis):
     # began with nothing underway (DETAILS P6.2).
     branch = measures.branch(goals, b, base["home"], aside, {
         k: [a["turn"] for a in v["answers"] if a["shows"]] for k, v in heard_before.items()})
-    while branch > 1 and underway(session.log, turns[branch - 1]["source"]["at"]):
+    while branch > 1 and underway(session.log, turns[branch - 1]["source"]):
         branch -= 1
     with_change = await _settled(hass, replays, after_plan(before, setup, goals, aside, model, branch), recording,
                                  today, goals=goals, setup=setup, aside=aside, judge=model, session=session,
