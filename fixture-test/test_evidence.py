@@ -275,7 +275,7 @@ async def test_a_drafts_check_shows_every_signal_every_changed_line_and_what_ass
         said = "\n".join(f"{line}{' now' if setup else ''}" for line in lines)
         return [(turn, {"tool": "homeassistant__GetLiveContext", "args": {}}, {"result": said}) for turn in range(1, 21)]
     monkeypatch.setattr(module, "replay_calls", replaying)
-    signals = await checking.resolution_signals({"changed": True})
+    signals = await checking.resolution_signals({"changed": True}, dict.fromkeys(found.briefs, 1))
     changed = signals["resolving_differently"]
     assert len(changed) == signals["count"] == 20 and "more" not in signals
     assert all(len(c["result_lines_changed"]) == 80 for c in changed)

@@ -654,7 +654,9 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     the check says so, with what it did till then.
   - **P6.9.3** The conversations replayed are those the change could affect: one of its devices heard them, or their
     requests or calls touch its devices, their names, their areas or those it names (and the floors of these), or what
-    Assist can see; any, for a sentence trigger's change. How many weren't, and why, is said.
+    Assist can see; any, for a sentence trigger's change. How many weren't, and why, is said. Those a change meets the
+    same way (the same requests, heard by the same device, their calls saying the same and touching the same of its
+    devices) are checked and listed once: the newest, with how many it stands for.
 - **P6.10 Simulate → Write up.** Simulate hands Write up, per conversation, its test (each goal's state before and with
   the change, and each root goal's turns) and the improvements those tests build (id, title, status, changes, test).
   (SPEC-CORE.md, 2026-10-26, rewritten per conversation; P3.2)

@@ -9,10 +9,10 @@ touched.
 - resolution signals: every session the change could affect (sessions.applies: one of the change's devices heard it, or
   its calls or requests touch them, their names or areas, or what Assist can see; a changed sentence trigger could take
   any) is said again without and with the change: HA decides who answers, a stand-in takes what goes to the AI, and the
-  AI's recorded calls are made. The requests and calls that come out differently are listed. Another session comes out
-  as before, so it isn't replayed; how many weren't, and why, is said. They are signals to weigh, not regressions: a
-  change that folds several flows into one more general script makes the old calls resolve differently while the new
-  script covers them.
+  AI's recorded calls are made; the same request said every evening is said once (sessions.alike). The requests and
+  calls that come out differently are listed. Another session comes out as before, so it isn't replayed; how many
+  weren't, and why, is said. They are signals to weigh, not regressions: a change that folds several flows into one
+  more general script makes the old calls resolve differently while the new script covers them.
 - capabilities: each of HA's Assist tools is tried on each device, and what HA carries out is what Assist can do.
 - instructions: an assistant's instructions as an assistant change edits them, rendered by HA for that assistant's newest
   conversation as its chat log renders them (ha_name, user_name, llm_context): what Assist would read, or HA's error;
@@ -44,7 +44,7 @@ from .instructions import is_edit, ran_with
 from .replay import as_said, llm_context, setup_now, voice_now
 from .sandbox import GAP_SECONDS, SANDBOX_KEY, Sandbox, observe, run_turn, seed, seed_options, set_up, setup_of
 from .serialization import plain
-from .sessions import applies
+from .sessions import alike, applies
 from .simulation import BY_ASSISTANT, causes, ended, entry, moved_by_others, recorded, told
 from .snapshot import at_moment, on_today, renamed, renaming
 from .standin import AI
@@ -62,7 +62,8 @@ UNCHECKED = "Home Assistant couldn't check this: "  # A fact the sandbox couldn'
 SIGNALS_NOTE = ("Each is a request (said) or a recorded tool call that comes out differently with the change: a signal "
                 "to weigh, not proof of a regression. It may be a problem (a name now matches another device, or takes "
                 "a request the AI handled), or expected (a more general script or rule now covers what the old call "
-                "did). Judge each against what the user wanted in that session.")
+                "did). Judge each against what the user wanted in that session, the newest of so many alike "
+                "(conversations).")
 
 
 def goal_targets(analysis, turn):
@@ -284,7 +285,7 @@ class Evidence:
             automations = [*(setup.get("automations") or {}).values(), *(self.today["home"].get("automations") or [])]
             listens = '"conversation"' in json.dumps([a for a in automations if str(a.get("id")) in ids])
             affected = {s for s in replayable if listens or applies(self.sessions.briefs[s], fp)}
-            signals = await self.resolution_signals(setup, affected)
+            signals = await self.resolution_signals(setup, alike([self.sessions.briefs[s] for s in affected], fp))
             if replayable - affected:
                 signals["not_replayed"] = {
                     "count": len(replayable - affected),
@@ -375,11 +376,11 @@ class Evidence:
         return {"alias_for": entity_id, "matches": matched,
                 "ambiguous": [a for a, found in matched.items() if len(found) > 1]}
 
-    async def resolution_signals(self, setup, sessions=None):
+    async def resolution_signals(self, setup, sessions):
         """The requests and recorded calls that come out differently with the change applied, across the given sessions
-        (all by default): signals for the roles to weigh, not regressions in themselves."""
+        ({session: how many it stands for}, sessions.alike's): signals for the roles to weigh, not regressions in
+        themselves."""
         gate = asyncio.Semaphore(CONCURRENT)  # Recordings loaded at once; the workers' own limit is worker.job's.
-        chosen = sorted(self.sessions.briefs if sessions is None else sessions)
 
         async def one(session):
             async with gate:
@@ -398,17 +399,19 @@ class Evidence:
                     after = await replay_calls(view.recording, self.today, setup)
                     return session, self._baselines[session], after, None
                 return session, None, None, attempt.error
-        results = await asyncio.gather(*(one(s) for s in chosen))
-        changed, skipped = [], []
+        results = await asyncio.gather(*(one(s) for s in sorted(sessions)))
+        changed, skipped, checked = [], [], 0
         for session, before, after, why in results:
             if before is None or after is None:
                 skipped.append(f"{session}: {why or "it can't be read"}"[:200])
                 continue
+            checked += (conversations := sessions[session])
             for (turn, what, was), (_, _, now) in zip(before, after):
                 if was != now and None not in (was, now):
-                    changed.append({"session": session, "turn": turn, **what, **_difference(was, now)})
+                    changed.append({"session": session, "conversations": conversations, "turn": turn, **what,
+                                    **_difference(was, now)})
         return {"resolving_differently": changed, "count": len(changed),
-                "sessions_checked": len(results) - len(skipped), "skipped": skipped, "how_to_read": SIGNALS_NOTE}
+                "sessions_checked": checked, "skipped": skipped, "how_to_read": SIGNALS_NOTE}
 
 
 async def run_scripts(recording, turn, today, setup, scripts, goals):

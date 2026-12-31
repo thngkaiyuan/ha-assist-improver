@@ -339,6 +339,17 @@ def device_names(household, entity_id):
     return {n.casefold() for n in (name, *aliases)}
 
 
+def alike(briefs, fp):
+    """Sessions a change (fp: footprint) meets in the same way, as one, the newest standing for them: {session: how many
+    it stands for}. They're those with the same requests, heard by the same device, whose calls say the same and touch
+    the same of the change's devices."""
+    same = {}
+    for b in sorted(briefs, key=lambda b: b["started"] or ""):
+        same.setdefault(str([b["requests"], b["heard_by"], b["words"], b["domains"],
+                             sorted(fp["devices"].intersection(b["entities"]))]), []).append(b["session"])
+    return {sessions[-1]: len(sessions) for sessions in same.values()}
+
+
 def applies(b, fp):
     """Why a change could apply to a session (what of it the session's calls or requests touch, or heard it), or
     None."""

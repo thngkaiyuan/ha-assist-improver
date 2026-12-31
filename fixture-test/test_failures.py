@@ -185,7 +185,7 @@ async def test_a_goal_or_session_ha_cant_check_is_said_so_and_the_other_facts_co
         return other if session == "otherone" else view
     sessions.load = load_either
     with collecting(problems):
-        signals = await found.resolution_signals(setup, ["syntheti", "otherone"])
+        signals = await found.resolution_signals(setup, {"syntheti": 1, "otherone": 1})
     assert signals["skipped"] == ["otherone: This conversation was compacted",
                                   "syntheti: replay: RuntimeError: the worker stopped"]
     assert signals["sessions_checked"] == 0

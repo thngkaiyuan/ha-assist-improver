@@ -109,6 +109,30 @@ async def test_regression_replays_only_the_sessions_a_change_could_affect(monkey
 
 
 @pytest.mark.asyncio
+async def test_the_same_request_said_every_evening_is_checked_and_listed_once(monkeypatch):
+    """The newest stands for them; one said elsewhere, or whose calls said something else, is another. What the home did
+    meanwhile (a sensor of the hall's, one evening) makes none."""
+    s = household(*[(f"evening{n}", FIRST, False) for n in range(5)])
+    for n, b in enumerate(sorted(s.briefs)):
+        s.briefs[b] |= {"started": f"2026-03-0{9 - n}T20:00:00+00:00"}
+    s.briefs["evening1"]["entities"].append("binary_sensor.hall_motion")
+    s.briefs["evening3"]["heard_by"] = ["hall-speaker"]
+    s.briefs["evening4"]["domains"] = ["fan"]
+    replayed = []
+
+    async def replay_calls(recording, today, setup=None):
+        replayed.append(recording["id"])
+        return [(1, {"said": FIRST}, {"answered_by": "with" if setup else "without"})]
+    monkeypatch.setattr(evidence, "replay_calls", replay_calls)
+    found = await evidence.Evidence(s, recorded_today(make_recording())).check(
+        {"goals": [], "changes": [{"kind": "registry", "entity_id": TARGET, "area_id": "fixture_area"}]})
+    signals = found["resolution_signals"]
+    assert sorted(set(replayed)) == ["evening0", "evening3", "evening4"] and signals["sessions_checked"] == 5
+    assert {(r["session"], r["conversations"]) for r in signals["resolving_differently"]} == {
+        ("evening0", 3), ("evening3", 1), ("evening4", 1)}
+
+
+@pytest.mark.asyncio
 async def test_full_recordings_load_only_when_opened_and_only_a_few_stay(monkeypatch):
     base = make_recording()
     records = {f"lazy{n}xxxxx": variant(base, f"lazy{n}xxxxx", f"Fixture relay off {n}.") for n in range(4)}
