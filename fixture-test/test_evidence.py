@@ -248,12 +248,14 @@ async def test_a_new_alias_is_matched_by_has_own_name_matching(hass, effect_guar
 async def test_recorded_calls_replay_and_changed_resolutions_are_signals(hass, effect_guards):
     found, record = sessions()
     calls = await replay_calls(record, TODAY)
-    assert [c[1] for c in calls] == ["intent__HassTurnOff", "intent__HassTurnOn", "intent__HassTurnOff", "intent__HassTurnOn"]
-    assert calls[0][3]["acted_on"] == [TARGET]
+    said = {"answered_by": "the AI"}  # Whoever answers, no model is asked.
+    assert [what.get("tool") or came for _, what, came in calls] == [
+        said, "intent__HassTurnOff", said, said, "intent__HassTurnOn", said, "intent__HassTurnOff", "intent__HassTurnOn"]
+    assert calls[1][2]["acted_on"] == [TARGET]
     evidence = Evidence(found, TODAY)
     hiding = hypothesis({"kind": "registry", "entity_id": TARGET, "expose": False})  # Hiding the relay breaks them.
     report = await evidence.check(hiding)
-    changed = report["resolution_signals"]["calls_resolving_differently"]
+    changed = report["resolution_signals"]["resolving_differently"]
     assert len(changed) == 4 and changed[0]["before"]["acted_on"] == [TARGET] and "error" in changed[0]["after"]
     same = await evidence.check(hypothesis({"kind": "preference", "text": "Be brief.", "for": "everyone"}))
     assert "note" in same["resolution_signals"] and effect_guards == []
@@ -269,10 +271,10 @@ async def test_a_drafts_check_shows_every_signal_every_changed_line_and_what_ass
 
     async def replaying(recording, today, setup=None):
         said = "\n".join(f"{line}{' now' if setup else ''}" for line in lines)
-        return [(turn, "homeassistant__GetLiveContext", {}, {"result": said}) for turn in range(1, 21)]
+        return [(turn, {"tool": "homeassistant__GetLiveContext", "args": {}}, {"result": said}) for turn in range(1, 21)]
     monkeypatch.setattr(module, "replay_calls", replaying)
     signals = await checking.resolution_signals({"changed": True})
-    changed = signals["calls_resolving_differently"]
+    changed = signals["resolving_differently"]
     assert len(changed) == signals["count"] == 20 and "more" not in signals
     assert all(len(c["result_lines_changed"]) == 80 for c in changed)
     long = "You are the household's assistant. " * 200

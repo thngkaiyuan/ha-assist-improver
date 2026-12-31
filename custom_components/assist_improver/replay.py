@@ -134,15 +134,9 @@ class SandboxHome:
         return (await self.sandbox.call("assistant", **found))["agent"]
 
     async def turn(self, turn, agent_id, conversation_id):
-        """One recorded turn, said in the sandbox (sandbox.run_turn) as it was asked (cases.asked): to the voice
-        assistant it ran through (voice_now), its AI the one loaded here (agent_id), by the conversation's user (Home
-        Assistant lets no other go on with it), its clock never past the next recorded moment (horizon)."""
-        said = asked(turn)
-        said["context"]["user_id"] = user_of(self.recording)
-        return await self.sandbox.call(
-            "turn", text=turn["messages"][0]["content"], conversation_id=conversation_id, **said,
-            agent_id=agent_id, voice=voice_now(self.today, turn), watch=self.watch,
-            until=horizon(self.recording, turn["number"]))
+        """One recorded turn, said in the sandbox (as_said), its AI the one loaded here (agent_id)."""
+        return await self.sandbox.call("turn", conversation_id=conversation_id, agent_id=agent_id, watch=self.watch,
+                                       **as_said(self.recording, turn, self.today))
 
     async def carry(self, steps):
         """A test's turns before its branch, its baseline's steps, in the replay's chat log as its own history
@@ -154,6 +148,16 @@ class SandboxHome:
         if self.sandbox is not None:
             sandbox, self.sandbox = self.sandbox, None
             await sandbox.stop()
+
+
+def as_said(recording, turn, today):
+    """How a recorded turn's words are said again (sandbox.run_turn), as they were asked (cases.asked): to the voice
+    assistant it ran through (voice_now), by the conversation's user (Home Assistant lets no other go on with it), the
+    clock never past the next recorded moment (horizon)."""
+    said = asked(turn)
+    said["context"]["user_id"] = user_of(recording)
+    return {**said, "text": turn["messages"][0]["content"], "voice": voice_now(today, turn),
+            "until": horizon(recording, turn["number"])}
 
 
 def llm_context(turn):

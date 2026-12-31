@@ -643,9 +643,10 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     improvement has none (P2.4). (SPEC-CORE.md, 2026-10-25; FINDINGS.md #77; Kai, 2026-10-26)
 - **P6.9 Code's checks first.** Before any model replay, code runs each new, edited or newly exposed script alone in
   a sandbox of today's setup (P6.2.4) from the state its goal started in (together only if none reaches the goal
-  alone), matches new names the way Assist does, and replays every recorded conversation's tool calls with the change.
-  Calls that now resolve differently are signals to weigh, not proof of a regression. (Kai, 2026-10-23: "Sounds great,
-  please go ahead"; DESIGN.md; MILESTONE-6.md)
+  alone), matches new names the way Assist does, and replays every recorded conversation's requests and tool calls with
+  the change, no model asked: Home Assistant decides who answers, and a stand-in takes what goes to the AI. What someone
+  else now answers, or now resolves differently, is a signal to weigh, not proof of a regression. (Kai, 2026-10-23:
+  "Sounds great, please go ahead"; DESIGN.md; MILESTONE-6.md)
   - **P6.9.1** Archived conversations take part in these checks. (P3.3)
   - **P6.9.2** A script or call checked runs until it finishes, its waits passing at once (P6.2.9). One still running a
     day later, or after half a minute of real time (it waits for what never comes, or never stops acting), is stopped;
@@ -880,8 +881,8 @@ Citations in parentheses name the maintainer's earlier notes, which aren't in th
     goal's devices are compared with the goal, including the user's choices for settings left open. New aliases and
     names are matched with Home Assistant's own name matching. (MILESTONE-6.md; Kai, 2026-10-23: "Sounds great, please
     go ahead with building those improvements.")
-  - **P7.7.6** Every conversation's recorded tool calls are replayed without and with the change, and every call
-    that now resolves differently is shown. They're signals to weigh, not regressions: a more general script replacing
+  - **P7.7.6** Every conversation's recorded requests and tool calls are replayed without and with the change, and each
+    that someone else now answers, or that now resolves differently, is shown. They're signals to weigh, not regressions: a more general script replacing
     an old flow is an expected difference. (MILESTONE-6.md; Kai, 2026-10-23)
   - **P7.7.7** A goal that an existing improvement already addresses is noted with that improvement and skipped, not
     made a new idea. Code checks the claim: it's refused when that improvement was applied before the conversation

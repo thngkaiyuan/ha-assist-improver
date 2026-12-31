@@ -35,6 +35,7 @@ from .serialization import plain
 
 STANDIN = "assist_improver_standin"
 EAR = "stt.assist_improver_ear"  # The speech engine a sandbox's voice assistant hears by (ear).
+AI = "conversation.assist_improver_ai"  # The AI of a check that asks no model (evidence._replay).
 TARGETS = (ATTR_ENTITY_ID, ATTR_DEVICE_ID, ATTR_AREA_ID, ATTR_FLOOR_ID, ATTR_LABEL_ID)  # A call's target, not its data.
 # What a device that reports its movement shows on its way to each end, as Home Assistant's covers, valves and locks
 # report it (DETAILS P6.2.7).
@@ -657,7 +658,19 @@ class TodoStandIn(StandIn):
         self._changed()
 
 
-_EXTRA = {"media_player": MediaPlayerStandIn, "assist_satellite": AssistSatelliteStandIn, "todo": TodoStandIn}
+class ConversationStandIn(StandIn):
+    """An AI no model is asked for: it answers in the words it's given (says)."""
+    says = ""
+
+    async def _async_handle_message(self, user_input, chat_log):
+        from homeassistant.components import conversation
+        chat_log.async_add_assistant_content_without_tools(
+            conversation.AssistantContent(agent_id=self.entity_id, content=self.says))
+        return conversation.async_get_result_from_chat_log(user_input, chat_log)
+
+
+_EXTRA = {"media_player": MediaPlayerStandIn, "assist_satellite": AssistSatelliteStandIn, "todo": TodoStandIn,
+          "conversation": ConversationStandIn}
 # The integrations the table and trigger_only read, imported as the improver loads (Home Assistant imports it off its
 # event loop), never on the loop at a first use.
 _used()
