@@ -939,6 +939,10 @@ async def test(hass, entry, runtime, rid, goals, hypothesis):
     # The test branches from the baseline where the change has to make the difference (DETAILS P6.2).
     branch = measures.branch(goals, b, base["home"], aside, {
         k: [a["turn"] for a in v["answers"] if a["shows"]] for k, v in heard_before.items()})
+    for turn in reversed(turns[:branch - 1]):  # It starts with nothing underway: not after a request with more to do.
+        own = causes((c for c, _ in session.log), {request_of(turn)})
+        if any(its_own(c, own) for c, _ in session.log if c["at"] > turns[branch - 1]["source"]["at"]):
+            branch = turn["number"]
     with_change = await _settled(hass, replays, after_plan(before, setup, goals, aside, model, branch), recording,
                                  today, goals=goals, setup=setup, aside=aside, judge=model, session=session,
                                  baseline=without)

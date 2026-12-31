@@ -315,6 +315,31 @@ async def test_a_test_whose_trouble_starts_at_a_later_turn_branches_from_the_bas
 
 
 @pytest.mark.asyncio
+async def test_a_test_branches_before_a_request_that_had_more_to_do_so_what_it_did_later_isnt_a_gain(
+        hass, monkeypatch, effect_guards):
+    """The trouble starts at turn 3, but turn 1's request set off an automation that switches the porch on 20 seconds
+    later, after the last turn: a test starts with nothing underway, so it says turn 1 again. A change that changes
+    nothing leaves the porch on too."""
+    record = recording()
+    first, began = record["turns"][0], datetime.fromisoformat(record["turns"][0]["source"]["at"])
+    for turn in record["turns"]:
+        turn["source"]["automations"] = [{
+            "id": "a", "alias": "A", "triggers": [{"trigger": "state", "entity_id": TARGET, "to": "off"}],
+            "actions": [{"delay": 20}, {"action": "switch.turn_on", "target": {"entity_id": PORCH}}]}]
+    porch = first["source"]["states"][PORCH]
+    record["state_changes"].append({"entity_id": PORCH, "at": (began + timedelta(seconds=22)).isoformat(), "old": porch,
+                                    "new": {**porch, "state": "on", "context": {
+                                        "id": "a", "parent_id": first["prepared"]["context"]["context"]["id"],
+                                        "user_id": None}}})
+    _, client, runtime = await setup(hass, monkeypatch, record)
+    client.blocks = before(record) * 2
+    test = await run(hass, runtime, LATE)
+    assert [s["entity_id"] for k in ("before", "after") for s in test[k]["side_effects_left"]] == [PORCH, PORCH]
+    assert runtime.replays.items[test["after"]["plan"]]["plan"]["branch"] == 1
+    assert not client.blocks and not test["validated"] and effect_guards == []
+
+
+@pytest.mark.asyncio
 async def test_the_before_is_judged_on_the_devices_the_recorded_assist_changed_and_must_go_as_it_went(
         hass, monkeypatch, effect_guards):
     record = recording()
